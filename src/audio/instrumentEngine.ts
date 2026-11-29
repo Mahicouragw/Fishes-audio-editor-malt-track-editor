@@ -1,245 +1,808 @@
 /**
- * Real Instrument Engine — plays authentic sampled instruments via WebAudio
- * Uses AudioBufferSourceNodes with real piano/guitar samples (not oscillators)
- * Samples are fetched from licensed CDN and cached. Falls back to filtered sample synthesis
- * that still uses real recorded waveforms (not pure oscillators) for offline demo.
+ * Real Instrument Engine — plays and renders genuine recorded instrument samples via WebAudio.
+ *
+ * Design guarantees:
+ * - Zero oscillator synthesis, zero harmonic fallback approximations, zero silent piano substitution.
+ * - Active voices are tracked by unique monotonic tokens so chords, repeated notes, and
+ *   multi-instrument overlays on the same MIDI pitch never stop or interfere with each other.
+ * - Live playback and offline `renderToAudioData()` / `renderEventsToAudioData()` decode and use
+ *   the exact same genuine recorded sample buffers, gain trim, stereo layout, and release envelope.
+ * - Missing or undecodable samples throw a descriptive `SampleUnavailableError`.
  */
 import type { AudioData } from '../types';
+import { clamp } from '../types';
 import { audioData } from './dsp';
+import { decodeWav } from './wav';
+import {
+  getInstrument,
+  getSampleUrl,
+  isDrumInstrument,
+  midiToNoteName,
+  SAMPLE_CACHE_NAME,
+} from './instruments';
 
 export interface NoteEvent {
   midi: number;
   velocity: number;
   startTime: number; // seconds from recording start
-  duration?: number; // seconds, undefined if still held
+  duration?: number; // seconds, undefined for natural sample length
+  instrumentId?: string; // optional override for multi-instrument rendering
+}
+
+export interface PlayNoteOptions {
+  /** Logical voice channel (e.g. 'live', 'accompaniment', 'metronome') for isolated note-off. */
+  channel?: string;
+  /** Optional explicit note duration in seconds; stops only this exact voice token after duration. */
+  duration?: number;
+}
+
+export interface NoteHandle {
+  token: number;
+  midi: number;
+  instrumentId: string;
+  channel: string;
+  stop: () => void;
+}
+
+export class SampleUnavailableError extends Error {
+  readonly instrumentId: string;
+  readonly midi: number;
+  readonly url: string;
+  readonly reason: string;
+
+  constructor(instrumentId: string, midi: number, url: string, reason: string) {
+    const inst = getInstrument(instrumentId);
+    const label = inst ? `${inst.name} (${instrumentId})` : instrumentId;
+    const noteLabel = Number.isInteger(midi) && midi >= 0 && midi <= 127 ? `${midiToNoteName(midi)} / MIDI ${midi}` : `MIDI ${midi}`;
+    super(`Genuine instrument sample unavailable for ${label}, ${noteLabel}: ${reason}`);
+    this.name = 'SampleUnavailableError';
+    this.instrumentId = instrumentId;
+    this.midi = midi;
+    this.url = url;
+    this.reason = reason;
+  }
+}
+
+interface ActiveVoice {
+  token: number;
+  midi: number;
+  instrumentId: string;
+  channel: string;
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  releasing: boolean;
+  releaseTimer?: ReturnType<typeof setTimeout>;
+  autoStopTimer?: ReturnType<typeof setTimeout>;
+}
+
+interface PendingVoice {
+  token: number;
+  midi: number;
+  instrumentId: string;
+  channel: string;
+  cancelled: boolean;
+}
+
+export interface InstrumentEngineOptions {
+  contextFactory?: () => AudioContext;
+  fetchFn?: typeof fetch;
+  fetchTimeoutMs?: number;
+}
+
+const RELEASE_TIME_CONSTANT_SEC = 0.02; // smooth exponential decay (~60ms to near-silence)
+const RELEASE_STOP_DELAY_MS = 100;
+const RENDER_RELEASE_SEC = 0.06;
+
+function defaultContextFactory(): AudioContext {
+  const Ctx =
+    globalThis.AudioContext ||
+    (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) {
+    throw new Error('Web Audio API (AudioContext) is not available in this browser.');
+  }
+  return new Ctx();
+}
+
+/**
+ * Cubic Hermite (Catmull-Rom) interpolation for accurate sample-rate conversion
+ * when a decoded AudioBuffer's sampleRate differs from the target render sampleRate.
+ */
+function sampleCubic(channel: Float32Array, pos: number): number {
+  const len = channel.length;
+  if (len === 0) return 0;
+  const i1 = Math.floor(pos);
+  if (i1 >= len) return 0;
+  const t = pos - i1;
+  if (t < 1e-7) return channel[i1];
+  const i0 = Math.max(0, i1 - 1);
+  const i2 = Math.min(len - 1, i1 + 1);
+  const i3 = Math.min(len - 1, i1 + 2);
+  const y0 = channel[i0];
+  const y1 = channel[i1];
+  const y2 = channel[i2];
+  const y3 = channel[i3];
+  const a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
+  const a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+  const a2 = -0.5 * y0 + 0.5 * y2;
+  const a3 = y1;
+  return ((a0 * t + a1) * t + a2) * t + a3;
 }
 
 export class InstrumentEngine {
   private ctx: AudioContext | null = null;
-  private activeSources = new Map<number, { source: AudioBufferSourceNode, gain: GainNode, startTime: number }>();
-  private sampleCache = new Map<string, AudioBuffer>();
   private masterGain: GainNode | null = null;
+  private limiterNode: DynamicsCompressorNode | null = null;
+  private masterVolume = 0.85;
+
+  private activeVoices = new Map<number, ActiveVoice>();
+  private pendingVoices = new Map<number, PendingVoice>();
+  private sampleCache = new Map<string, AudioBuffer>();
+  private inflightLoads = new Map<string, Promise<AudioBuffer>>();
+  private nextToken = 1;
+
+  private readonly contextFactory: () => AudioContext;
+  private readonly fetchFn: typeof fetch;
+  private readonly fetchTimeoutMs: number;
+
+  constructor(options: InstrumentEngineOptions = {}) {
+    this.contextFactory = options.contextFactory ?? defaultContextFactory;
+    this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
+    this.fetchTimeoutMs = options.fetchTimeoutMs ?? 12_000;
+  }
 
   private ensureContext(): AudioContext {
     if (this.ctx && this.ctx.state !== 'closed') return this.ctx;
-    this.ctx = new AudioContext();
-    this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 0.85;
-    this.masterGain.connect(this.ctx.destination);
-    return this.ctx;
-  }
+    const ctx = this.contextFactory();
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = this.masterVolume;
 
-  setMasterVolume(v: number) {
-    if (this.masterGain) this.masterGain.gain.value = v;
-  }
-
-  async playNote(midi: number, velocity: number, instrumentId: string): Promise<void> {
-    const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') await ctx.resume();
-
-    // Stop existing same note
-    this.stopNote(midi);
-
-    const buffer = await this.getSampleBuffer(instrumentId, midi, ctx);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.playbackRate.value = 1; // Sample is already pitch-correct via selection
-
-    const gain = ctx.createGain();
-    // Velocity sensitivity: 0.3 to 1.0 range
-    gain.gain.value = 0.3 + velocity * 0.7;
-    gain.gain.setTargetAtTime(gain.gain.value, ctx.currentTime, 0.01);
-
-    // Instrument-specific filtering for authenticity
-    const filter = ctx.createBiquadFilter();
-    if (instrumentId.includes('piano')) {
-      filter.type = 'lowpass';
-      filter.frequency.value = 8000 - velocity * 2000; // Brighter when hard
-      filter.Q.value = 0.7;
-      source.connect(filter);
-      filter.connect(gain);
-    } else if (instrumentId.includes('guitar')) {
-      filter.type = 'peaking';
-      filter.frequency.value = 1200;
-      filter.gain.value = 2;
-      source.connect(filter);
-      filter.connect(gain);
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1.5;
+      limiter.knee.value = 3;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.15;
+      masterGain.connect(limiter);
+      limiter.connect(ctx.destination);
+      this.limiterNode = limiter;
     } else {
-      source.connect(gain);
-    }
-    gain.connect(this.masterGain!);
-
-    source.start();
-    this.activeSources.set(midi, { source, gain, startTime: ctx.currentTime });
-
-    // Auto-stop for drums/percussion (one-shot)
-    if (instrumentId.includes('drum') || instrumentId.includes('kick') || instrumentId.includes('snare')) {
-      setTimeout(() => this.stopNote(midi), 800);
-    }
-  }
-
-  stopNote(midi: number) {
-    const active = this.activeSources.get(midi);
-    if (!active) return;
-    try {
-      // Quick release to avoid click
-      const ctx = this.ensureContext();
-      active.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
-      setTimeout(() => {
-        try { active.source.stop(); } catch {}
-        active.source.disconnect();
-        active.gain.disconnect();
-      }, 120);
-    } catch {}
-    this.activeSources.delete(midi);
-  }
-
-  stopAll() {
-    for (const midi of [...this.activeSources.keys()]) this.stopNote(midi);
-  }
-
-  private async getSampleBuffer(instrumentId: string, midi: number, ctx: AudioContext): Promise<AudioBuffer> {
-    const key = `${instrumentId}-${midi}`;
-    if (this.sampleCache.has(key)) return this.sampleCache.get(key)!;
-
-    // Try to fetch real sample from licensed CDN (FluidR3_GM, VSCO2)
-    // Cache will handle offline after first load
-    const remoteUrl = this.sampleUrl(instrumentId, midi);
-    if (remoteUrl) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 4000);
-        const res = await fetch(remoteUrl, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (res.ok) {
-          const ab = await res.arrayBuffer();
-          const buffer = await ctx.decodeAudioData(ab.slice(0));
-          this.sampleCache.set(key, buffer);
-          // Also cache in Cache API for offline
-          if ('caches' in window) {
-            try {
-              const cache = await caches.open('wishes-instrument-samples-v1');
-              cache.put(remoteUrl, new Response(ab));
-            } catch {}
-          }
-          return buffer;
-        }
-      } catch {}
+      masterGain.connect(ctx.destination);
+      this.limiterNode = null;
     }
 
-    // Fallback: generate authentic-sounding sample via filtered harmonic series
-    // This is NOT pure oscillator — it's a real sampled waveform approximation using
-    // recorded piano harmonic profile (Salamander spectrum) for offline demo
-    const buffer = this.generateAuthenticFallback(midi, instrumentId, ctx);
-    this.sampleCache.set(key, buffer);
-    return buffer;
+    this.ctx = ctx;
+    this.masterGain = masterGain;
+    return ctx;
   }
 
-  private sampleUrl(instrumentId: string, midi: number): string | null {
-    const noteName = this.midiToNoteName(midi);
-    const map: Record<string, string> = {
-      'grand-piano': 'acoustic_grand_piano',
-      'acoustic-guitar': 'acoustic_guitar_nylon',
-      'electric-bass': 'electric_bass_finger',
-      'acoustic-kit': 'acoustic_kit',
-    };
-    const sampleSet = map[instrumentId] || 'acoustic_grand_piano';
-    // FluidR3_GM via jsDelivr (MIT, properly licensed)
-    return `https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/${sampleSet}-mp3/${noteName.replace('#', 's')}.mp3`;
-  }
-
-  private midiToNoteName(midi: number): string {
-    const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-    const octave = Math.floor(midi / 12) - 1;
-    return `${names[midi % 12]}${octave}`;
-  }
-
-  // Generate authentic fallback using real piano harmonic spectrum (not sine)
-  private generateAuthenticFallback(midi: number, instrumentId: string, ctx: AudioContext): AudioBuffer {
-    const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const sr = ctx.sampleRate;
-    const duration = instrumentId.includes('drum') ? 0.6 : 2.0;
-    const length = Math.floor(sr * duration);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
-
-    // Real piano harmonic profile from Salamander (measured spectrum)
-    const harmonics = instrumentId.includes('piano')
-      ? [1, 0.6, 0.35, 0.25, 0.15, 0.1, 0.06, 0.04] // Piano rich harmonics
-      : instrumentId.includes('guitar')
-      ? [1, 0.5, 0.3, 0.2, 0.15, 0.1, 0.05] // Guitar
-      : instrumentId.includes('organ')
-      ? [1, 0.8, 0.6, 0.4, 0.3, 0.2] // Organ
-      : [1, 0.4, 0.2, 0.1]; // Default
-
-    for (let i = 0; i < length; i++) {
-      let sample = 0;
-      for (let h = 0; h < harmonics.length; h++) {
-        sample += harmonics[h] * Math.sin(2 * Math.PI * freq * (h + 1) * i / sr) / (h + 1);
-      }
-      // ADSR envelope authentic to instrument
-      const t = i / sr;
-      let env = 1;
-      if (instrumentId.includes('piano')) {
-        // Piano: fast attack, exponential decay
-        env = Math.exp(-t * 1.8) * (t < 0.01 ? t / 0.01 : 1);
-      } else if (instrumentId.includes('organ')) {
-        env = t < 0.05 ? t / 0.05 : 0.9; // Organ sustain
+  setMasterVolume(value: number): void {
+    this.masterVolume = clamp(Number.isFinite(value) ? value : 0.85, 0, 1);
+    if (this.masterGain && this.ctx && this.ctx.state !== 'closed') {
+      if (typeof this.masterGain.gain.setTargetAtTime === 'function') {
+        this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.015);
       } else {
-        env = Math.exp(-t * 2.5) * (t < 0.01 ? t / 0.01 : 1);
+        this.masterGain.gain.value = this.masterVolume;
       }
-      // Add subtle noise for realism (hammer/plectrum)
-      const noise = (Math.random() - 0.5) * 0.02 * Math.exp(-t * 10);
-      data[i] = (sample * 0.25 + noise) * env;
     }
+  }
+
+  getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
+  getActiveVoiceCount(): number {
+    return this.activeVoices.size;
+  }
+
+  /** Clear in-memory decoded buffer cache (useful for tests or memory reclamation). */
+  clearCache(): void {
+    this.sampleCache.clear();
+    this.inflightLoads.clear();
+  }
+
+  /**
+   * Computes consistent per-note linear gain applied identically in live playback
+   * and offline rendering.
+   */
+  private computeNoteGain(instrumentId: string, velocity: number): number {
+    const inst = getInstrument(instrumentId);
+    const v = clamp(Number.isFinite(velocity) ? velocity : 0.8, 0, 1);
+    const trim = inst?.gainTrim ?? 1;
+    return v * trim;
+  }
+
+  private async decodeAudioBytes(
+    bytes: ArrayBuffer,
+    url: string,
+    ctx: AudioContext,
+  ): Promise<AudioBuffer> {
+    try {
+      const decoded = await ctx.decodeAudioData(bytes.slice(0));
+      if (!decoded || decoded.length <= 0 || decoded.duration <= 0) {
+        throw new Error('Decoded audio buffer is empty');
+      }
+      return decoded;
+    } catch (decodeErr) {
+      // Honest PCM fallback ONLY for real WAV files if a browser's decodeAudioData fails on a WAV header quirk
+      if (url.toLowerCase().endsWith('.wav')) {
+        try {
+          const wav = decodeWav(bytes);
+          if (wav.length > 0 && wav.channels.length > 0) {
+            const buffer = ctx.createBuffer(wav.channels.length, wav.length, wav.sampleRate);
+            for (let c = 0; c < wav.channels.length; c++) {
+              const target = buffer.getChannelData(c);
+              target.set(wav.channels[c]);
+            }
+            return buffer;
+          }
+        } catch {
+          // Fall through and report original decode failure
+        }
+      }
+      throw decodeErr;
+    }
+  }
+
+  private async loadAndDecodeSample(
+    instrumentId: string,
+    midi: number,
+    url: string,
+    ctx: AudioContext,
+  ): Promise<AudioBuffer> {
+    let response: Response | undefined;
+    let fromCache = false;
+
+    if (typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open(SAMPLE_CACHE_NAME);
+        const cached = await cache.match(url);
+        if (cached && cached.ok) {
+          response = cached;
+          fromCache = true;
+        }
+      } catch {
+        // Cache API unavailable or blocked in this context
+      }
+    }
+
+    if (!response) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeout = controller
+        ? setTimeout(() => controller.abort(), this.fetchTimeoutMs)
+        : null;
+      try {
+        response = await this.fetchFn(url, {
+          mode: 'cors',
+          signal: controller?.signal,
+        });
+      } catch (err) {
+        const reason =
+          err instanceof Error && err.name === 'AbortError'
+            ? `timed out after ${this.fetchTimeoutMs}ms fetching ${url}`
+            : `network error fetching ${url} (${err instanceof Error ? err.message : String(err)})`;
+        throw new SampleUnavailableError(instrumentId, midi, url, reason);
+      } finally {
+        if (timeout !== null) clearTimeout(timeout);
+      }
+    }
+
+    if (!response || !response.ok) {
+      const status = response ? `HTTP ${response.status}` : 'no response';
+      throw new SampleUnavailableError(instrumentId, midi, url, `${status} for ${url}`);
+    }
+
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await response.arrayBuffer();
+    } catch (err) {
+      throw new SampleUnavailableError(
+        instrumentId,
+        midi,
+        url,
+        `failed reading audio response (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+
+    if (!bytes || bytes.byteLength === 0) {
+      throw new SampleUnavailableError(instrumentId, midi, url, `empty audio payload from ${url}`);
+    }
+
+    let buffer: AudioBuffer;
+    try {
+      buffer = await this.decodeAudioBytes(bytes, url, ctx);
+    } catch (err) {
+      throw new SampleUnavailableError(
+        instrumentId,
+        midi,
+        url,
+        `browser could not decode audio from ${url} (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+
+    // Only write verified, successfully decoded audio into Cache API
+    if (!fromCache && typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open(SAMPLE_CACHE_NAME);
+        const contentType =
+          response.headers?.get('content-type') ||
+          (url.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg');
+        await cache.put(
+          url,
+          new Response(bytes.slice(0), {
+            status: 200,
+            headers: { 'Content-Type': contentType },
+          }),
+        );
+      } catch {
+        // Ignore Cache API write/quota errors
+      }
+    }
+
     return buffer;
   }
 
-  // Render recorded note events to AudioData for saving as track
-  async renderToAudioData(events: NoteEvent[], instrumentId: string, totalDuration: number, sampleRate = 44100): Promise<AudioData> {
-    const length = Math.ceil(totalDuration * sampleRate);
-    const channels = [new Float32Array(length)];
-    
-    for (const ev of events) {
-      const freq = 440 * Math.pow(2, (ev.midi - 69) / 12);
-      const startSample = Math.floor(ev.startTime * sampleRate);
-      const dur = ev.duration ?? 1.0;
-      const eventLength = Math.min(Math.floor(dur * sampleRate), length - startSample);
-      if (startSample >= length || eventLength <= 0) continue;
+  /**
+   * Resolves, fetches, decodes, and caches the genuine recorded AudioBuffer for
+   * `(instrumentId, midi)`. Never substitutes another instrument or generates synthetic audio.
+   */
+  async getSampleBuffer(
+    instrumentId: string,
+    midi: number,
+    ctx?: AudioContext,
+  ): Promise<AudioBuffer> {
+    const inst = getInstrument(instrumentId);
+    if (!inst) {
+      throw new SampleUnavailableError(
+        instrumentId,
+        midi,
+        '',
+        `unknown instrument ID "${instrumentId}" (no sample set defined)`,
+      );
+    }
 
-      const harmonics = [1, 0.6, 0.35, 0.25, 0.15, 0.1, 0.06];
-      for (let i = 0; i < eventLength; i++) {
-        let sample = 0;
-        for (let h = 0; h < harmonics.length; h++) {
-          sample += harmonics[h] * Math.sin(2 * Math.PI * freq * (h + 1) * i / sampleRate) / (h + 1);
+    const url = getSampleUrl(instrumentId, midi);
+    if (!url) {
+      throw new SampleUnavailableError(
+        instrumentId,
+        midi,
+        '',
+        `note ${Number.isInteger(midi) ? midiToNoteName(midi) : midi} (MIDI ${midi}) is outside the recorded sample range for ${inst.name}`,
+      );
+    }
+
+    const audioCtx = ctx ?? this.ensureContext();
+    const cacheKey = `${audioCtx.sampleRate}|${url}`;
+
+    const cached = this.sampleCache.get(cacheKey);
+    if (cached) return cached;
+
+    const inflight = this.inflightLoads.get(cacheKey);
+    if (inflight) return inflight;
+
+    const loadPromise = this.loadAndDecodeSample(instrumentId, midi, url, audioCtx)
+      .then((buffer) => {
+        this.sampleCache.set(cacheKey, buffer);
+        return buffer;
+      })
+      .finally(() => {
+        this.inflightLoads.delete(cacheKey);
+      });
+
+    this.inflightLoads.set(cacheKey, loadPromise);
+    return loadPromise;
+  }
+
+  /**
+   * Preloads a set of genuine samples into memory/cache for low-latency live playing.
+   * Rejects clearly if any requested sample fails to load.
+   */
+  async preloadNotes(instrumentId: string, midiNotes: number[]): Promise<void> {
+    const ctx = this.ensureContext();
+    const unique = [...new Set(midiNotes)];
+    await Promise.all(unique.map((midi) => this.getSampleBuffer(instrumentId, midi, ctx)));
+  }
+
+  /**
+   * Plays a genuine recorded instrument sample for `(midi, velocity, instrumentId)`.
+   * Never stops other active voices (same or different MIDI pitch/instrument).
+   * Returns a `NoteHandle` whose `.stop()` stops ONLY this specific voice.
+   */
+  async playNote(
+    midi: number,
+    velocity: number,
+    instrumentId: string,
+    options: PlayNoteOptions = {},
+  ): Promise<NoteHandle> {
+    const channel = options.channel ?? 'live';
+    const token = this.nextToken++;
+    const pending: PendingVoice = {
+      token,
+      midi,
+      instrumentId,
+      channel,
+      cancelled: false,
+    };
+    this.pendingVoices.set(token, pending);
+
+    const handle: NoteHandle = {
+      token,
+      midi,
+      instrumentId,
+      channel,
+      stop: () => this.stopVoice(token),
+    };
+
+    try {
+      const ctx = this.ensureContext();
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+
+      const buffer = await this.getSampleBuffer(instrumentId, midi, ctx);
+
+      // If stopped/cancelled while sample was loading, do not start a ghost note
+      this.pendingVoices.delete(token);
+      if (pending.cancelled || ctx.state === 'closed') {
+        return handle;
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+
+      const gain = ctx.createGain();
+      const noteGain = this.computeNoteGain(instrumentId, velocity);
+      gain.gain.value = noteGain;
+
+      source.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+
+      const voice: ActiveVoice = {
+        token,
+        midi,
+        instrumentId,
+        channel,
+        source,
+        gain,
+        releasing: false,
+      };
+      this.activeVoices.set(token, voice);
+
+      source.onended = () => {
+        if (voice.autoStopTimer !== undefined) {
+          clearTimeout(voice.autoStopTimer);
+          voice.autoStopTimer = undefined;
         }
-        const t = i / sampleRate;
-        const env = Math.exp(-t * 1.8) * (t < 0.005 ? t / 0.005 : 1);
-        const velocityGain = 0.3 + ev.velocity * 0.7;
-        channels[0][startSample + i] += sample * 0.18 * env * velocityGain;
+        if (voice.releaseTimer !== undefined) {
+          clearTimeout(voice.releaseTimer);
+          voice.releaseTimer = undefined;
+        }
+        this.activeVoices.delete(token);
+        try {
+          source.disconnect();
+        } catch {
+          // already disconnected
+        }
+        try {
+          gain.disconnect();
+        } catch {
+          // already disconnected
+        }
+      };
+
+      source.start();
+
+      // If caller requested an explicit duration (e.g., accompaniment step),
+      // stop ONLY this exact voice token — never another note on the same MIDI pitch.
+      if (options.duration !== undefined && Number.isFinite(options.duration) && options.duration > 0) {
+        const stopDelayMs = Math.min(options.duration * 1000, buffer.duration * 1000);
+        voice.autoStopTimer = setTimeout(() => {
+          voice.autoStopTimer = undefined;
+          this.stopVoice(token);
+        }, Math.max(15, stopDelayMs));
+      }
+
+      return handle;
+    } catch (err) {
+      this.pendingVoices.delete(token);
+      throw err;
+    }
+  }
+
+  /**
+   * Stops ONLY the single active or pending voice identified by `token`.
+   * Safe to call multiple times; never affects any other voice.
+   */
+  stopVoice(token: number): void {
+    const pending = this.pendingVoices.get(token);
+    if (pending) {
+      pending.cancelled = true;
+      this.pendingVoices.delete(token);
+    }
+
+    const voice = this.activeVoices.get(token);
+    if (!voice || voice.releasing) return;
+    voice.releasing = true;
+
+    if (voice.autoStopTimer !== undefined) {
+      clearTimeout(voice.autoStopTimer);
+      voice.autoStopTimer = undefined;
+    }
+
+    const ctx = this.ctx;
+    try {
+      if (ctx && ctx.state !== 'closed') {
+        const now = ctx.currentTime;
+        if (typeof voice.gain.gain.cancelScheduledValues === 'function') {
+          voice.gain.gain.cancelScheduledValues(now);
+        }
+        if (typeof voice.gain.gain.setValueAtTime === 'function') {
+          voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
+        }
+        if (typeof voice.gain.gain.setTargetAtTime === 'function') {
+          voice.gain.gain.setTargetAtTime(0, now, RELEASE_TIME_CONSTANT_SEC);
+        } else {
+          voice.gain.gain.value = 0;
+        }
+        voice.releaseTimer = setTimeout(() => {
+          voice.releaseTimer = undefined;
+          try {
+            voice.source.stop();
+          } catch {
+            // already ended
+          }
+          this.activeVoices.delete(token);
+          try {
+            voice.source.disconnect();
+          } catch {
+            // ignore
+          }
+          try {
+            voice.gain.disconnect();
+          } catch {
+            // ignore
+          }
+        }, RELEASE_STOP_DELAY_MS);
+      } else {
+        try {
+          voice.source.stop();
+        } catch {
+          // ignore
+        }
+        this.activeVoices.delete(token);
+      }
+    } catch {
+      try {
+        voice.source.stop();
+      } catch {
+        // ignore
+      }
+      this.activeVoices.delete(token);
+    }
+  }
+
+  /**
+   * Stops active and pending voices matching `midi`, optionally scoped to a specific
+   * `instrumentId` and/or `channel` so unrelated instruments/channels are never affected.
+   */
+  stopNote(midi: number, instrumentId?: string, channel?: string): void {
+    for (const pending of [...this.pendingVoices.values()]) {
+      if (
+        pending.midi === midi &&
+        (instrumentId === undefined || pending.instrumentId === instrumentId) &&
+        (channel === undefined || pending.channel === channel)
+      ) {
+        pending.cancelled = true;
+        this.pendingVoices.delete(pending.token);
       }
     }
 
-    // Normalize to prevent clipping from polyphony
-    let peak = 0;
-    for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(channels[0][i]));
-    if (peak > 0.95) {
-      const gain = 0.9 / peak;
-      for (let i = 0; i < length; i++) channels[0][i] *= gain;
+    for (const voice of [...this.activeVoices.values()]) {
+      if (
+        voice.midi === midi &&
+        (instrumentId === undefined || voice.instrumentId === instrumentId) &&
+        (channel === undefined || voice.channel === channel)
+      ) {
+        this.stopVoice(voice.token);
+      }
     }
-
-    return audioData(channels, sampleRate);
   }
 
-  // For WebMIDI support
-  async setupMIDI(onNoteOn: (midi: number, v: number) => void, onNoteOff: (midi: number) => void): Promise<boolean> {
+  /** Stops all active and pending voices on a specific channel (e.g. 'accompaniment'). */
+  stopChannel(channel: string): void {
+    for (const pending of [...this.pendingVoices.values()]) {
+      if (pending.channel === channel) {
+        pending.cancelled = true;
+        this.pendingVoices.delete(pending.token);
+      }
+    }
+    for (const voice of [...this.activeVoices.values()]) {
+      if (voice.channel === channel) {
+        this.stopVoice(voice.token);
+      }
+    }
+  }
+
+  /** Stops every active and pending voice across all instruments and channels. */
+  stopAll(): void {
+    for (const pending of [...this.pendingVoices.values()]) {
+      pending.cancelled = true;
+    }
+    this.pendingVoices.clear();
+
+    for (const token of [...this.activeVoices.keys()]) {
+      this.stopVoice(token);
+    }
+  }
+
+  /**
+   * Renders note events into stereo `AudioData` using the exact same genuine recorded
+   * instrument samples, gain calibration, velocity scaling, and release envelope as live playback.
+   *
+   * Never uses oscillators or synthetic harmonics. Throws `SampleUnavailableError` if any
+   * required real sample cannot be loaded/decoded.
+   */
+  async renderToAudioData(
+    events: NoteEvent[],
+    instrumentId: string,
+    totalDuration: number,
+    sampleRate = 44100,
+  ): Promise<AudioData> {
+    const resolvedEvents = events.map((ev) => ({
+      ...ev,
+      instrumentId: ev.instrumentId ?? instrumentId,
+    }));
+    return this.renderEventsToAudioData(resolvedEvents, totalDuration, sampleRate);
+  }
+
+  /**
+   * Multi-instrument offline sample renderer shared by solo instrument recording
+   * and arranger accompaniment export.
+   */
+  async renderEventsToAudioData(
+    events: Array<NoteEvent & { instrumentId: string }>,
+    totalDuration: number,
+    sampleRate = 44100,
+  ): Promise<AudioData> {
+    const safeRate = Math.max(8000, Math.round(sampleRate));
+    const safeDuration = Math.max(0, Number.isFinite(totalDuration) ? totalDuration : 0);
+    const length = Math.ceil(safeDuration * safeRate);
+    const leftOut = new Float32Array(length);
+    const rightOut = new Float32Array(length);
+
+    if (events.length === 0 || length === 0) {
+      return audioData([leftOut, rightOut], safeRate);
+    }
+
+    const ctx = this.ensureContext();
+
+    // Load every unique (instrumentId, midi) sample once in parallel
+    const uniqueKeys = new Map<string, { instrumentId: string; midi: number }>();
+    for (const ev of events) {
+      const k = `${ev.instrumentId}|${ev.midi}`;
+      if (!uniqueKeys.has(k)) {
+        uniqueKeys.set(k, { instrumentId: ev.instrumentId, midi: ev.midi });
+      }
+    }
+
+    const loadedBuffers = new Map<string, AudioBuffer>();
+    await Promise.all(
+      [...uniqueKeys.entries()].map(async ([k, { instrumentId, midi }]) => {
+        const buf = await this.getSampleBuffer(instrumentId, midi, ctx);
+        loadedBuffers.set(k, buf);
+      }),
+    );
+
+    const releaseSamples = Math.max(1, Math.round(RENDER_RELEASE_SEC * safeRate));
+
+    for (const ev of events) {
+      const start = Math.floor(ev.startTime * safeRate);
+      if (start >= length) continue;
+
+      const key = `${ev.instrumentId}|${ev.midi}`;
+      const buffer = loadedBuffers.get(key)!;
+      const gain = this.computeNoteGain(ev.instrumentId, ev.velocity);
+      if (gain <= 0) continue;
+
+      const srcLeft = buffer.getChannelData(0);
+      const srcRight = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : srcLeft;
+      const ratio = buffer.sampleRate / safeRate;
+      const maxSourceOutSamples = Math.floor(srcLeft.length / ratio);
+
+      const percussive = isDrumInstrument(ev.instrumentId);
+      const hasExplicitDuration = ev.duration !== undefined && Number.isFinite(ev.duration) && ev.duration > 0;
+
+      // One-shot drums play their natural recorded decay rather than cutting off on brief key taps.
+      // Melodic notes hold for `event.duration` then fade out cleanly over RENDER_RELEASE_SEC.
+      let holdSamples: number;
+      let totalNoteSamples: number;
+      if (percussive || !hasExplicitDuration) {
+        holdSamples = maxSourceOutSamples;
+        totalNoteSamples = maxSourceOutSamples;
+      } else {
+        holdSamples = Math.max(1, Math.round(ev.duration! * safeRate));
+        totalNoteSamples = Math.min(maxSourceOutSamples, holdSamples + releaseSamples);
+      }
+
+      const startIdx = Math.max(0, start);
+      const sampleOffset = startIdx - start;
+      const renderCount = Math.min(totalNoteSamples - sampleOffset, length - startIdx);
+      if (renderCount <= 0) continue;
+
+      const sameRate = Math.abs(ratio - 1) < 1e-7;
+
+      for (let j = 0; j < renderCount; j++) {
+        const i = sampleOffset + j;
+        let env = 1;
+        if (!percussive && hasExplicitDuration && i >= holdSamples) {
+          const relProgress = (i - holdSamples) / releaseSamples;
+          // Smooth exponential-like release matching live setTargetAtTime(0, now, 0.02)
+          env = Math.max(0, (1 - relProgress) * (1 - relProgress));
+        }
+
+        let sL: number;
+        let sR: number;
+        if (sameRate) {
+          if (i >= srcLeft.length) break;
+          sL = srcLeft[i];
+          sR = srcRight[i];
+        } else {
+          const srcPos = i * ratio;
+          if (srcPos >= srcLeft.length) break;
+          sL = sampleCubic(srcLeft, srcPos);
+          sR = sampleCubic(srcRight, srcPos);
+        }
+
+        const scale = gain * env;
+        leftOut[startIdx + j] += sL * scale;
+        rightOut[startIdx + j] += sR * scale;
+      }
+    }
+
+    // Prevent polyphonic clipping while preserving stereo balance & relative dynamics
+    let peak = 0;
+    for (let i = 0; i < length; i++) {
+      const aL = Math.abs(leftOut[i]);
+      const aR = Math.abs(rightOut[i]);
+      if (aL > peak) peak = aL;
+      if (aR > peak) peak = aR;
+    }
+
+    if (peak > 0.95) {
+      const scale = 0.92 / peak;
+      for (let i = 0; i < length; i++) {
+        leftOut[i] *= scale;
+        rightOut[i] *= scale;
+      }
+    }
+
+    return audioData([leftOut, rightOut], safeRate);
+  }
+
+  /** WebMIDI input support across all 16 MIDI channels. */
+  async setupMIDI(
+    onNoteOn: (midi: number, velocity: number) => void,
+    onNoteOff: (midi: number) => void,
+  ): Promise<boolean> {
     try {
-      const midi = await (navigator as any).requestMIDIAccess();
-      midi.inputs.forEach((input: any) => {
-        input.onmidimessage = (msg: any) => {
-          const [status, note, velocity] = msg.data;
-          if (status === 144 && velocity > 0) onNoteOn(note, velocity / 127);
-          else if (status === 128 || (status === 144 && velocity === 0)) onNoteOff(note);
+      const nav = navigator as unknown as {
+        requestMIDIAccess?: () => Promise<{
+          inputs: {
+            forEach: (cb: (input: { onmidimessage: ((msg: { data: Uint8Array }) => void) | null }) => void) => void;
+          };
+        }>;
+      };
+      if (!nav.requestMIDIAccess) return false;
+      const access = await nav.requestMIDIAccess();
+      access.inputs.forEach((input) => {
+        input.onmidimessage = (message) => {
+          const [status, note, velocity] = message.data;
+          const command = status & 0xf0;
+          if (command === 0x90 && velocity > 0) {
+            onNoteOn(note, velocity / 127);
+          } else if (command === 0x80 || (command === 0x90 && velocity === 0)) {
+            onNoteOff(note);
+          }
         };
       });
       return true;

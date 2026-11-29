@@ -159,7 +159,7 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
         <section className="home-card">
         <section className="home-card" style={{ borderColor: 'var(--accent)', borderWidth: 2 }}>
           <h2>🎹 Create Instrument Track</h2>
-          <p>Real sampled instruments — Grand Piano, Guitar, Bass, Drums. Play keyboard while hearing vocals/background, record as separate track. Authentic samples (Salamander CC BY 3.0, VSCO2).</p>
+          <p>Real sampled instruments — Grand Piano, Guitar, Bass, Drums. Play keyboard while hearing vocals/background, record as separate track. Authentic open-licensed samples (FluidR3_GM, MusyngKite, FatBoy, Pearl Master Studio, AVL Drumkits, TR-505, Philharmonia).</p>
           <button type="button" className="btn btn-primary" aria-label="Create Instrument Track, open real instrument studio" onClick={() => onOpenInstruments?.()}>Create Instrument Track</button>
           <p className="hint">Instruments → Keyboard → Grand Piano → Play while background plays → Record → Saved as separate track, all tracks play together.</p>
         </section>

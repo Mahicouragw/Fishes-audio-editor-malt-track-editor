@@ -1,0 +1,446 @@
+import { describe, expect, it, vi } from 'vitest';
+import { InstrumentEngine, SampleUnavailableError } from './instrumentEngine';
+import { getInstrument, getSampleUrl } from './instruments';
+import { audioData } from './dsp';
+import { decodeWav, encodeWavBytes } from './wav';
+import { mixEntries } from './mixdown';
+
+interface TrackedSource {
+  buffer: AudioBuffer | null;
+  started: boolean;
+  stopped: boolean;
+  disconnected: boolean;
+  onended: (() => void) | null;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+}
+
+interface TrackedGain {
+  gain: {
+    value: number;
+    setTargetAtTime: ReturnType<typeof vi.fn>;
+    setValueAtTime: ReturnType<typeof vi.fn>;
+    cancelScheduledValues: ReturnType<typeof vi.fn>;
+    linearRampToValueAtTime: ReturnType<typeof vi.fn>;
+  };
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+}
+
+/**
+ * Deterministic WebAudio harness that decodes REAL WAV payloads using `decodeWav`
+ * (zero synthetic fallback — invalid bytes reject just like real browsers).
+ */
+function createTestAudioHarness(contextSampleRate = 44100) {
+  const sources: TrackedSource[] = [];
+  const gains: TrackedGain[] = [];
+  let failDecodeAudioData = false;
+
+  const createBuffer = (channels: number, length: number, sr: number): AudioBuffer => {
+    const chData = Array.from({ length: channels }, () => new Float32Array(length));
+    return {
+      numberOfChannels: channels,
+      length,
+      sampleRate: sr,
+      duration: length / sr,
+      getChannelData: (c: number) => chData[c],
+      copyToChannel: (src: Float32Array, c: number) => chData[c].set(src),
+    } as unknown as AudioBuffer;
+  };
+
+  const ctx = {
+    state: 'running' as AudioContextState,
+    currentTime: 0,
+    sampleRate: contextSampleRate,
+    destination: {} as AudioNode,
+    resume: vi.fn(async () => {
+      ctx.state = 'running';
+    }),
+    createBuffer,
+    createGain: vi.fn(() => {
+      const g: TrackedGain = {
+        gain: {
+          value: 1,
+          setTargetAtTime: vi.fn((v: number) => {
+            g.gain.value = v;
+          }),
+          setValueAtTime: vi.fn((v: number) => {
+            g.gain.value = v;
+          }),
+          cancelScheduledValues: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      gains.push(g);
+      return g as unknown as GainNode;
+    }),
+    createDynamicsCompressor: vi.fn(() => ({
+      threshold: { value: 0 },
+      knee: { value: 0 },
+      ratio: { value: 0 },
+      attack: { value: 0 },
+      release: { value: 0 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    })),
+    createBufferSource: vi.fn(() => {
+      const src: TrackedSource = {
+        buffer: null,
+        started: false,
+        stopped: false,
+        disconnected: false,
+        onended: null,
+        start: vi.fn(() => {
+          src.started = true;
+        }),
+        stop: vi.fn(() => {
+          if (!src.stopped) {
+            src.stopped = true;
+            src.onended?.();
+          }
+        }),
+        connect: vi.fn(),
+        disconnect: vi.fn(() => {
+          src.disconnected = true;
+        }),
+      };
+      sources.push(src);
+      return src as unknown as AudioBufferSourceNode;
+    }),
+    decodeAudioData: vi.fn(async (buf: ArrayBuffer) => {
+      if (failDecodeAudioData) {
+        throw new Error('Simulated browser decodeAudioData rejection');
+      }
+      const wav = decodeWav(buf);
+      const ab = createBuffer(wav.channels.length, wav.length, wav.sampleRate);
+      wav.channels.forEach((ch, idx) => ab.getChannelData(idx).set(ch));
+      return ab;
+    }),
+  };
+
+  return {
+    ctx: ctx as unknown as AudioContext,
+    sources,
+    gains,
+    setFailDecodeAudioData(flag: boolean) {
+      failDecodeAudioData = flag;
+    },
+  };
+}
+
+/** Builds a real encoded stereo WAV ArrayBuffer with a distinct deterministic signature value per sample URL. */
+function makeSignedSampleWav(leftVal: number, rightVal: number, frames = 8820, sampleRate = 44100): ArrayBuffer {
+  const left = new Float32Array(frames).fill(leftVal);
+  const right = new Float32Array(frames).fill(rightVal);
+  const bytes = encodeWavBytes(audioData([left, right], sampleRate), { bitDepth: 16, channels: 2 });
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+function createSampleMapFetch(samples: Record<string, ArrayBuffer>, delayMs = 0) {
+  const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    const payload = samples[url];
+    if (!payload) {
+      return new Response(null, { status: 404, statusText: 'Not Found' });
+    }
+    return new Response(payload.slice(0), {
+      status: 200,
+      headers: { 'Content-Type': 'audio/wav' },
+    });
+  });
+  return fetchSpy as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+}
+
+describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rendering)', () => {
+  it('plays simultaneous chords and multiple overlapping notes on the same MIDI pitch without stopping each other', async () => {
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('grand-piano', 60)]: makeSignedSampleWav(0.25, 0.2),
+      [getSampleUrl('grand-piano', 64)]: makeSignedSampleWav(0.3, 0.25),
+      [getSampleUrl('grand-piano', 67)]: makeSignedSampleWav(0.35, 0.3),
+    };
+    const fetchFn = createSampleMapFetch(samples);
+    const engine = new InstrumentEngine({ contextFactory: () => harness.ctx, fetchFn });
+
+    // Play a C major chord simultaneously
+    const hC = await engine.playNote(60, 0.8, 'grand-piano');
+    const hE = await engine.playNote(64, 0.8, 'grand-piano');
+    const hG = await engine.playNote(67, 0.8, 'grand-piano');
+    // Strike C4 a second time while first C4 is still sounding
+    const hC2 = await engine.playNote(60, 0.6, 'grand-piano');
+
+    expect(engine.getActiveVoiceCount()).toBe(4);
+    expect(hC.token).not.toBe(hC2.token);
+    expect(harness.sources.every((s) => s.started && !s.stopped)).toBe(true);
+
+    // Stopping ONLY the first C4 must leave E4, G4, and the second C4 playing!
+    hC.stop();
+    await new Promise((r) => setTimeout(r, 130));
+    expect(harness.sources[0].stopped).toBe(true);
+    expect(harness.sources[1].stopped).toBe(false);
+    expect(harness.sources[2].stopped).toBe(false);
+    expect(harness.sources[3].stopped).toBe(false);
+    expect(engine.getActiveVoiceCount()).toBe(3);
+
+    engine.stopAll();
+    await new Promise((r) => setTimeout(r, 130));
+    expect(engine.getActiveVoiceCount()).toBe(0);
+  });
+
+  it('isolates stopNote by instrumentId and channel so accompaniment never stops live melody', async () => {
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('grand-piano', 60)]: makeSignedSampleWav(0.25, 0.25),
+      [getSampleUrl('string-ensemble', 60)]: makeSignedSampleWav(0.4, 0.4),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    await engine.playNote(60, 0.8, 'grand-piano', { channel: 'live' });
+    await engine.playNote(60, 0.7, 'string-ensemble', { channel: 'accompaniment' });
+    expect(engine.getActiveVoiceCount()).toBe(2);
+
+    // Stopping accompaniment on MIDI 60 must NOT stop the live grand-piano voice on MIDI 60
+    engine.stopNote(60, 'string-ensemble', 'accompaniment');
+    await new Promise((r) => setTimeout(r, 130));
+    expect(harness.sources[0].stopped).toBe(false);
+    expect(harness.sources[1].stopped).toBe(true);
+    expect(engine.getActiveVoiceCount()).toBe(1);
+
+    // stopChannel('accompaniment') also leaves 'live' untouched
+    engine.stopChannel('accompaniment');
+    await new Promise((r) => setTimeout(r, 130));
+    expect(harness.sources[0].stopped).toBe(false);
+    expect(engine.getActiveVoiceCount()).toBe(1);
+  });
+
+  it('auto-stop duration timer stops ONLY its exact voice token and never stops a newer hit on the same pitch', async () => {
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('snare', 38)]: makeSignedSampleWav(0.6, 0.6, 44100),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    // Hit 1 with short 40ms duration, then immediately hit 2 with no duration cap
+    await engine.playNote(38, 0.8, 'snare', { duration: 0.04 });
+    await engine.playNote(38, 0.9, 'snare');
+    expect(engine.getActiveVoiceCount()).toBe(2);
+
+    // Wait past hit 1's auto-stop + release delay
+    await new Promise((r) => setTimeout(r, 180));
+    expect(harness.sources[0].stopped).toBe(true);
+    expect(harness.sources[1].stopped).toBe(false);
+    expect(engine.getActiveVoiceCount()).toBe(1);
+  });
+
+  it('cancels a pending voice when released while its sample is still loading (zero ghost notes)', async () => {
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('acoustic-guitar', 64)]: makeSignedSampleWav(0.3, 0.3),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples, 40),
+    });
+
+    const playPromise = engine.playNote(64, 0.8, 'acoustic-guitar', { channel: 'live' });
+    // User releases the key before the 40ms fetch finishes
+    engine.stopNote(64, 'acoustic-guitar', 'live');
+    await playPromise;
+
+    expect(harness.sources.length).toBe(0);
+    expect(engine.getActiveVoiceCount()).toBe(0);
+  });
+
+  it('deduplicates concurrent fetches for the same sample URL and caches decoded AudioBuffers', async () => {
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('electric-bass', 36)]: makeSignedSampleWav(0.3, 0.3),
+    };
+    const fetchFn = createSampleMapFetch(samples, 25);
+    const engine = new InstrumentEngine({ contextFactory: () => harness.ctx, fetchFn });
+
+    await Promise.all([
+      engine.playNote(36, 0.8, 'electric-bass'),
+      engine.playNote(36, 0.7, 'electric-bass'),
+    ]);
+    await engine.playNote(36, 0.9, 'electric-bass');
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(engine.getActiveVoiceCount()).toBe(3);
+  });
+
+  it('throws SampleUnavailableError for unknown IDs, HTTP 404, or corrupt payloads (zero piano or synthetic fallback)', async () => {
+    const harness = createTestAudioHarness();
+    const corruptUrl = getSampleUrl('church-organ', 60);
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === corruptUrl) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const engine = new InstrumentEngine({ contextFactory: () => harness.ctx, fetchFn });
+
+    // Unknown ID must NOT substitute grand-piano
+    await expect(engine.playNote(60, 0.8, 'not-a-real-instrument')).rejects.toThrow(SampleUnavailableError);
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    // Missing HTTP 404 sample throws cleanly
+    await expect(engine.playNote(60, 0.8, 'acoustic-guitar')).rejects.toThrow(SampleUnavailableError);
+
+    // Undecodable corrupt audio throws cleanly (no synthetic fallback)
+    await expect(engine.playNote(60, 0.8, 'church-organ')).rejects.toThrow(SampleUnavailableError);
+    expect(harness.sources.length).toBe(0);
+  });
+
+  it('persists masterVolume configured before first AudioContext creation', async () => {
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('grand-piano', 60)]: makeSignedSampleWav(0.25, 0.25),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    engine.setMasterVolume(0.42);
+    expect(engine.getMasterVolume()).toBeCloseTo(0.42, 4);
+
+    await engine.playNote(60, 0.8, 'grand-piano');
+    // gains[0] is the masterGain created in ensureContext()
+    expect(harness.gains[0].gain.value).toBeCloseTo(0.42, 4);
+
+    engine.setMasterVolume(0.75);
+    expect(harness.gains[0].gain.value).toBeCloseTo(0.75, 4);
+  });
+
+  it('falls back cleanly to real WAV PCM decoding when decodeAudioData rejects on a valid .wav sample', async () => {
+    const harness = createTestAudioHarness();
+    harness.setFailDecodeAudioData(true);
+    const kickUrl = getSampleUrl('kick', 36);
+    expect(kickUrl.endsWith('.wav')).toBe(true);
+
+    const samples: Record<string, ArrayBuffer> = {
+      [kickUrl]: makeSignedSampleWav(0.5, -0.5, 4410),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    const handle = await engine.playNote(36, 0.8, 'kick');
+    expect(handle.instrumentId).toBe('kick');
+    expect(harness.sources.length).toBe(1);
+    expect(harness.sources[0].buffer?.getChannelData(0)[10]).toBeCloseTo(0.5, 2);
+    expect(harness.sources[0].buffer?.getChannelData(1)[10]).toBeCloseTo(-0.5, 2);
+  });
+
+  it('renderToAudioData renders genuine stereo samples with exact timing, velocity, release fade, SRC, and clipping prevention', async () => {
+    const harness = createTestAudioHarness(44100);
+    const guitarUrl = getSampleUrl('acoustic-guitar', 60);
+    const pianoUrl = getSampleUrl('grand-piano', 60);
+    const kickUrl = getSampleUrl('kick', 36);
+
+    // Distinct PCM signatures so we verify real sample rendering (guitar ≠ piano ≠ kick!)
+    const samples: Record<string, ArrayBuffer> = {
+      [guitarUrl]: makeSignedSampleWav(0.15, 0.05, 22050, 44100), // 0.5s stereo guitar sample
+      [pianoUrl]: makeSignedSampleWav(0.35, -0.2, 22050, 44100),  // 0.5s stereo piano sample
+      [kickUrl]: makeSignedSampleWav(0.6, 0.6, 13230, 44100),     // 0.3s drum sample
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    const guitarTrim = getInstrument('acoustic-guitar')!.gainTrim!;
+    const rendered = await engine.renderToAudioData(
+      [{ midi: 60, velocity: 0.5, startTime: 0.1, duration: 0.15 }],
+      'acoustic-guitar',
+      0.5,
+      44100,
+    );
+
+    expect(rendered.channels.length).toBe(2);
+    expect(rendered.sampleRate).toBe(44100);
+    // Silence before startTime (0.1s = sample 4410)
+    expect(rendered.channels[0][1000]).toBe(0);
+    // Exact stereo ratio & velocity * gainTrim during hold window [0.1s..0.25s]
+    const expectedL = 0.15 * 0.5 * guitarTrim;
+    const expectedR = 0.05 * 0.5 * guitarTrim;
+    expect(rendered.channels[0][6000]).toBeCloseTo(expectedL, 2);
+    expect(rendered.channels[1][6000]).toBeCloseTo(expectedR, 2);
+    // Smooth release tail decays after hold end (0.25s = sample 11025) and finishes silent
+    const midRelease = rendered.channels[0][11025 + Math.round(0.03 * 44100)];
+    expect(midRelease).toBeGreaterThan(0);
+    expect(midRelease).toBeLessThan(expectedL);
+    expect(rendered.channels[0][16000]).toBe(0);
+
+    // Sample-rate conversion (44100 source -> 48000 target) preserves exact wall-clock timing
+    const rendered48k = await engine.renderToAudioData(
+      [{ midi: 60, velocity: 0.5, startTime: 0.1, duration: 0.15 }],
+      'acoustic-guitar',
+      0.5,
+      48000,
+    );
+    expect(rendered48k.sampleRate).toBe(48000);
+    expect(rendered48k.channels[0][Math.round(0.05 * 48000)]).toBe(0);
+    expect(rendered48k.channels[0][Math.round(0.15 * 48000)]).toBeCloseTo(expectedL, 2);
+
+    // Drum one-shot ignores tiny key-tap duration and lets full real drum decay ring out
+    const renderedKick = await engine.renderToAudioData(
+      [{ midi: 36, velocity: 0.8, startTime: 0, duration: 0.05 }],
+      'kick',
+      0.4,
+      44100,
+    );
+    // Still audible at 0.2s even though key-tap duration was 0.05s
+    expect(Math.abs(renderedKick.channels[0][Math.round(0.2 * 44100)])).toBeGreaterThan(0.1);
+
+    // Polyphonic dense chord clipping prevention: peak stays <= 0.95 (never clips > 1.0)
+    const loudMix = await engine.renderEventsToAudioData(
+      [
+        { midi: 60, velocity: 1, startTime: 0, duration: 0.2, instrumentId: 'grand-piano' },
+        { midi: 60, velocity: 1, startTime: 0, duration: 0.2, instrumentId: 'grand-piano' },
+        { midi: 60, velocity: 1, startTime: 0, duration: 0.2, instrumentId: 'grand-piano' },
+        { midi: 60, velocity: 1, startTime: 0, duration: 0.2, instrumentId: 'acoustic-guitar' },
+      ],
+      0.3,
+      44100,
+    );
+    let peak = 0;
+    for (const ch of loudMix.channels) {
+      for (let i = 0; i < ch.length; i++) {
+        const a = Math.abs(ch[i]);
+        if (a > peak) peak = a;
+      }
+    }
+    expect(peak).toBeGreaterThan(0.85);
+    expect(peak).toBeLessThanOrEqual(0.95);
+
+    // Full export round-trip consistency: render -> mixEntries -> encodeWavBytes -> decodeWav
+    const mixed = mixEntries([{ data: rendered, start: 0.25, gain: 1 }], 44100, 2);
+    const wavBytes = encodeWavBytes(mixed, { bitDepth: 16, channels: 2 });
+    const wavBuf = wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer;
+    const decodedExport = decodeWav(wavBuf);
+    expect(decodedExport.sampleRate).toBe(44100);
+    expect(decodedExport.channels.length).toBe(2);
+    // Silence before 0.35s (clip start 0.25 + note start 0.1)
+    expect(Math.abs(decodedExport.channels[0][Math.round(0.2 * 44100)])).toBeLessThan(1e-4);
+    // Note present at 0.4s
+    expect(decodedExport.channels[0][Math.round(0.4 * 44100)]).toBeCloseTo(expectedL, 2);
+  });
+});

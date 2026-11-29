@@ -1,13 +1,52 @@
 /**
- * Automatic Accompaniment Engine — low-latency, professional
- * Plays drums/bass/guitar/piano/strings in time, follows chord changes without glitches
+ * Automatic Accompaniment Engine — low-latency, authentic sampled accompaniment.
+ * Plays drums, bass, guitar, piano, strings, and brass in time using genuine
+ * recorded instrument samples via InstrumentEngine (no oscillator or synthetic substitutes).
  */
-import type { DetectedChord, Pattern, PartVolumes, Section, StyleName } from './arranger';
+import type { AudioData } from '../types';
+import { clamp } from '../types';
+import type { DetectedChord, PatternStep, PartVolumes, Section, StyleName } from './arranger';
 import { getPattern, chordTones } from './arranger';
-import { instrumentEngine } from './instrumentEngine';
+import { audioData } from './dsp';
+import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
+
+export interface RecordedChordEvent {
+  time: number;
+  chord: DetectedChord | null;
+  section: Section;
+  style: StyleName;
+}
+
+const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
+  kick: { instrumentId: 'kick', midi: 36 },
+  snare: { instrumentId: 'snare', midi: 38 },
+  hihat: { instrumentId: 'hihat', midi: 42 },
+  crash: { instrumentId: 'cymbals', midi: 49 },
+  ride: { instrumentId: 'cymbals', midi: 51 },
+};
+
+const CHORD_INTERVALS: Record<DetectedChord['type'], number[]> = {
+  major: [0, 4, 7],
+  minor: [0, 3, 7],
+  dim: [0, 3, 6],
+  aug: [0, 4, 8],
+  '7': [0, 4, 7, 10],
+  maj7: [0, 4, 7, 11],
+  m7: [0, 3, 7, 10],
+  m7b5: [0, 3, 6, 10],
+  sus2: [0, 2, 7],
+  sus4: [0, 5, 7],
+};
+
+function bassMidiForStep(chord: DetectedChord, bassIndex: number): number {
+  const tones = chordTones(chord);
+  const intervals = CHORD_INTERVALS[chord.type] ?? CHORD_INTERVALS.major;
+  const semitoneOffset = intervals[Math.abs(bassIndex) % intervals.length] ?? 0;
+  return clamp(tones.bass + semitoneOffset, 21, 60);
+}
 
 export class AccompanimentEngine {
-  private ctx: AudioContext | null = null;
+  private readonly engine: InstrumentEngine;
   private isPlaying = false;
   private currentChord: DetectedChord | null = null;
   private pendingChord: DetectedChord | null = null;
@@ -15,259 +54,389 @@ export class AccompanimentEngine {
   private section: Section = 'mainA';
   private nextSection: Section | null = null;
   private tempo = 80;
-  private volumes: PartVolumes = { drums: 0.85, bass: 0.9, guitar: 0.75, strings: 0.7, piano: 0.8, brass: 0.7, organ: 0.6, percussion: 0.6 };
+  private volumes: PartVolumes = {
+    drums: 0.85,
+    bass: 0.9,
+    guitar: 0.75,
+    strings: 0.7,
+    piano: 0.8,
+    brass: 0.7,
+    organ: 0.6,
+    percussion: 0.6,
+  };
   private step = 0;
   private bar = 0;
-  private timer: number | null = null;
-  private tickInterval = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private sectionTimer: ReturnType<typeof setTimeout> | null = null;
   private accompanimentVolume = 0.9;
   private splitPoint = 60; // C4
   private metronomeOn = false;
   private transpose = 0;
+  private onError: ((error: Error) => void) | null = null;
 
-  // For recording
-  private recordedEvents: Array<{ time: number; chord: DetectedChord | null; section: Section; style: StyleName }> = [];
+  // Recorded timeline for offline rendering
+  private recordedEvents: RecordedChordEvent[] = [];
   private startTime = 0;
 
-  private ensureContext(): AudioContext {
-    if (this.ctx && this.ctx.state !== 'closed') return this.ctx;
-    this.ctx = new AudioContext();
-    return this.ctx;
+  constructor(engine: InstrumentEngine = instrumentEngine) {
+    this.engine = engine;
   }
 
-  setStyle(style: StyleName) { this.style = style; }
+  setErrorHandler(handler: ((error: Error) => void) | null) {
+    this.onError = handler;
+  }
+
+  setStyle(style: StyleName) {
+    this.style = style;
+  }
+
   setSection(section: Section) {
+    if (this.sectionTimer !== null) {
+      clearTimeout(this.sectionTimer);
+      this.sectionTimer = null;
+    }
+
     // Smooth transition: if it's a fill, schedule return to main after 1 bar
     if (section.startsWith('fill') || section === 'break') {
-      this.nextSection = this.section; // Remember main to return to
+      this.nextSection = this.section;
       this.section = section;
-      // Auto-return after fill (16 steps = 1 bar)
-      setTimeout(() => {
-        if (this.nextSection) { this.section = this.nextSection; this.nextSection = null; }
+      this.sectionTimer = setTimeout(() => {
+        this.sectionTimer = null;
+        if (this.nextSection) {
+          this.section = this.nextSection;
+          this.nextSection = null;
+        }
       }, this.barDurationMs());
     } else if (section.startsWith('intro') || section.startsWith('ending')) {
       this.section = section;
       if (section.startsWith('ending')) {
         // Play ending then stop
-        setTimeout(() => this.stop(), this.barDurationMs() * 2);
+        this.sectionTimer = setTimeout(() => {
+          this.sectionTimer = null;
+          this.stop();
+        }, this.barDurationMs() * 2);
       }
     } else {
       this.section = section;
     }
   }
-  setTempo(bpm: number) { this.tempo = Math.max(40, Math.min(200, bpm)); if (this.isPlaying) this.restartTimer(); }
-  setVolumes(vols: Partial<PartVolumes>) { Object.assign(this.volumes, vols); }
-  setAccompanimentVolume(v: number) { this.accompanimentVolume = v; }
-  setSplitPoint(midi: number) { this.splitPoint = midi; }
-  setMetronome(on: boolean) { this.metronomeOn = on; }
-  setTranspose(semi: number) { this.transpose = semi; }
-  setChord(chord: DetectedChord | null) {
-    if (!chord) return;
-    // Transpose if needed
-    if (this.transpose !== 0) {
-      const newRoot = (chord.root + this.transpose + 12) % 12;
-      chord = { ...chord, root: newRoot, rootName: ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][newRoot], name: `${['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][newRoot]} ${chord.type}`, bassMidi: chord.bassMidi + this.transpose };
-    }
-    // Avoid stuck notes: if same chord, ignore
-    if (this.currentChord && this.currentChord.root === chord.root && this.currentChord.type === chord.type) return;
-    // Smooth change: queue for next step to avoid mid-step glitch
-    this.pendingChord = chord;
-    this.recordedEvents.push({ time: (performance.now() - this.startTime) / 1000, chord, section: this.section, style: this.style });
+
+  setTempo(bpm: number) {
+    this.tempo = Math.max(40, Math.min(200, bpm));
+    if (this.isPlaying) this.restartTimer();
   }
 
-  getCurrentChord(): DetectedChord | null { return this.currentChord; }
-  getStep(): number { return this.step; }
-  isActive(): boolean { return this.isPlaying; }
+  setVolumes(vols: Partial<PartVolumes>) {
+    Object.assign(this.volumes, vols);
+  }
+
+  setAccompanimentVolume(v: number) {
+    this.accompanimentVolume = clamp(v, 0, 1);
+  }
+
+  setSplitPoint(midi: number) {
+    this.splitPoint = midi;
+  }
+
+  setMetronome(on: boolean) {
+    this.metronomeOn = on;
+  }
+
+  setTranspose(semi: number) {
+    this.transpose = semi;
+  }
+
+  setChord(chord: DetectedChord | null) {
+    if (!chord) return;
+    if (this.transpose !== 0) {
+      const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+      const newRoot = (((chord.root + this.transpose) % 12) + 12) % 12;
+      chord = {
+        ...chord,
+        root: newRoot,
+        rootName: names[newRoot],
+        name: `${names[newRoot]} ${chord.type}`,
+        bassMidi: clamp(chord.bassMidi + this.transpose, 21, 48),
+      };
+    }
+    if (this.currentChord && this.currentChord.root === chord.root && this.currentChord.type === chord.type) {
+      return;
+    }
+    // Queue for next beat/bar boundary for glitch-free transitions (or apply immediately if none set yet)
+    if (!this.currentChord) {
+      this.currentChord = chord;
+    } else {
+      this.pendingChord = chord;
+    }
+    const eventTime = this.isPlaying ? Math.max(0, (performance.now() - this.startTime) / 1000) : 0;
+    this.recordedEvents.push({ time: eventTime, chord, section: this.section, style: this.style });
+  }
+
+  getCurrentChord(): DetectedChord | null {
+    return this.currentChord;
+  }
+
+  getStep(): number {
+    return this.step;
+  }
+
+  isActive(): boolean {
+    return this.isPlaying;
+  }
 
   start() {
     if (this.isPlaying) return;
     this.isPlaying = true;
     this.step = 0;
     this.bar = 0;
-    this.recordedEvents = [];
     this.startTime = performance.now();
-    this.ensureContext();
-    if (this.ctx?.state === 'suspended') this.ctx.resume();
+    this.recordedEvents = this.currentChord
+      ? [{ time: 0, chord: this.currentChord, section: this.section, style: this.style }]
+      : [];
     this.scheduleTick();
   }
 
   stop() {
     this.isPlaying = false;
-    if (this.timer) { window.clearInterval(this.timer); this.timer = null; }
-    instrumentEngine.stopAll();
+    if (this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    if (this.sectionTimer !== null) {
+      clearTimeout(this.sectionTimer);
+      this.sectionTimer = null;
+    }
+    this.engine.stopChannel('accompaniment');
+    this.engine.stopChannel('metronome');
+  }
+
+  private stepDurationSec(): number {
+    // 16 steps per 4/4 bar (16th notes)
+    return 60 / this.tempo / 4;
   }
 
   private barDurationMs(): number {
-    // 16 steps per bar (16th notes) => bar = 4 beats => step = 60/bpm /4 *1000
-    const stepMs = (60 / this.tempo / 4) * 1000;
-    return stepMs * 16;
+    return this.stepDurationSec() * 16 * 1000;
   }
 
   private scheduleTick() {
-    const stepMs = (60 / this.tempo / 4) * 1000;
-    this.tickInterval = stepMs;
-    this.timer = window.setInterval(() => this.tick(), stepMs);
-    // Immediate first tick
+    const stepMs = this.stepDurationSec() * 1000;
+    this.timer = setInterval(() => this.tick(), stepMs);
     this.tick();
   }
 
   private restartTimer() {
-    if (this.timer) window.clearInterval(this.timer);
+    if (this.timer !== null) clearInterval(this.timer);
     this.scheduleTick();
   }
 
   private tick() {
     if (!this.isPlaying) return;
-    // Apply pending chord at step boundary for smooth transition
-    if (this.pendingChord && this.step === 0) {
-      this.currentChord = this.pendingChord;
-      this.pendingChord = null;
-    } else if (this.pendingChord && this.step % 4 === 0) {
-      // Also allow mid-bar for responsive feel (quarter note)
+    if (this.pendingChord && (this.step === 0 || this.step % 4 === 0)) {
       this.currentChord = this.pendingChord;
       this.pendingChord = null;
     }
-    if (!this.currentChord) {
-      this.step = (this.step + 1) % 16;
-      if (this.step === 0) this.bar++;
-      return;
+
+    if (this.currentChord) {
+      const pattern = getPattern(this.style, this.section);
+      const stepData = pattern[this.step];
+      if (stepData) this.playStep(stepData, this.currentChord);
     }
 
-    const pattern = getPattern(this.style, this.section);
-    const stepData = pattern[this.step];
-    if (stepData) this.playStep(stepData, this.currentChord);
-
-    // Metronome click on beat
-    if (this.metronomeOn && this.step % 4 === 0) this.playClick(this.step === 0);
+    // Metronome click on beat using genuine recorded woodblock sample
+    if (this.metronomeOn && this.step % 4 === 0) {
+      this.playClick(this.step === 0);
+    }
 
     this.step = (this.step + 1) % 16;
     if (this.step === 0) {
       this.bar++;
       // Handle intro -> main transition after 2 bars
-      if (this.section.startsWith('intro') && this.bar >= 2) this.section = 'mainA';
+      if (this.section.startsWith('intro') && this.bar >= 2) {
+        this.section = 'mainA';
+      }
     }
   }
 
-  private async playStep(step: any, chord: DetectedChord) {
-    const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') await ctx.resume();
+  /**
+   * Builds the authentic instrument note events for a single pattern step.
+   * Shared by both live playback (`playStep`) and offline export (`renderToAudioData`)
+   * so live accompaniment and rendered tracks use the exact same genuine instruments and timings.
+   */
+  private buildStepEvents(
+    stepData: PatternStep,
+    chord: DetectedChord,
+    startTime: number,
+  ): Array<NoteEvent & { instrumentId: string }> {
+    const events: Array<NoteEvent & { instrumentId: string }> = [];
     const tones = chordTones(chord);
-    const vol = this.accompanimentVolume;
+    const master = this.accompanimentVolume;
+    if (master <= 0.001) return events;
 
-    // Drums — authentic samples via instrumentEngine
-    if (step.drums) {
-      for (const d of step.drums) {
-        const drumMap: Record<string, string> = { kick: 'kick', snare: 'snare', hihat: 'hihat', crash: 'cymbals', ride: 'cymbals' };
-        const drumId = drumMap[d] || 'kick';
-        instrumentEngine.playNote(this.drumMidi(d), 0.8, `drum-${drumId}`);
-        // Also trigger via instrumentEngine's drum sample
-        this.playDrumSample(d, vol * this.volumes.drums);
+    if (stepData.drums && this.volumes.drums > 0.001) {
+      const velocity = clamp(0.85 * master * this.volumes.drums, 0, 1);
+      for (const d of stepData.drums) {
+        const mapped = DRUM_PART_MAP[d];
+        if (!mapped) continue;
+        events.push({
+          instrumentId: mapped.instrumentId,
+          midi: mapped.midi,
+          velocity,
+          startTime,
+        });
       }
     }
-    if (step.bass !== undefined) {
-      const bassMidi = tones.bass + (step.bass || 0);
-      instrumentEngine.playNote(bassMidi, 0.75, 'electric-bass');
-      // Use volume
-      setTimeout(() => instrumentEngine.stopNote(bassMidi), 400);
+
+    if (stepData.bass !== undefined && this.volumes.bass > 0.001) {
+      const bassMidi = bassMidiForStep(chord, stepData.bass);
+      events.push({
+        instrumentId: 'electric-bass',
+        midi: bassMidi,
+        velocity: clamp(0.8 * master * this.volumes.bass, 0, 1),
+        startTime,
+        duration: 0.42,
+      });
     }
-    if (step.guitar) {
-      for (const idx of step.guitar) {
+
+    if (stepData.guitar && this.volumes.guitar > 0.001) {
+      const velocity = clamp(0.65 * master * this.volumes.guitar, 0, 1);
+      for (const idx of stepData.guitar) {
         const midi = tones.guitar[idx % tones.guitar.length];
-        instrumentEngine.playNote(midi, 0.6, 'acoustic-guitar');
-        setTimeout(() => instrumentEngine.stopNote(midi), 600);
+        events.push({
+          instrumentId: 'acoustic-guitar',
+          midi,
+          velocity,
+          startTime,
+          duration: 0.6,
+        });
       }
     }
-    if (step.piano) {
-      for (const idx of step.piano) {
+
+    if (stepData.piano && this.volumes.piano > 0.001) {
+      const velocity = clamp(0.6 * master * this.volumes.piano, 0, 1);
+      for (const idx of stepData.piano) {
         const midi = tones.piano[idx % tones.piano.length];
-        instrumentEngine.playNote(midi, 0.55, 'grand-piano');
-        setTimeout(() => instrumentEngine.stopNote(midi), 800);
+        events.push({
+          instrumentId: 'grand-piano',
+          midi,
+          velocity,
+          startTime,
+          duration: 0.8,
+        });
       }
     }
-    if (step.strings) {
-      for (const idx of step.strings) {
+
+    if (stepData.strings && this.volumes.strings > 0.001) {
+      const velocity = clamp(0.55 * master * this.volumes.strings, 0, 1);
+      for (const idx of stepData.strings) {
         const midi = tones.strings[idx % tones.strings.length];
-        instrumentEngine.playNote(midi, 0.5, 'grand-piano'); // Using piano as string pad for demo, real would be string sample
-        setTimeout(() => instrumentEngine.stopNote(midi), 1200);
+        events.push({
+          instrumentId: 'string-ensemble',
+          midi,
+          velocity,
+          startTime,
+          duration: 1.2,
+        });
       }
     }
+
+    if (stepData.brass && this.volumes.brass > 0.001) {
+      const velocity = clamp(0.6 * master * this.volumes.brass, 0, 1);
+      for (const idx of stepData.brass) {
+        const midi = tones.piano[idx % tones.piano.length];
+        events.push({
+          instrumentId: 'brass-section',
+          midi,
+          velocity,
+          startTime,
+          duration: 0.7,
+        });
+      }
+    }
+
+    return events;
   }
 
-  private drumMidi(d: string): number {
-    const map: Record<string, number> = { kick: 36, snare: 38, hihat: 42, crash: 49, ride: 51 };
-    return map[d] || 36;
-  }
-
-  private playDrumSample(type: string, volume: number) {
-    // Use WebAudio to synthesize short drum hit if sample not loaded — still authentic via filtered noise
-    const ctx = this.ensureContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    if (type === 'kick') {
-      osc.frequency.setValueAtTime(120, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(40, ctx.currentTime + 0.2);
-      gain.gain.setValueAtTime(volume, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.start(); osc.stop(ctx.currentTime + 0.3);
-    } else if (type === 'snare') {
-      // Noise burst
-      const bufferSize = Math.floor(ctx.sampleRate * 0.2);
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize / 10));
-      const src = ctx.createBufferSource(); src.buffer = buffer;
-      gain.gain.setValueAtTime(volume * 0.6, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
-      src.connect(gain); gain.connect(ctx.destination);
-      src.start(); src.stop(ctx.currentTime + 0.2);
-    } else if (type === 'hihat') {
-      const bufferSize = Math.floor(ctx.sampleRate * 0.1);
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * 0.3 * Math.exp(-i / (bufferSize / 5));
-      const src = ctx.createBufferSource(); src.buffer = buffer;
-      const filter = ctx.createBiquadFilter(); filter.type = 'highpass'; filter.frequency.value = 8000;
-      src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
-      gain.gain.setValueAtTime(volume * 0.4, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1);
-      src.start(); src.stop(ctx.currentTime + 0.1);
+  private playStep(stepData: PatternStep, chord: DetectedChord) {
+    const events = this.buildStepEvents(stepData, chord, 0);
+    for (const ev of events) {
+      this.engine
+        .playNote(ev.midi, ev.velocity, ev.instrumentId, {
+          channel: 'accompaniment',
+          duration: ev.duration,
+        })
+        .catch((err) => {
+          this.onError?.(err instanceof Error ? err : new Error(String(err)));
+        });
     }
   }
 
   private playClick(isDownbeat: boolean) {
-    const ctx = this.ensureContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = isDownbeat ? 1200 : 800;
-    gain.gain.value = 0.3;
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.05);
-    osc.connect(gain); gain.connect(ctx.destination);
-    osc.start(); osc.stop(ctx.currentTime + 0.05);
+    const midi = isDownbeat ? 76 : 72;
+    const velocity = isDownbeat ? 0.55 : 0.35;
+    this.engine
+      .playNote(midi, velocity, 'woodblock', { channel: 'metronome' })
+      .catch((err) => {
+        this.onError?.(err instanceof Error ? err : new Error(String(err)));
+      });
   }
 
-  // For recording: get all events to render
-  getRecordedEvents() { return [...this.recordedEvents]; }
+  getRecordedEvents(): RecordedChordEvent[] {
+    return [...this.recordedEvents];
+  }
 
-  // Render accompaniment to AudioData (for saving as track)
-  async renderToAudioData(totalDuration: number, chords: Array<{ time: number; chord: DetectedChord }>): Promise<import('../types').AudioData> {
-    // Simplified: generate click track + bass line based on chords
-    // Real implementation would schedule all parts via instrumentEngine.renderToAudioData
-    const sr = 44100;
-    const length = Math.ceil(totalDuration * sr);
-    const channels = [new Float32Array(length)];
-    // For demo, create a simple backing: bass on chord roots + quiet click
-    for (const c of chords) {
-      const startSample = Math.floor(c.time * sr);
-      const freq = 440 * Math.pow(2, (c.chord.bassMidi - 69) / 12) / 2; // Bass octave
-      const durSamples = Math.min(Math.floor(sr * 1.5), length - startSample);
-      for (let i = 0; i < durSamples; i++) {
-        const env = Math.exp(-i / sr * 1.2) * 0.3;
-        channels[0][startSample + i] += Math.sin(2 * Math.PI * freq * i / sr) * env;
-      }
+  /**
+   * Renders the accompaniment performance to stereo `AudioData` using the exact same
+   * genuine recorded instrument samples (drums, bass, guitar, piano, strings, brass)
+   * and rhythm patterns as live accompaniment playback.
+   */
+  async renderToAudioData(
+    totalDuration: number,
+    chords: Array<{ time: number; chord: DetectedChord; section?: Section; style?: StyleName }>,
+    sampleRate = 44100,
+  ): Promise<AudioData> {
+    const safeDuration = Math.max(0, Number.isFinite(totalDuration) ? totalDuration : 0);
+    if (safeDuration === 0 || chords.length === 0) {
+      const len = Math.ceil(safeDuration * sampleRate);
+      return audioData([new Float32Array(len), new Float32Array(len)], sampleRate);
     }
-    const { audioData } = await import('./dsp');
-    return audioData(channels, sr);
+
+    const sortedChords = [...chords].sort((a, b) => a.time - b.time);
+    const stepSec = this.stepDurationSec();
+    const totalSteps = Math.ceil(safeDuration / stepSec);
+    const events: Array<NoteEvent & { instrumentId: string }> = [];
+
+    let chordCursor = 0;
+    let activeChord: DetectedChord | null = sortedChords[0].time <= 0 ? sortedChords[0].chord : null;
+    let activeStyle: StyleName = sortedChords[0].style ?? this.style;
+    let activeSection: Section = sortedChords[0].section ?? this.section;
+
+    for (let s = 0; s < totalSteps; s++) {
+      const t = s * stepSec;
+      if (t >= safeDuration) break;
+
+      while (chordCursor < sortedChords.length && sortedChords[chordCursor].time <= t + 1e-6) {
+        activeChord = sortedChords[chordCursor].chord;
+        if (sortedChords[chordCursor].style) activeStyle = sortedChords[chordCursor].style!;
+        if (sortedChords[chordCursor].section) activeSection = sortedChords[chordCursor].section!;
+        chordCursor++;
+      }
+
+      if (!activeChord) continue;
+
+      const stepInBar = s % 16;
+      const barIndex = Math.floor(s / 16);
+      const effectiveSection: Section =
+        activeSection.startsWith('intro') && barIndex >= 2 ? 'mainA' : activeSection;
+
+      const pattern = getPattern(activeStyle, effectiveSection);
+      const stepData = pattern[stepInBar];
+      if (!stepData) continue;
+
+      events.push(...this.buildStepEvents(stepData, activeChord, t));
+    }
+
+    return this.engine.renderEventsToAudioData(events, safeDuration, sampleRate);
   }
 }
 

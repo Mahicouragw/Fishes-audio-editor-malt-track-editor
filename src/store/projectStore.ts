@@ -248,7 +248,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const canRedo = future.current.length > 0;
 
   // Track helpers
-  const addTrack = useCallback((name?: string) => {
+  const addTrack = useCallback((name?: string): string => {
     let newTrackId = '';
     updateProject((p) => {
       const count = p.tracks.length + 1;
@@ -260,6 +260,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     // Auto-select the new track so karaoke / recording lands where the user expects
     if (newTrackId) updateView({ selectedTrackId: newTrackId });
     announce('Track added');
+    return newTrackId;
   }, [announce, updateProject, updateView]);
 
   const renameTrack = useCallback((trackId: string, name: string) => {

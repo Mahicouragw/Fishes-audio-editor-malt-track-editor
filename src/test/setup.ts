@@ -24,8 +24,18 @@ if (typeof (globalThis as unknown as { AudioContext?: unknown }).AudioContext ==
     sampleRate = 44100;
     baseLatency = 0;
     destination = {} as AudioNode;
-    createGain() { return { gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} } as unknown as GainNode; }
-    createBuffer(channels: number, length: number, sampleRate: number) { return { duration: length / sampleRate, numberOfChannels: channels, sampleRate, length, getChannelData: () => new Float32Array(length), copyToChannel() {} } as unknown as AudioBuffer; }
+    createGain() { return { gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {} }, connect() {}, disconnect() {} } as unknown as GainNode; }
+    createBuffer(channels: number, length: number, sampleRate: number) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        duration: length / sampleRate,
+        numberOfChannels: channels,
+        sampleRate,
+        length,
+        getChannelData: (c: number) => data[c] ?? data[0],
+        copyToChannel(src: Float32Array, ch: number) { data[ch]?.set(src); },
+      } as unknown as AudioBuffer;
+    }
     createBufferSource() { return { buffer: null, connect() {}, disconnect() {}, start() {}, stop() {}, onended: null } as unknown as AudioBufferSourceNode; }
     createDynamicsCompressor() { return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {}, disconnect() {} } as unknown as DynamicsCompressorNode; }
     createMediaStreamSource() { return { connect() {}, disconnect() {} } as unknown as MediaStreamAudioSourceNode; }
