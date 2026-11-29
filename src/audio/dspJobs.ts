@@ -5,8 +5,9 @@ import {
   type MergeOptions, type ProgressFn, type SilenceOptions, type SilenceRegion, type VoiceOnlyOptions,
 } from './dsp';
 import { separateVocalsLocal, type SeparationResult } from './separation';
+import { applyTrackAutomation } from './vocalAutomation';
 import { decodeWav } from './wav';
-import type { AudioData, RangeEffect } from '../types';
+import type { AudioData, AutomationRegion, RangeEffect } from '../types';
 
 /**
  * The DSP job contract shared by the Web Worker and the main-thread fallback.
@@ -28,12 +29,13 @@ export type DetectSilenceJob = { kind: 'detectSilence'; data: AudioData; options
 export type RemoveSilenceJob = { kind: 'removeSilence'; data: AudioData; regions: SilenceRegion[] };
 export type MergeJob = { kind: 'merge'; datas: AudioData[]; sampleRate: number; options: MergeOptions };
 export type VoiceOnlyJob = { kind: 'voiceOnly'; original: AudioData; vocal: AudioData | null; instrumental: AudioData | null; options: VoiceOnlyOptions };
+export type AutomationJob = { kind: 'automation'; data: AudioData; regions: AutomationRegion[]; clipStart: number; clipSourceStart: number };
 export type DecodeWavJob = { kind: 'decodeWav'; buffer: ArrayBuffer };
 
 export type WorkerJob =
   | PitchJob | TimeStretchJob | ResampleJob | RangeJob | ReverbJob | EchoJob
   | EqJob | GainJob | NoiseJob | SeparateJob | DetectSilenceJob | RemoveSilenceJob
-  | MergeJob | VoiceOnlyJob | DecodeWavJob;
+  | MergeJob | VoiceOnlyJob | AutomationJob | DecodeWavJob;
 
 export type WorkerRequest = WorkerJob & { id: string };
 
@@ -99,6 +101,9 @@ export function executeJob(request: WorkerJob, onProgress?: ProgressFn): JobOutc
       break;
     case 'voiceOnly':
       data = processVoiceOnly(request.original, request.vocal, request.instrumental, request.options);
+      break;
+    case 'automation':
+      data = applyTrackAutomation(request.data, request.regions, request.clipStart, request.clipSourceStart, progress);
       break;
     case 'decodeWav':
       data = decodeWav(request.buffer);

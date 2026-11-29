@@ -3,6 +3,7 @@ import type { ProjectStore } from '../store/projectStore';
 import { Transport } from './Transport';
 import { Timeline } from './Timeline';
 import { TrackControls, VocalPanel, HarmonyPanel, RangeEffectsPanel } from './EffectsPanel';
+import { AutomationPanel } from './AutomationPanel';
 import { RecordPanel } from './RecordPanel';
 import { SilencePanel } from './SilencePanel';
 import { MergePanel } from './MergePanel';
@@ -19,7 +20,7 @@ import type { SeparationResult } from '../audio/separation';
 import type { AudioData, Clip, RangeEffect, Track } from '../types';
 import { clamp, formatTime, makeId, projectDuration } from '../types';
 
-export type StudioTab = 'effects' | 'record' | 'silence' | 'merge';
+export type StudioTab = 'effects' | 'automation' | 'record' | 'silence' | 'merge';
 
 interface Prepared {
   key: string;
@@ -34,7 +35,18 @@ function clipKey(track: Track, clip: Clip): string {
       ? `stems|${v.vocalAssetId}|${v.instrumentalAssetId ?? 'none'}|${v.pitchSemis}|${v.preserveTempo}|${v.vocalVolume}|${v.mixWithAccompaniment}`
       : 'fallback')
     : 'off';
-  return [clip.assetId, effectivePitchSemis(track), vocalKey, clip.fadeIn, clip.fadeOut, JSON.stringify(clip.effects), clip.sourceStart].join('|');
+  const automationKey = track.automationRegions?.length ? JSON.stringify(track.automationRegions) : 'no-auto';
+  return [
+    clip.assetId,
+    clip.start,
+    effectivePitchSemis(track),
+    vocalKey,
+    clip.fadeIn,
+    clip.fadeOut,
+    JSON.stringify(clip.effects),
+    clip.sourceStart,
+    automationKey,
+  ].join('|');
 }
 
 export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }: { store: ProjectStore; initialTab?: StudioTab; onOpenInstruments?: () => void }) {
@@ -44,6 +56,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
   const [error, setError] = useState('');
   const [showExport, setShowExport] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
+  const [selectedAutoRegionId, setSelectedAutoRegionId] = useState<string | null>(null);
   const [prep, setPrep] = useState({ busy: false, progress: 0, message: '' });
   const engineRef = useRef<PlaybackEngine | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -143,12 +156,13 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     return wanted.map((w) => toScheduledClip(w.track, w.clip, preparedRef.current.get(w.key)!));
   }, [getAudioContext, project, store, toScheduledClip]);
 
-  const startPlayback = useCallback(async (from: number) => {
+  const startPlayback = useCallback(async (from: number, stopAt?: number) => {
     setError('');
     if (prep.busy) return;
     try {
       const clips = await ensurePrepared();
-      const d = Math.max(0, durationRef.current);
+      const totalDur = Math.max(0, durationRef.current);
+      const d = stopAt !== undefined ? clamp(stopAt, from, totalDur) : totalDur;
       if (!clips.length) {
         setError('No audible audio to play. Import or record audio first.');
         return;
@@ -655,7 +669,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
           <button type="button" className="btn" aria-label="New track" onClick={() => store.addTrack()}>New track</button>
           <button type="button" className="btn" aria-label="Save project" onClick={() => store.save().catch(() => undefined)}>Save project</button>
           <button type="button" className="btn btn-primary" aria-label="Export audio" onClick={() => setShowExport(true)}>Export</button>
-          <span className="hint" aria-live="polite">{formatTime(position)} / {formatTime(duration)}</span>
+          <span className="hint" aria-live="off">{formatTime(position)} / {formatTime(duration)}</span>
         </div>
       </header>
 
@@ -689,6 +703,11 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             onSeek={handleSeek}
             onSelectTrack={store.selectTrack}
             onSelectClip={store.selectClip}
+            onSelectAutomationRegion={(trackId, regionId) => {
+              store.selectTrack(trackId);
+              setSelectedAutoRegionId(regionId);
+              setActiveTab('automation');
+            }}
             onSelection={store.setSelection}
             onSelectionEnd={(sel) => store.announce(sel ? `Selected ${formatTime(sel.start)} to ${formatTime(sel.end)}` : 'Selection cleared')}
             onMoveClip={(id, start) => store.updateClip(id, { start: Math.max(0, start) })}
@@ -709,8 +728,8 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             <p className="hint">Real sampled Grand Piano, Guitar, Bass, Drums — play while hearing existing tracks, record as separate synchronized track.</p>
           </div>
           <div className="tabs" role="tablist" aria-label="Studio panels">
-            {(['effects', 'record', 'silence', 'merge'] as const).map((tab) => (
-              <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={`tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>{tab}</button>
+            {(['effects', 'automation', 'record', 'silence', 'merge'] as const).map((tab) => (
+              <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={`tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>{tab === 'automation' ? 'Vocal Automation' : tab}</button>
             ))}
           </div>
 
@@ -765,6 +784,22 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
                 busy={dsp.busy} progress={dsp.progress} message={dsp.message}
               />
             </>
+          )}
+          {activeTab === 'automation' && (
+            <AutomationPanel
+              store={store}
+              track={selectedTrack}
+              duration={duration}
+              selection={project.selection}
+              playing={playing}
+              onPlayRange={(start, end) => void startPlayback(start, end)}
+              onPlayFull={() => void startPlayback(0)}
+              onPause={handlePause}
+              onStop={handleStop}
+              onSelectRange={(range) => store.setSelection(range)}
+              selectedRegionId={selectedAutoRegionId}
+              onSelectRegion={setSelectedAutoRegionId}
+            />
           )}
           {activeTab === 'record' && <RecordPanel store={store} position={position} />}
           {activeTab === 'silence' && <SilencePanel store={store} />}

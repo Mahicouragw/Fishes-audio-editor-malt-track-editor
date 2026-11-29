@@ -77,6 +77,173 @@ export interface Clip {
   effects: RangeEffect[];
 }
 
+export type MusicalKey = 'C' | 'C#' | 'D' | 'D#' | 'E' | 'F' | 'F#' | 'G' | 'G#' | 'A' | 'A#' | 'B';
+export type MusicalScale = 'major' | 'minor' | 'chromatic';
+export type AutoPitchPresetId = 'natural' | 'soft' | 'moderate' | 'strong' | 'custom';
+export type DelayPresetId =
+  | 'short-echo'
+  | 'vocal-slapback'
+  | 'soft-vocal-delay'
+  | 'stereo-echo'
+  | 'long-echo'
+  | 'chorus-delay'
+  | 'custom';
+export type ReverbStyle = 'room' | 'hall' | 'plate';
+
+export interface HarmonyVoiceConfig {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** Pitch interval in semitones (-24..+24, e.g. 0, +3, +4, +7). */
+  semitones: number;
+  /** Timing delay in milliseconds (0..250 ms, e.g. 49, 33, 23, 19). */
+  delayMs: number;
+  /** Voice level percentage (0..200, e.g. 40%, 30%). */
+  volume: number;
+  /** Stereo pan percentage (-100 Hard Left .. 0 Center .. +100 Hard Right). */
+  pan: number;
+  /** Optional subtle humanizing detune in cents (-25..+25). */
+  detuneCents?: number;
+}
+
+export interface HarmonyAutomationConfig {
+  enabled: boolean;
+  /** Original lead vocal volume percentage (0..200, e.g. 100%, or 30% in 30/40/30 mix). */
+  leadVolume: number;
+  /** Original lead vocal pan percentage (-100..+100). */
+  leadPan: number;
+  /** Keep the original lead vocal intact unless user explicitly turns it off. */
+  preserveLead: boolean;
+  /** Preserve vocal tract formants to prevent chipmunk artifacts. */
+  preserveFormants: boolean;
+  voices: HarmonyVoiceConfig[];
+}
+
+export interface PanAutomationConfig {
+  enabled: boolean;
+  mode: 'static' | 'sweep';
+  /** Pan at region start (-100 Hard Left .. 0 Center .. +100 Hard Right). */
+  startPan: number;
+  /** Pan at region end when mode === 'sweep' (-100..+100). */
+  endPan: number;
+  /** Smooth boundary transition in milliseconds. */
+  transitionMs: number;
+}
+
+export interface AutoPitchConfig {
+  enabled: boolean;
+  key: MusicalKey;
+  scale: MusicalScale;
+  /** Correction strength percentage (0..100). */
+  strength: number;
+  /** Tracking/correction speed percentage (0..100). */
+  speed: number;
+  /** Retune glide speed in milliseconds (5..200 ms). */
+  retuneSpeedMs: number;
+  /** Humanization / vibrato preservation percentage (0..100). */
+  humanize: number;
+  preserveFormants: boolean;
+  preset?: AutoPitchPresetId;
+}
+
+export interface DelayConfig {
+  enabled: boolean;
+  /** Shared delay time in milliseconds (10..1500 ms). */
+  delayMs: number;
+  /** Enable independent left/right stereo delay times. */
+  stereo: boolean;
+  leftDelayMs: number;
+  rightDelayMs: number;
+  /** Feedback percentage (0..85, internally limited to prevent buildup/clipping). */
+  feedback: number;
+  /** Wet mix percentage (0..100, default example 50%). */
+  wet: number;
+  /** Dry mix percentage (0..100). */
+  dry: number;
+  preset?: DelayPresetId;
+}
+
+export interface VocalEffectsConfig {
+  reverb: {
+    enabled: boolean;
+    style: ReverbStyle;
+    seconds: number;
+    preDelayMs: number;
+    damping: number; // 0..100%
+    wet: number; // 0..100%
+  };
+  chorus: {
+    enabled: boolean;
+    rateHz: number;
+    depthMs: number;
+    wet: number; // 0..100%
+  };
+  doubler: {
+    enabled: boolean;
+    delayMs: number;
+    detuneCents: number;
+    width: number; // 0..100%
+    wet: number; // 0..100%
+  };
+  stereoWidener: {
+    enabled: boolean;
+    width: number; // 0..200% (100% = neutral, >100% = wider, <100% = narrower)
+  };
+  eq: {
+    enabled: boolean;
+    lowDb: number;
+    midDb: number;
+    presenceDb: number;
+    highDb: number;
+  };
+  compressor: {
+    enabled: boolean;
+    thresholdDb: number;
+    ratio: number;
+    attackMs: number;
+    releaseMs: number;
+    makeupDb: number;
+  };
+  deEsser: {
+    enabled: boolean;
+    thresholdDb: number;
+    reductionDb: number;
+    frequencyHz: number;
+  };
+}
+
+export interface AutomationRegion {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** Apply to exact timeline [start, end] or the entire track. */
+  scope: 'range' | 'whole-track';
+  /** Song timeline start in seconds (e.g., 5 = 00:05). */
+  start: number;
+  /** Song timeline end in seconds (e.g., 20 = 00:20). */
+  end: number;
+  /** Smooth boundary crossfade in milliseconds (default 40). */
+  transitionMs: number;
+  presetId?: string;
+  autoPitch: AutoPitchConfig;
+  harmony: HarmonyAutomationConfig;
+  pan: PanAutomationConfig;
+  delay: DelayConfig;
+  effects: VocalEffectsConfig;
+}
+
+export interface AutomationPreset {
+  id: string;
+  name: string;
+  builtIn: boolean;
+  description: string;
+  autoPitch: AutoPitchConfig;
+  harmony: HarmonyAutomationConfig;
+  pan: PanAutomationConfig;
+  delay: DelayConfig;
+  effects: VocalEffectsConfig;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -88,6 +255,8 @@ export interface Track {
   pitchFineCents: number;
   clips: Clip[];
   vocal: VocalState;
+  /** Time-range & whole-track vocal automation regions (non-destructive, rendered identically in preview/playback/export). */
+  automationRegions?: AutomationRegion[];
 }
 
 export interface HarmonyLayer {
@@ -163,6 +332,8 @@ export interface AppSettings {
   separationApiUrl: string;
   maxFileSizeMB: number;
   masterVolume: number;
+  /** User-saved reusable vocal automation presets. */
+  customAutomationPresets?: AutomationPreset[];
 }
 
 export interface StoredAsset {

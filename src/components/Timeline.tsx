@@ -67,13 +67,14 @@ function Waveform({ assetId, height = 48 }: { assetId: string; height?: number }
 }
 
 export function Timeline({
-  project, position, duration, onSeek, onSelectTrack, onSelectClip, onSelection, onSelectionEnd,
+  project, position, duration, onSeek, onSelectTrack, onSelectClip, onSelectAutomationRegion, onSelection, onSelectionEnd,
   onMoveClip, onTrimClip, onSplitClip, onDeleteClip,
 }: {
   project: Project; position: number; duration: number;
   onSeek: (t: number) => void;
   onSelectTrack: (id: string) => void;
   onSelectClip: (id: string | null) => void;
+  onSelectAutomationRegion?: (trackId: string, regionId: string) => void;
   onSelection: (s: { start: number; end: number } | null) => void;
   onSelectionEnd: (s: { start: number; end: number } | null) => void;
   onMoveClip: (clipId: string, start: number) => void;
@@ -200,7 +201,10 @@ export function Timeline({
                 onClick={() => onSelectTrack(track.id)}
               >
                 <span className="track-name">{track.name}</span>
-                <span className="track-meta">{track.pitchSemis !== 0 || track.pitchFineCents !== 0 ? `Pitch ${track.pitchSemis >= 0 ? '+' : ''}${track.pitchSemis}${track.pitchFineCents ? `.${track.pitchFineCents}` : ''}` : 'Original pitch'} · Vol {Math.round(track.volume * 100)}% · {track.clips.length} clip{track.clips.length === 1 ? '' : 's'}</span>
+                <span className="track-meta">
+                  {track.pitchSemis !== 0 || track.pitchFineCents !== 0 ? `Pitch ${track.pitchSemis >= 0 ? '+' : ''}${track.pitchSemis}${track.pitchFineCents ? `.${track.pitchFineCents}` : ''}` : 'Original pitch'} · Vol {Math.round(track.volume * 100)}% · {track.clips.length} clip{track.clips.length === 1 ? '' : 's'}
+                  {(track.automationRegions?.length ?? 0) > 0 ? ` · ${track.automationRegions!.length} automation` : ''}
+                </span>
               </button>
               <div className="track-lane" style={{ width }} onClick={(e) => e.stopPropagation()}>
                 {track.clips.map((clip) => {
@@ -252,6 +256,30 @@ export function Timeline({
                   );
                 })}
                 {duration > 0 && <div className="playhead-line" style={{ left: position * pixelsPerSecond }} aria-hidden="true" />}
+                {(track.automationRegions ?? []).map((region) => {
+                  const left = region.scope === 'whole-track' ? 0 : region.start * pixelsPerSecond;
+                  const regionWidth = region.scope === 'whole-track'
+                    ? Math.max(80, duration * pixelsPerSecond)
+                    : Math.max(48, (region.end - region.start) * pixelsPerSecond);
+                  const rangeLabel = region.scope === 'whole-track'
+                    ? 'Whole track'
+                    : `${formatTime(region.start)} to ${formatTime(region.end)}`;
+                  return (
+                    <button
+                      key={region.id}
+                      type="button"
+                      className={`automation-marker ${region.enabled ? 'enabled' : 'disabled'}`}
+                      style={{ left, width: regionWidth }}
+                      aria-label={`Edit automation ${region.name} on ${track.name}, ${rangeLabel}, ${region.enabled ? 'active' : 'disabled'}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectAutomationRegion?.(track.id, region.id);
+                      }}
+                    >
+                      <span className="automation-marker-label">{region.name}</span>
+                    </button>
+                  );
+                })}
                 {project.selection && (
                   <div
                     className="selection-range"
