@@ -14,56 +14,82 @@ export function InstrumentKeyboard({ startOctave, octaves, onNoteOn, onNoteOff, 
   const notes = getKeyboardNotes(startOctave, octaves);
   const whiteNotes = notes.filter(n => !n.isBlack);
   const [sustain, setSustain] = useState(false);
+  const sustainRef = useRef(false);
   const pressedRef = useRef<Set<number>>(new Set());
+  const sustainedRef = useRef<Set<number>>(new Set());
 
   const handlePointerDown = useCallback((midi: number, velocity = 0.8) => {
     if (pressedRef.current.has(midi)) return;
     pressedRef.current.add(midi);
+    sustainedRef.current.delete(midi);
     onNoteOn(midi, velocity);
   }, [onNoteOn]);
 
   const handlePointerUp = useCallback((midi: number) => {
     if (!pressedRef.current.has(midi)) return;
     pressedRef.current.delete(midi);
-    if (!sustain) onNoteOff(midi);
-  }, [onNoteOff, sustain]);
+    if (sustainRef.current) {
+      sustainedRef.current.add(midi);
+    } else {
+      onNoteOff(midi);
+    }
+  }, [onNoteOff]);
 
   const handleSustain = useCallback((on: boolean) => {
+    sustainRef.current = on;
     setSustain(on);
     onSustain?.(on);
     if (!on) {
-      // Release all sustained notes
-      pressedRef.current.forEach(midi => onNoteOff(midi));
-      pressedRef.current.clear();
+      // Release all notes that were held only by the sustain pedal
+      for (const midi of [...sustainedRef.current]) {
+        if (!pressedRef.current.has(midi)) {
+          onNoteOff(midi);
+        }
+      }
+      sustainedRef.current.clear();
     }
   }, [onSustain, onNoteOff]);
 
-  // Keyboard support: map computer keys to piano
+  // Release any held/sustained notes when octave range changes or component unmounts
+  useEffect(() => {
+    return () => {
+      const toRelease = new Set([...pressedRef.current, ...sustainedRef.current]);
+      pressedRef.current.clear();
+      sustainedRef.current.clear();
+      for (const midi of toRelease) onNoteOff(midi);
+    };
+  }, [startOctave, onNoteOff]);
+
+  // Keyboard support: map computer keys to piano starting at startOctave
   useEffect(() => {
     const keyMap: Record<string, number> = {
       'a': 0, 'w': 1, 's': 2, 'e': 3, 'd': 4, 'f': 5, 't': 6, 'g': 7, 'y': 8, 'h': 9, 'u': 10, 'j': 11, 'k': 12
     };
+    const baseMidi = (startOctave + 1) * 12;
+    const isEditableTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
     const down = (e: KeyboardEvent) => {
-      if (e.repeat) return;
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isEditableTarget(e.target)) return;
       const offset = keyMap[e.key.toLowerCase()];
       if (offset !== undefined) {
-        const midi = 60 + offset; // C4 centered
-        handlePointerDown(midi, 0.7);
+        handlePointerDown(baseMidi + offset, 0.7);
         e.preventDefault();
       }
     };
     const up = (e: KeyboardEvent) => {
       const offset = keyMap[e.key.toLowerCase()];
       if (offset !== undefined) {
-        const midi = 60 + offset;
-        handlePointerUp(midi);
+        handlePointerUp(baseMidi + offset);
         e.preventDefault();
       }
     };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
-  }, [handlePointerDown, handlePointerUp]);
+  }, [startOctave, handlePointerDown, handlePointerUp]);
 
   return (
     <div className="instrument-keyboard" role="group" aria-label={`Piano keyboard ${startOctave} to ${startOctave + octaves - 1} octaves`}>
@@ -79,7 +105,7 @@ export function InstrumentKeyboard({ startOctave, octaves, onNoteOn, onNoteOff, 
         >
           Sustain {sustain ? 'ON' : 'OFF'}
         </button>
-        <span className="hint" aria-live="polite">Computer keys A-K play C4-C5. Touch/click piano keys. TalkBack: swipe to each key, double-tap to play.</span>
+        <span className="hint" aria-live="polite">Computer keys A-K play C{startOctave}-C{startOctave + 1}. Touch/click piano keys. TalkBack: swipe to each key, double-tap to play.</span>
       </div>
       
       <div className="piano-keyboard" role="list" aria-label="Piano keys">
@@ -97,6 +123,7 @@ export function InstrumentKeyboard({ startOctave, octaves, onNoteOn, onNoteOff, 
                 onPointerDown={() => handlePointerDown(note.midi)}
                 onPointerUp={() => handlePointerUp(note.midi)}
                 onPointerLeave={() => handlePointerUp(note.midi)}
+                onPointerCancel={() => handlePointerUp(note.midi)}
                 onTouchStart={(e) => { e.preventDefault(); handlePointerDown(note.midi); }}
                 onTouchEnd={(e) => { e.preventDefault(); handlePointerUp(note.midi); }}
                 onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); handlePointerDown(note.midi); }}}
@@ -125,6 +152,7 @@ export function InstrumentKeyboard({ startOctave, octaves, onNoteOn, onNoteOff, 
                 onPointerDown={() => handlePointerDown(note.midi)}
                 onPointerUp={() => handlePointerUp(note.midi)}
                 onPointerLeave={() => handlePointerUp(note.midi)}
+                onPointerCancel={() => handlePointerUp(note.midi)}
                 onTouchStart={(e) => { e.preventDefault(); handlePointerDown(note.midi); }}
                 onTouchEnd={(e) => { e.preventDefault(); handlePointerUp(note.midi); }}
               >

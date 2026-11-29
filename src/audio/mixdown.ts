@@ -1,6 +1,7 @@
 import type { AudioData, Clip, Track } from '../types';
 import { cloneAudio, applyFades, resampleAudio, audioData, type ProgressFn } from './dsp';
 import { runDspJob } from './dspRunner';
+import { isRegionActive } from './vocalAutomation';
 import { loadAudioData } from '../storage/assets';
 
 export function effectivePitchSemis(track: Track): number {
@@ -62,6 +63,21 @@ export async function prepareClipData(track: Track, clip: Clip, options: Prepare
     const result = await runDspJob({ kind: 'range', data: out, effect }, options.onProgress);
     if (!result.data) throw new Error(`Effect ${effect.type} produced no audio`);
     out = result.data;
+  }
+  const activeAutomation = (track.automationRegions ?? []).filter(isRegionActive);
+  if (activeAutomation.length > 0) {
+    const autoResult = await runDspJob(
+      {
+        kind: 'automation',
+        data: out,
+        regions: activeAutomation,
+        clipStart: clip.start,
+        clipSourceStart: clip.sourceStart,
+      },
+      options.onProgress,
+    );
+    if (!autoResult.data) throw new Error('Vocal automation produced no audio');
+    out = autoResult.data;
   }
   return applyFades(out, clip.fadeIn, clip.fadeOut);
 }

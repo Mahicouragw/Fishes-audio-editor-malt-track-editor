@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioData } from '../types';
 import {
   defaultAppSettings, defaultExportSettings, defaultVocalState, makeId,
-  type AppSettings, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState,
+  type AppSettings, type AutomationPreset, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState,
 } from '../types';
+import { duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
 import * as db from '../storage/db';
 import { cacheAudioData, evictAudioData, loadAudioData, storeAudioData, storeBlob } from '../storage/assets';
 import { audioData } from '../audio/dsp';
@@ -248,7 +249,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const canRedo = future.current.length > 0;
 
   // Track helpers
-  const addTrack = useCallback((name?: string) => {
+  const addTrack = useCallback((name?: string): string => {
     let newTrackId = '';
     updateProject((p) => {
       const count = p.tracks.length + 1;
@@ -260,6 +261,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     // Auto-select the new track so karaoke / recording lands where the user expects
     if (newTrackId) updateView({ selectedTrackId: newTrackId });
     announce('Track added');
+    return newTrackId;
   }, [announce, updateProject, updateView]);
 
   const renameTrack = useCallback((trackId: string, name: string) => {
@@ -283,6 +285,10 @@ export function useProjectStore(options: UseProjectOptions = {}) {
         ...c,
         id: makeId('clip'),
         effects: c.effects.map((e) => ({ ...e, params: { ...e.params } })),
+      }));
+      copy.automationRegions = (source.automationRegions ?? []).map((r) => ({
+        ...JSON.parse(JSON.stringify(r)) as AutomationRegion,
+        id: makeId('auto'),
       }));
       // Duplicate should NOT share vocal separation - needs real separation for new track (fixes "duplicate duplicate issue I want real")
       copy.vocal = { ...copy.vocal, status: 'not-run', vocalAssetId: undefined, instrumentalAssetId: undefined, separatedFromAssetId: undefined, quality: 0, qualityMessage: 'Duplicated track — run separation again for real stems.', error: undefined, warning: undefined };
@@ -355,6 +361,78 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       return p;
     }, patch.enabled === undefined); // toggling the switch alone is not an undo step
   }, [updateProject]);
+
+  // Vocal Automation Region CRUD (per track, fully independent per region)
+  const addAutomationRegion = useCallback((trackId: string, region: AutomationRegion): string => {
+    const cloned = JSON.parse(JSON.stringify(region)) as AutomationRegion;
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track) return p;
+      track.automationRegions = [...(track.automationRegions ?? []), cloned];
+      return p;
+    });
+    announce(`Added automation region ${cloned.name}`);
+    return cloned.id;
+  }, [announce, updateProject]);
+
+  const updateAutomationRegion = useCallback((
+    trackId: string,
+    regionId: string,
+    updater: (region: AutomationRegion) => AutomationRegion,
+    recordHistory = true,
+  ) => {
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track || !track.automationRegions) return p;
+      track.automationRegions = track.automationRegions.map((r) =>
+        r.id === regionId ? updater(JSON.parse(JSON.stringify(r)) as AutomationRegion) : r,
+      );
+      return p;
+    }, recordHistory);
+  }, [updateProject]);
+
+  const deleteAutomationRegion = useCallback((trackId: string, regionId: string) => {
+    let removedName = 'automation region';
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track || !track.automationRegions) return p;
+      const found = track.automationRegions.find((r) => r.id === regionId);
+      if (found) removedName = found.name;
+      track.automationRegions = track.automationRegions.filter((r) => r.id !== regionId);
+      return p;
+    });
+    announce(`Deleted ${removedName}`);
+  }, [announce, updateProject]);
+
+  const duplicateAutomationRegionOnTrack = useCallback((trackId: string, regionId: string, shiftSeconds = 0): string | null => {
+    let createdId: string | null = null;
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track || !track.automationRegions) return p;
+      const source = track.automationRegions.find((r) => r.id === regionId);
+      if (!source) return p;
+      const copy = cloneAutomationRegion(source, shiftSeconds);
+      createdId = copy.id;
+      track.automationRegions = [...track.automationRegions, copy];
+      return p;
+    });
+    if (createdId) announce('Automation region duplicated');
+    return createdId;
+  }, [announce, updateProject]);
+
+  const moveAutomationRegion = useCallback((trackId: string, regionId: string, start: number, end: number) => {
+    const safeStart = Math.max(0, start);
+    const safeEnd = Math.max(safeStart + 0.1, end);
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track || !track.automationRegions) return p;
+      track.automationRegions = track.automationRegions.map((r) =>
+        r.id === regionId ? { ...r, start: safeStart, end: safeEnd } : r,
+      );
+      return p;
+    });
+    announce('Updated automation range');
+  }, [announce, updateProject]);
 
   // Clip helpers
   const addClip = useCallback(async (
@@ -587,6 +665,32 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     return asset;
   }, [updateProject]);
 
+  const saveAutomationPreset = useCallback(async (preset: AutomationPreset) => {
+    const current = settings.customAutomationPresets ?? [];
+    const exists = current.some((p) => p.id === preset.id);
+    const next = exists
+      ? current.map((p) => (p.id === preset.id ? preset : p))
+      : [...current, preset];
+    await updateSettings({ customAutomationPresets: next });
+    announce(`Saved preset ${preset.name}`);
+  }, [announce, settings.customAutomationPresets, updateSettings]);
+
+  const renameAutomationPreset = useCallback(async (presetId: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    const current = settings.customAutomationPresets ?? [];
+    const next = current.map((p) => (p.id === presetId ? { ...p, name: trimmed } : p));
+    await updateSettings({ customAutomationPresets: next });
+    announce(`Renamed preset to ${trimmed}`);
+  }, [announce, settings.customAutomationPresets, updateSettings]);
+
+  const deleteAutomationPreset = useCallback(async (presetId: string) => {
+    const current = settings.customAutomationPresets ?? [];
+    const next = current.filter((p) => p.id !== presetId);
+    await updateSettings({ customAutomationPresets: next });
+    announce('Deleted custom preset');
+  }, [announce, settings.customAutomationPresets, updateSettings]);
+
   return {
     project,
     setProject: commit,
@@ -620,6 +724,14 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     selectClip,
     setTrackPitch,
     setVocalState,
+    addAutomationRegion,
+    updateAutomationRegion,
+    deleteAutomationRegion,
+    duplicateAutomationRegionOnTrack,
+    moveAutomationRegion,
+    saveAutomationPreset,
+    renameAutomationPreset,
+    deleteAutomationPreset,
     addClip,
     updateClip,
     deleteClip,

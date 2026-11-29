@@ -3,7 +3,7 @@ import type { ExportFormat, ExportScope, Track } from '../types';
 import type { ProjectStore } from '../store/projectStore';
 import { prepareClipData, harmonyClipFactor } from '../audio/mixdown';
 import { mixEntries, type MixEntry } from '../audio/mixdown';
-import { resampleAudio, softLimit, normalize, peak } from '../audio/dsp';
+import { resampleAudio, sliceAudio, softLimit, normalize, peak } from '../audio/dsp';
 import { audioData } from '../audio/dsp';
 import { encodeWavBlob } from '../audio/wav';
 import { encodeMp3Blob, encodeAacBlob, aacEncoderAvailable, aacUnavailableReason } from '../audio/encoders';
@@ -113,7 +113,12 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
         check();
         setMessage(`Rendering ${clip.name} (${track.name})`);
         setProgress(0.05 + 0.55 * (doneClips / totalClips));
-        const data = await prepareClipData(track, clip);
+        const prepared = await prepareClipData(track, clip);
+        const preparedDur = prepared.length / prepared.sampleRate;
+        const playable = Math.max(0, Math.min(clip.duration, preparedDur - clip.sourceStart));
+        const data = (clip.sourceStart > 0.0005 || playable < preparedDur - 0.0005)
+          ? sliceAudio(prepared, clip.sourceStart, clip.sourceStart + playable)
+          : prepared;
         const factor = harmonyClipFactor(track, clip, project.harmonies);
         entries.push({ data, start: clip.start, gain: track.volume * clip.gain * factor });
         doneClips++;
@@ -168,14 +173,14 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
       return out;
     }
 
-    const rangeOffset = rangeActive && selection ? selection.start : 0;
     const allEntries: MixEntry[] = [];
     for (const track of tracksToExport) {
       for (const entry of entriesPerTrack[track.id]) {
-        allEntries.push({ ...entry, start: entry.start - rangeOffset });
+        allEntries.push(entry);
       }
     }
-    const mix = mixEntries(allEntries, sampleRate, channels);
+    const fullMix = mixEntries(allEntries, sampleRate, channels);
+    const mix = rangeActive && selection ? sliceAudio(fullMix, selection.start, selection.end) : fullMix;
     const blob = await encode('mix', mix, [0.62, 1]);
     const trackSuffix = scope === 'track' ? ` — ${tracksToExport[0].name.replace(/[^\w\- ]+/g, '')}` : '';
     const rangeSuffix = rangeActive && selection ? ` — ${formatTime(selection.start)}-${formatTime(selection.end)}` : '';

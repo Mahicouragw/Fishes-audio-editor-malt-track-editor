@@ -145,16 +145,14 @@ export function chordTones(chord: DetectedChord): { bass: number; guitar: number
     sus4: [0, 5, 7, 12],
   };
   const base = intervals[type] || intervals.major;
-  // Build MIDI notes around appropriate octaves
-  const bass = chord.bassMidi;
-  const guitar = base.slice(0, 3).map(iv => 48 + ((root + iv) % 12) + Math.floor(48/12)*12); // Actually compute correctly
-  // Simpler: generate around C3-C5
-  const pcToMidi = (pcOffset: number, octave: number) => octave * 12 + ((root + pcOffset) % 12);
+  const bass = Math.max(21, Math.min(48, chord.bassMidi));
+  const noteAt = (octaveIndex: number, iv: number) =>
+    Math.max(21, Math.min(108, octaveIndex * 12 + root + iv));
   return {
     bass,
-    guitar: base.slice(0, 3).map(iv => pcToMidi(iv, 4)), // Guitar around G2-C4
-    piano: base.map(iv => pcToMidi(iv, 5)), // Piano comp around C4
-    strings: base.slice(0, 3).map(iv => pcToMidi(iv, 5)), // Strings slightly higher
+    guitar: base.slice(0, 3).map(iv => noteAt(4, iv)), // Guitar around C3–B4
+    piano: base.map(iv => noteAt(5, iv)), // Piano comp around C4–B5
+    strings: base.slice(0, 3).map(iv => noteAt(5, iv)), // Strings pad around C4–B5
   };
 }
 
@@ -222,9 +220,9 @@ function worshipPatterns(): Record<Section, Pattern> {
   mainA[4] = { drums: ['hihat'], bass: 0, guitar: [0] };
   mainA[8] = { drums: ['kick', 'hihat'], bass: 1, piano: [1, 2] };
   mainA[12] = { drums: ['hihat'], strings: [1] };
-  const mainB = [...mainA]; mainB[2] = { drums: ['snare'], bass: 0 }; mainB[6] = { drums: ['kick'] };
+  const mainB = mainA.map(step => ({ ...step })); mainB[2] = { drums: ['snare'], bass: 0 }; mainB[6] = { drums: ['kick'] };
   const fillA = emptyPattern(); fillA[0] = { drums: ['snare'] }; fillA[4] = { drums: ['kick', 'crash'] }; fillA[8] = { drums: ['snare'] }; fillA[12] = { drums: ['kick'] };
-  const intro1 = [...mainA]; intro1[0].strings = [0, 1, 2];
+  const intro1 = mainA.map(step => ({ ...step })); intro1[0] = { ...intro1[0], strings: [0, 1, 2] };
   const ending1 = emptyPattern(); ending1[0] = { drums: ['crash'], bass: 0, piano: [0], strings: [0] }; ending1[8] = { drums: ['crash'] };
   const result: any = {};
   for (const s of SECTIONS) {
@@ -247,9 +245,9 @@ function popPatterns(): Record<Section, Pattern> {
   mainA[8] = { drums: ['kick', 'hihat'], bass: 1, guitar: [1, 2] };
   mainA[10] = { drums: ['hihat'] };
   mainA[12] = { drums: ['snare', 'hihat'], piano: [1] };
-  const mainB = emptyPattern(); Object.assign(mainB, [...mainA]); mainB[2] = { drums: ['kick'] }; mainB[6] = { drums: ['snare'] };
+  const mainB = mainA.map(step => ({ ...step })); mainB[2] = { drums: ['kick'] }; mainB[6] = { drums: ['snare'] };
   const fill = emptyPattern(); fill[0] = { drums: ['snare', 'crash'] }; fill[4] = { drums: ['kick'] }; fill[8] = { drums: ['snare'] }; fill[12] = { drums: ['kick', 'crash'] };
-  const intro = [...mainA]; intro[0].brass = [0];
+  const intro = mainA.map(step => ({ ...step })); intro[0] = { ...intro[0], brass: [0] };
   const ending = emptyPattern(); ending[0] = { drums: ['crash'], bass: 0, guitar: [0], strings: [0] };
   const result: any = {};
   for (const s of SECTIONS) {
@@ -272,7 +270,7 @@ function genericPattern(): Record<Section, Pattern> {
   base[8] = { drums: ['kick'], bass: 1 };
   base[12] = { drums: ['snare', 'hihat'] };
   const fill = emptyPattern(); fill[0] = { drums: ['snare'] }; fill[8] = { drums: ['kick'] };
-  const intro = [...base]; intro[0].strings = [0];
+  const intro = base.map(step => ({ ...step })); intro[0] = { ...intro[0], strings: [0] };
   const ending = emptyPattern(); ending[0] = { drums: ['crash'], bass: 0 };
   const result: any = {};
   for (const s of SECTIONS) {
