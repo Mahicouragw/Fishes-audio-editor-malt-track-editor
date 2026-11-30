@@ -222,6 +222,18 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     store.announce('Stopped');
   }, [getEngine, store]);
 
+  /** Recording takes over the transport: stop playback first so no second copy plays. */
+  const handleBeforeRecording = useCallback(() => {
+    const engine = getEngine();
+    if (engine.isPlaying() || engine.isPaused()) {
+      const p = engine.pause();
+      positionRef.current = p;
+      setPosition(p);
+      setPlaying(false);
+      setPaused(true);
+    }
+  }, [getEngine]);
+
   const handleSeek = useCallback(async (t: number) => {
     const target = clamp(t, 0, durationRef.current);
     positionRef.current = target;
@@ -663,11 +675,13 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
 
   const handleCreateVoiceTrack = useCallback(() => {
     setError('');
-    const voiceNum = store.project.tracks.length + 1;
-    const trackId = store.addTrack(`Voice ${voiceNum}`);
+    // The store numbers voice tracks independently of imports/instruments and
+    // auto-selects the new track; announce the result exactly once.
+    const trackId = store.addTrack(undefined, { silent: true });
     store.selectTrack(trackId);
     setActiveTab('record');
-    store.announce(`Created dry Voice ${voiceNum} track (Auto-Pitch and voice effects OFF)`);
+    const created = store.project.tracks.find((t) => t.id === trackId);
+    store.announce(`Created dry ${created?.name ?? 'voice'} track (Auto-Pitch and voice effects OFF)`);
   }, [store]);
 
   const handleImportTrackFile = useCallback(async (file: File) => {
@@ -681,13 +695,16 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
         ? await extractAudioFromVideo(file, (p, m) => setPrep({ busy: true, progress: p, message: m }))
         : await decodeAudioFile(file, (p) => setPrep({ busy: true, progress: p, message: `Decoding ${file.name}` }));
       const baseName = file.name.replace(/\.[^.]+$/, '') || file.name;
+      // Imported audio never takes a Voice number; the store keeps the filename
+      // and only appends a suffix if that name is already used.
       const trackId = store.addTrack(baseName);
       if (isVideo) {
         await store.storeVideoOriginal(file).catch(() => undefined);
       }
       await store.importAudioData(data, file.name, trackId, 0);
       store.selectTrack(trackId);
-      store.announce(`Imported ${file.name} onto new track ${baseName}`);
+      const createdName = store.project.tracks.find((t) => t.id === trackId)?.name ?? baseName;
+      store.announce(`Imported ${file.name} onto new track ${createdName}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -828,7 +845,9 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
               onSelectRegion={setSelectedAutoRegionId}
             />
           )}
-          {activeTab === 'record' && <RecordPanel store={store} position={position} />}
+          {activeTab === 'record' && (
+            <RecordPanel store={store} position={position} onPrepareRecording={handleBeforeRecording} />
+          )}
           {activeTab === 'silence' && <SilencePanel store={store} />}
           {activeTab === 'merge' && <MergePanel store={store} />}
         </aside>
