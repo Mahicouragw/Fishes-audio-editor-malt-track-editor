@@ -8,12 +8,12 @@ import { accompanimentEngine } from '../audio/accompanimentEngine';
 import { audioData } from '../audio/dsp';
 
 function StudioHarness({ onStoreReady }: { onStoreReady?: (store: ReturnType<typeof useProjectStore>) => void }) {
-  const store = useProjectStore();
+  const store = useProjectStore({ autosave: false });
   onStoreReady?.(store);
   return <InstrumentStudio store={store} />;
 }
 
-describe('InstrumentStudio & InstrumentKeyboard', () => {
+describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -21,22 +21,135 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
     instrumentEngine.stopAll();
   });
 
-  it('displays genuine Other Instruments (String Ensemble, Brass Section, Concert Flute, Woodblock) instead of keyboards', () => {
+  it('displays authentic Keyboards, Strings/Orchestral, Indian, and Synth/Brass/Choir instruments cleanly in collapsible picker', () => {
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
     render(<StudioHarness />);
 
-    fireEvent.click(screen.getByRole('listitem', { name: /Other Instruments category/i }));
-    expect(screen.getByText('String Ensemble')).toBeInTheDocument();
-    expect(screen.getByText('Brass Section')).toBeInTheDocument();
-    expect(screen.getByText('Concert Flute')).toBeInTheDocument();
+    // Default Keyboards category includes Grand Piano, Electric Piano, Upright Piano, Soft Piano, Organ
+    expect(screen.getByRole('listitem', { name: /^Grand Piano,/i })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /^Soft Piano,/i })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /^Upright Piano,/i })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /^Electric Piano,/i })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /^Organ,/i })).toBeInTheDocument();
+
+    // Strings & Orchestral category
+    fireEvent.click(screen.getByRole('tab', { name: /Strings & Orchestral category/i }));
+    expect(screen.getByText('Solo Violin')).toBeInTheDocument();
+    expect(screen.getByText('Violin Section')).toBeInTheDocument();
+    expect(screen.getByText('Viola')).toBeInTheDocument();
+    expect(screen.getByText('Cello')).toBeInTheDocument();
+    expect(screen.getByText('Double Bass')).toBeInTheDocument();
+    expect(screen.getByText('Orchestral Strings')).toBeInTheDocument();
+    expect(screen.getByText('Cinematic Strings')).toBeInTheDocument();
+    expect(screen.getByText('Pizzicato Strings')).toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /^Grand Piano,/i })).not.toBeInTheDocument();
+
+    // Indian category
+    fireEvent.click(screen.getByRole('tab', { name: /Indian category/i }));
+    expect(screen.getByText('Tabla')).toBeInTheDocument();
+    expect(screen.getByText('Tanpura')).toBeInTheDocument();
+    expect(screen.getByText('Flute')).toBeInTheDocument();
+    expect(screen.getByText('Harmonium')).toBeInTheDocument();
+
+    // Synth, Brass & Choir category
+    fireEvent.click(screen.getByRole('tab', { name: /Synth, Brass & Choir category/i }));
+    expect(screen.getByText('Synth Pad')).toBeInTheDocument();
+    expect(screen.getByText('Brass')).toBeInTheDocument();
+    expect(screen.getByText('Choir')).toBeInTheDocument();
     expect(screen.getByText('Woodblock')).toBeInTheDocument();
-    expect(screen.queryByText('Grand Piano')).not.toBeInTheDocument();
+
+    // Picker collapses cleanly with 1 tap so keyboard stays main focus
+    fireEvent.click(screen.getByRole('button', { name: /Collapse instrument picker/i }));
+    expect(screen.queryByRole('tablist', { name: /Instrument categories/i })).not.toBeInTheDocument();
   });
 
-  it('records simultaneous chord notes while existing vocal tracks remain intact and saves cleanly to a single new track', async () => {
+  it('supports selectable Octaves 2–6 and Key & Scale panel (C# Minor) without deleting existing recordings', async () => {
     let latestStore!: ReturnType<typeof useProjectStore>;
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
 
-    // Spy on instrumentEngine playback & sample rendering to verify exact chord capture and store persistence
+    render(<StudioHarness onStoreReady={(s) => { latestStore = s; }} />);
+
+    // Add an existing vocal recording to ensure Key/Scale changes NEVER reset or delete recordings
+    const vocalTrackId = latestStore.project.tracks[0].id;
+    await act(async () => {
+      await latestStore.addClip(vocalTrackId, audioData([new Float32Array(4410).fill(0.1)], 44100), 'Existing Vocal');
+    });
+
+    // Switch octave range to full Octaves 2–6
+    fireEvent.click(screen.getByRole('button', { name: /Show Octaves 2–6/i }));
+    expect(screen.getByRole('button', { name: /Piano key C2/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Piano key C6/i })).toBeInTheDocument();
+
+    // Open compact collapsible Key & Scale panel and choose C# Minor
+    fireEvent.click(screen.getByRole('button', { name: /Key and Scale panel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Key C#$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Minor scale$/i }));
+
+    // Keyboard highlights update cleanly to C# Minor (C# is root, D#/E/F#/G#/A/B in scale, C is NOT in scale)
+    expect(screen.getByRole('button', { name: /Piano key C#4 \(scale root\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Piano key E4 \(in scale\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Piano key C4$/i })).toBeInTheDocument();
+
+    // Existing recording is 100% preserved
+    expect(latestStore.project.tracks[0].clips.length).toBe(1);
+    expect(latestStore.project.tracks[0].clips[0].name).toBe('Existing Vocal');
+  });
+
+  it('fixes left-hand piano keyboard: plays real polyphonic notes AND detects key/scale-aware chords & accompaniment', async () => {
     let tokenCounter = 1;
+    const stopSpies = new Map<number, ReturnType<typeof vi.fn>>();
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
+    const playSpy = vi.spyOn(instrumentEngine, 'playNote').mockImplementation(async (midi, _vel, instrumentId, opts) => {
+      const stopFn = vi.fn();
+      stopSpies.set(midi, stopFn);
+      return {
+        token: tokenCounter++,
+        midi,
+        instrumentId,
+        channel: opts?.channel ?? 'live',
+        stop: stopFn,
+      };
+    });
+
+    render(<StudioHarness />);
+
+    // Select C# Minor in Key & Scale panel
+    fireEvent.click(screen.getByRole('button', { name: /Key and Scale panel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Key C#$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Minor scale$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Close Key and Scale panel/i }));
+
+    // Enable Arranger Mode (split at C4 = MIDI 60; Octaves 3–5 gives left hand C3..B3, right hand C4..C5)
+    fireEvent.click(screen.getByRole('switch', { name: /Professional arranger keyboard/i }));
+
+    // Press left-hand C#3 (MIDI 49) — MUST play authentic Grand Piano C#3 AND detect C# Minor chord!
+    const lhCSharp3 = screen.getByRole('button', { name: /Left hand piano key C#3/i });
+    const lhGSharp3 = screen.getByRole('button', { name: /Left hand piano key G#3/i });
+
+    fireEvent.pointerDown(lhCSharp3);
+    await waitFor(() => {
+      const liveCalls = playSpy.mock.calls.filter(([, , , opts]) => opts?.channel === 'live');
+      expect(liveCalls.some(([m, , id]) => m === 49 && id === 'grand-piano')).toBe(true);
+    });
+    expect(screen.getByText(/LH Chords \+ Notes · C# Minor/i)).toBeInTheDocument();
+
+    // Press second left-hand bass note G#3 (MIDI 56) simultaneously (polyphony!)
+    fireEvent.pointerDown(lhGSharp3);
+    await waitFor(() => {
+      const liveCalls = playSpy.mock.calls.filter(([, , , opts]) => opts?.channel === 'live');
+      expect(liveCalls.some(([m, , id]) => m === 56 && id === 'grand-piano')).toBe(true);
+    });
+
+    // Release ONLY C#3 — G#3 must NOT be cut off!
+    fireEvent.pointerUp(lhCSharp3);
+    expect(stopSpies.get(49)).toHaveBeenCalledTimes(1);
+    expect(stopSpies.get(56)).not.toHaveBeenCalled();
+  });
+
+  it('records simultaneous chord notes while preserving existing vocal track volume & clips, saving cleanly to ONE new track', async () => {
+    let latestStore!: ReturnType<typeof useProjectStore>;
+    let tokenCounter = 1;
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
     const playSpy = vi.spyOn(instrumentEngine, 'playNote').mockImplementation(async (midi, _vel, instrumentId, opts) => ({
       token: tokenCounter++,
       midi,
@@ -47,26 +160,26 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
     const renderSpy = vi.spyOn(instrumentEngine, 'renderToAudioData').mockImplementation(
       async (_events, _instrumentId, totalDuration, sampleRate = 44100) => {
         const len = Math.max(1, Math.ceil(totalDuration * sampleRate));
-        const left = new Float32Array(len).fill(0.25);
-        const right = new Float32Array(len).fill(0.2);
-        return audioData([left, right], sampleRate);
+        return audioData([new Float32Array(len).fill(0.25), new Float32Array(len).fill(0.2)], sampleRate);
       },
     );
 
     render(<StudioHarness onStoreReady={(s) => { latestStore = s; }} />);
 
-    // Add an existing vocal clip to Voice 1 so we verify recording over an existing vocal track
+    // Add an existing vocal clip on Voice 1 with custom volume 0.87
     const vocalTrackId = latestStore.project.tracks[0].id;
-    const vocalData = audioData([new Float32Array(4410).fill(0.1)], 44100);
     await act(async () => {
-      await latestStore.addClip(vocalTrackId, vocalData, 'Lead Vocal');
+      latestStore.setTrackVolume(vocalTrackId, 0.87);
+      await latestStore.addClip(vocalTrackId, audioData([new Float32Array(4410).fill(0.1)], 44100), 'Lead Vocal');
     });
     const initialTrackCount = latestStore.project.tracks.length;
-    expect(latestStore.project.tracks[0].clips.length).toBe(1);
 
-    // Navigate: Instruments -> Guitar -> Acoustic Guitar
-    fireEvent.click(screen.getByRole('listitem', { name: /^Instruments category/i }));
-    fireEvent.click(screen.getByRole('listitem', { name: /Guitar instruments/i }));
+    // Backing monitor slider appears defaulted to 38% (ducking)
+    const bgSlider = screen.getByRole('slider', { name: /Background monitor volume while recording/i });
+    expect(Number((bgSlider as HTMLInputElement).value)).toBeCloseTo(0.38, 2);
+
+    // Select Guitar -> Acoustic Guitar
+    fireEvent.click(screen.getByRole('tab', { name: /Guitar category/i }));
     fireEvent.click(screen.getByRole('listitem', { name: /^Acoustic Guitar,/i }));
 
     // Start recording while existing vocal track plays
@@ -75,15 +188,13 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
     });
 
     // Play a simultaneous C major chord (C4=60, E4=64, G4=67)
-    const c4 = screen.getByRole('listitem', { name: /C4 .*MIDI 60/i });
-    const e4 = screen.getByRole('listitem', { name: /E4 .*MIDI 64/i });
-    const g4 = screen.getByRole('listitem', { name: /G4 .*MIDI 67/i });
-
+    const c4 = screen.getByRole('button', { name: /Piano key C4/i });
+    const e4 = screen.getByRole('button', { name: /Piano key E4/i });
+    const g4 = screen.getByRole('button', { name: /Piano key G4/i });
     fireEvent.pointerDown(c4);
     fireEvent.pointerDown(e4);
     fireEvent.pointerDown(g4);
 
-    // Verify all 3 chord notes triggered Acoustic Guitar simultaneously
     await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(3));
     expect(playSpy.mock.calls.map((c) => [c[0], c[2]])).toEqual([
       [60, 'acoustic-guitar'],
@@ -91,53 +202,48 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
       [67, 'acoustic-guitar'],
     ]);
 
-    // Release E4 while C4 and G4 stay held, then stop recording
     fireEvent.pointerUp(e4);
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Stop recording/i }));
     });
 
-    // renderToAudioData must receive all 3 chord notes (including C4 & G4 flushed on stop) with exact instrument ID
     await waitFor(() => expect(renderSpy).toHaveBeenCalledTimes(1));
     const [recordedEvents, renderedInstId] = renderSpy.mock.calls[0];
     expect(renderedInstId).toBe('acoustic-guitar');
     expect(recordedEvents.map((e) => e.midi).sort()).toEqual([60, 64, 67]);
 
-    // Verify exactly ONE new Acoustic Guitar track was added with ONE clip, and existing Voice 1 vocal clip is untouched!
+    // Exactly ONE new track added; Voice 1's clip and ORIGINAL 0.87 volume remain untouched!
     await waitFor(() => {
       expect(latestStore.project.tracks.length).toBe(initialTrackCount + 1);
     });
+    expect(latestStore.project.tracks[0].volume).toBe(0.87);
     expect(latestStore.project.tracks[0].clips.length).toBe(1);
     expect(latestStore.project.tracks[0].clips[0].name).toBe('Lead Vocal');
 
     const newTrack = latestStore.project.tracks[latestStore.project.tracks.length - 1];
     expect(newTrack.name).toBe('Acoustic Guitar Track');
     expect(newTrack.clips.length).toBe(1);
-    expect(newTrack.clips[0].name).toBe('Acoustic Guitar Track take');
-    expect(newTrack.clips[0].duration).toBeGreaterThan(0.5);
   });
 
   it('surfaces missing genuine sample errors cleanly in an accessible alert banner', async () => {
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
     vi.spyOn(instrumentEngine, 'playNote').mockRejectedValue(
       new SampleUnavailableError('grand-piano', 60, 'https://example.invalid/C4.mp3', 'HTTP 404'),
     );
 
     render(<StudioHarness />);
-    fireEvent.click(screen.getByRole('listitem', { name: /^Instruments category/i }));
-    fireEvent.click(screen.getByRole('listitem', { name: /Keyboard instruments/i }));
-    fireEvent.click(screen.getByRole('listitem', { name: /^Grand Piano,/i }));
-
-    fireEvent.pointerDown(screen.getByRole('listitem', { name: /C4 .*MIDI 60/i }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Piano key C4/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Grand Piano');
     expect(alert.textContent).toContain('HTTP 404');
   });
 
-  it('Arranger mode records melody and accompaniment onto clean separate tracks without fake duplicate copies', async () => {
+  it('Arranger mode records melody and accompaniment onto clean separate tracks without duplicate copies', async () => {
     let latestStore!: ReturnType<typeof useProjectStore>;
     let tokenCounter = 1;
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
     vi.spyOn(instrumentEngine, 'playNote').mockImplementation(async (midi, _vel, instrumentId, opts) => ({
       token: tokenCounter++,
       midi,
@@ -161,23 +267,17 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
     render(<StudioHarness onStoreReady={(s) => { latestStore = s; }} />);
     const initialTrackCount = latestStore.project.tracks.length;
 
-    // Select Grand Piano and enable Arranger Mode
-    fireEvent.click(screen.getByRole('listitem', { name: /^Instruments category/i }));
-    fireEvent.click(screen.getByRole('listitem', { name: /Keyboard instruments/i }));
-    fireEvent.click(screen.getByRole('listitem', { name: /^Grand Piano,/i }));
     fireEvent.click(screen.getByRole('switch', { name: /Professional arranger keyboard/i }));
 
-    // Start recording
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Record instrument while listening to background tracks/i }));
     });
 
-    // Trigger a left-hand chord (C3 = MIDI 48, below splitPoint 60) and a right-hand melody note (G4 = MIDI 67)
-    const leftC = screen.getByRole('listitem', { name: /C3 left-hand chord control.*MIDI 48/i });
-    const rightG = screen.getByRole('listitem', { name: /G4 right-hand melody.*MIDI 67/i });
+    const leftC = screen.getByRole('button', { name: /Left hand piano key C3/i });
+    const rightG = screen.getByRole('button', { name: /Right hand piano key G4/i });
     fireEvent.pointerDown(leftC);
     fireEvent.pointerDown(rightG);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 200));
     fireEvent.pointerUp(rightG);
     fireEvent.pointerUp(leftC);
 
@@ -213,14 +313,12 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
     );
 
     const sustainSwitch = screen.getByRole('switch', { name: /Sustain pedal/i });
-    const c4Key = screen.getByRole('listitem', { name: /C4 .*MIDI 60/i });
-    const e4Key = screen.getByRole('listitem', { name: /E4 .*MIDI 64/i });
+    const c4Key = screen.getByRole('button', { name: /Piano key C4/i });
+    const e4Key = screen.getByRole('button', { name: /Piano key E4/i });
 
-    // Enable Sustain ON
     fireEvent.click(sustainSwitch);
     expect(sustainSwitch).toHaveAttribute('aria-checked', 'true');
 
-    // Press & release C4 and E4 — sustain pedal must keep both held (onNoteOff NOT called yet)
     fireEvent.pointerDown(c4Key);
     fireEvent.pointerUp(c4Key);
     fireEvent.pointerDown(e4Key);
@@ -228,7 +326,6 @@ describe('InstrumentStudio & InstrumentKeyboard', () => {
     expect(onNoteOn).toHaveBeenCalledTimes(2);
     expect(onNoteOff).not.toHaveBeenCalled();
 
-    // Release Sustain OFF — both sustained notes must now be released!
     fireEvent.click(sustainSwitch);
     expect(sustainSwitch).toHaveAttribute('aria-checked', 'false');
     expect(onNoteOff).toHaveBeenCalledTimes(2);

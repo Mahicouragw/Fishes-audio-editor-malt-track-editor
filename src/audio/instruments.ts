@@ -3,55 +3,36 @@
  *
  * Every instrument maps directly to genuine, verified recorded audio samples with
  * open usage licenses:
- * - Melodic instruments: FluidR3_GM (MIT / CC BY 3.0), MusyngKite (CC BY-SA 3.0),
- *   and FatBoy (CC BY-SA 3.0) via gleitz/midi-js-soundfonts (88 individual notes A0–C8, MP3).
+ * - Melodic & orchestral instruments: FluidR3_GM (MIT / CC BY 3.0), MusyngKite (CC BY-SA 3.0),
+ *   and FatBoy (CC BY-SA 3.0) via gleitz/midi-js-soundfonts (individual sampled notes, MP3).
  * - Acoustic drums & pieces: Pearl Master Studio Pack 1 (CC BY 3.0) and
  *   AVL Drumkits 1.1 (CC BY-SA) via oramics/sampled (16-bit 44.1kHz WAV).
  * - Electronic drum kit: Roland TR-505 hardware recordings (Public Domain) via oramics/sampled (WAV).
- * - Percussion: Philharmonia Orchestra Percussion (CC BY-SA 3.0, MP3),
+ * - Orchestral percussion: Philharmonia Orchestra Percussion (CC BY-SA 3.0, MP3),
  *   AVL Drumkits 1.1 (CC BY-SA, WAV), and LinnDrum LM-2 (Public Domain, WAV) via oramics/sampled.
+ * - Indian Tabla: Recorded acoustic Dayan & Bayan tabla strokes by loofa on Freesound
+ *   (Creative Commons Sampling Plus 1.0) via tidalcycles/Dirt-Samples (16-bit 44.1kHz WAV).
+ * - Indian Tanpura: Recorded 48kHz 16-bit PCM acoustic Tanpura strings (Sa, Pa, Ni, Kharaj)
+ *   from aditvishnu/tambura (MIT License) via GitHub Pages.
  *
  * No oscillator synthesis, no AI-generated audio, and no silent piano fallback.
  */
 
-export type InstrumentCategory = 'instruments' | 'bass' | 'drums' | 'other';
-export type KeyboardType =
-  | 'grand-piano'
-  | 'upright-piano'
-  | 'electric-piano'
-  | 'stage-piano'
-  | 'digital-piano'
-  | 'organ'
-  | 'synthesizer'
-  | 'electric-organ'
-  | 'church-organ';
-export type GuitarType =
-  | 'acoustic-guitar'
-  | 'classical-guitar'
-  | 'electric-guitar'
-  | 'clean-electric-guitar'
-  | 'distorted-electric-guitar'
-  | 'steel-guitar'
-  | '12-string-guitar';
-export type BassType =
-  | 'electric-bass'
-  | 'acoustic-bass'
-  | 'fingerstyle-bass'
-  | 'pick-bass'
-  | 'slap-bass'
-  | 'synth-bass';
-export type DrumType =
-  | 'acoustic-kit'
-  | 'electronic-kit'
-  | 'kick'
-  | 'snare'
-  | 'hihat'
-  | 'cymbals'
-  | 'toms'
-  | 'percussion';
-export type OtherInstrumentType = 'string-ensemble' | 'brass-section' | 'flute' | 'woodblock';
+export type InstrumentCategory =
+  | 'keyboard'
+  | 'strings'
+  | 'indian'
+  | 'guitar'
+  | 'bass'
+  | 'drums'
+  | 'other';
 
 export type SoundfontBank = 'FluidR3_GM' | 'MusyngKite' | 'FatBoy';
+
+export interface PitchedSampleEntry {
+  baseMidi: number;
+  url: string;
+}
 
 export interface InstrumentDef {
   id: string;
@@ -60,18 +41,39 @@ export interface InstrumentDef {
   midiProgram?: number; // General MIDI program
   sampleSet: string; // soundfont directory or sample pack identifier
   soundfontBank?: SoundfontBank; // for melodic soundfont instruments
-  isPercussive?: boolean; // true for one-shot drums / percussion
-  minMidi?: number; // lowest audible recorded MIDI note (defaults to MIN_MELODIC_MIDI for melodic)
-  maxMidi?: number; // highest audible recorded MIDI note (defaults to MAX_MELODIC_MIDI for melodic)
+  isPercussive?: boolean; // true for one-shot drums / tabla / percussion
+  minMidi?: number; // lowest audible recorded MIDI note
+  maxMidi?: number; // highest audible recorded MIDI note
   gainTrim?: number; // static loudness calibration applied identically in live + offline render
-  drumMap?: Record<number, string>; // MIDI -> relative path in oramics/sampled
-  drumCycle?: string[]; // ordered relative paths in oramics/sampled for single-piece / multi-hit instruments
+  /** Relative paths under oramics/sampled OR full https:// URLs for per-MIDI percussion maps. */
+  drumMap?: Record<number, string>;
+  /** Ordered sample paths (relative to oramics/sampled or full https:// URLs) for cycling across keys. */
+  drumCycle?: string[];
+  /** Multi-sampled pitched WAV entries (e.g., recorded Tanpura strings pitched cleanly via playbackRate). */
+  pitchedSamples?: PitchedSampleEntry[];
   description: string;
   licensedSource: string;
 }
 
+export interface ResolvedSample {
+  url: string;
+  playbackRate: number;
+}
+
+export interface InstrumentStylePreset {
+  id: 'classical' | 'cinematic' | 'worship' | 'ambient' | 'soft' | 'orchestral' | 'indian-classical';
+  name: string;
+  description: string;
+  instrumentId: string;
+  arrangerStyle: string;
+  tempo: number;
+  releaseBoostSec?: number;
+}
+
 const SOUNDFONT_BASE = 'https://gleitz.github.io/midi-js-soundfonts';
 const ORAMICS_SAMPLED_BASE = 'https://oramics.github.io/sampled';
+const DIRT_TABLA_BASE = 'https://raw.githubusercontent.com/tidalcycles/Dirt-Samples/master/tabla2';
+const TANPURA_BASE = 'https://aditvishnu.github.io/tambura/samples';
 
 /** Inclusive MIDI note range available across FluidR3_GM / MusyngKite / FatBoy soundfonts (A0–C8). */
 export const MIN_MELODIC_MIDI = 21;
@@ -134,6 +136,75 @@ const ELECTRONIC_KIT_MAP: Record<number, string> = {
   58: 'DM/TR-505/samples/tr505-cowb-l.wav',
   59: 'DM/TR-505/samples/tr505-conga-l.wav',
 };
+
+/**
+ * Verified acoustic Indian Tabla recordings (Bayan bass & Dayan treble strokes)
+ * by loofa on Freesound (Creative Commons Sampling Plus 1.0) via tidalcycles/Dirt-Samples.
+ */
+export const TABLA_BOL_MIDI = {
+  dha: 60,   // Bayan + Dayan open bass/ring (C4)
+  dhin: 62,  // Resonant Bayan bass + Dayan Tin (D4)
+  ge: 64,    // Deep open Bayan Ghe/Ge (E4)
+  na: 65,    // Crisp rim Dayan Na/Ta (F4)
+  tin: 67,   // Open resonant Dayan Tin (G4)
+  tun: 69,   // Tuned Dayan Tun (A4)
+  te: 71,    // Crisp closed Dayan Te/Ti (B4)
+  ke: 72,    // Dry damped Bayan Ke/Ka (C5)
+} as const;
+
+const TABLA_MAP: Record<number, string> = {
+  // Lower octave Bayan & compound strokes (C3–B3 = 48–59)
+  48: `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`, // Deep Bayan Ge/Dha
+  49: `${DIRT_TABLA_BASE}/23675_loofa_bahia003.wav`, // Tight Bayan Ka/Ke
+  50: `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`, // Resonant Bayan Ghe/Dhin
+  51: `${DIRT_TABLA_BASE}/23678_loofa_bahia006.wav`, // Modulated Bayan slide
+  52: `${DIRT_TABLA_BASE}/23676_loofa_bahia004.wav`, // Warm Bayan low
+  53: `${DIRT_TABLA_BASE}/23645_loofa_A_001.wav`,    // Crisp Dayan Na
+  54: `${DIRT_TABLA_BASE}/23660_loofa_A_016.wav`,    // Dry closed Te
+  55: `${DIRT_TABLA_BASE}/23646_loofa_A_002.wav`,    // Resonant Dayan Tin
+  56: `${DIRT_TABLA_BASE}/23655_loofa_A_011.wav`,    // Sharp rim Ta
+  57: `${DIRT_TABLA_BASE}/23647_loofa_A_003.wav`,    // Tuned Dayan Tun
+  58: `${DIRT_TABLA_BASE}/23680_loofa_bahia008.wav`, // Bayan muted Ke
+  59: `${DIRT_TABLA_BASE}/23648_loofa_A_004.wav`,    // Crisp Dayan Ti/Te
+  // Standard middle octave Tabla bols (C4–C5 = 60–72)
+  60: `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`, // Dha (open Bayan resonance)
+  61: `${DIRT_TABLA_BASE}/23675_loofa_bahia003.wav`, // Ge-muted
+  62: `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`, // Dhin (full Bayan)
+  63: `${DIRT_TABLA_BASE}/23678_loofa_bahia006.wav`, // Ghe slide
+  64: `${DIRT_TABLA_BASE}/23676_loofa_bahia004.wav`, // Ge (deep Bayan)
+  65: `${DIRT_TABLA_BASE}/23645_loofa_A_001.wav`,    // Na (Dayan rim)
+  66: `${DIRT_TABLA_BASE}/23655_loofa_A_011.wav`,    // Ta (sharp rim)
+  67: `${DIRT_TABLA_BASE}/23646_loofa_A_002.wav`,    // Tin (open Dayan)
+  68: `${DIRT_TABLA_BASE}/23649_loofa_A_005.wav`,    // Din (warm Dayan)
+  69: `${DIRT_TABLA_BASE}/23647_loofa_A_003.wav`,    // Tun (pitched Dayan)
+  70: `${DIRT_TABLA_BASE}/23650_loofa_A_006.wav`,    // Tirakita accent
+  71: `${DIRT_TABLA_BASE}/23660_loofa_A_016.wav`,    // Te (short dry stroke)
+  72: `${DIRT_TABLA_BASE}/23680_loofa_bahia008.wav`, // Ke / Ka (damped Bayan)
+};
+
+const TABLA_CYCLE: string[] = [
+  `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`,
+  `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`,
+  `${DIRT_TABLA_BASE}/23676_loofa_bahia004.wav`,
+  `${DIRT_TABLA_BASE}/23645_loofa_A_001.wav`,
+  `${DIRT_TABLA_BASE}/23646_loofa_A_002.wav`,
+  `${DIRT_TABLA_BASE}/23647_loofa_A_003.wav`,
+  `${DIRT_TABLA_BASE}/23660_loofa_A_016.wav`,
+  `${DIRT_TABLA_BASE}/23680_loofa_bahia008.wav`,
+];
+
+/**
+ * Verified 48kHz 16-bit PCM acoustic Indian Tanpura strings (aditvishnu/tambura, MIT License).
+ * Nearest recorded string is pitch-tuned cleanly across playable octaves in both live & offline render.
+ */
+const TANPURA_SAMPLES: PitchedSampleEntry[] = [
+  { baseMidi: 37, url: `${TANPURA_BASE}/Tanpura_C%233_Kharaj.wav` }, // C#2 low Kharaj drone (7.0s)
+  { baseMidi: 44, url: `${TANPURA_BASE}/Tanpura_G%233_Kharaj.wav` }, // G#2 Kharaj drone (5.0s)
+  { baseMidi: 49, url: `${TANPURA_BASE}/Tanpura_C%233_Sa.wav` },     // C#3 Sa string (4.0s)
+  { baseMidi: 56, url: `${TANPURA_BASE}/Tanpura_G%233_Sa.wav` },     // G#3 Sa string (4.0s)
+  { baseMidi: 56, url: `${TANPURA_BASE}/Tanpura_C%233_Pa.wav` },     // G#3 Pa fifth string (4.0s)
+  { baseMidi: 60, url: `${TANPURA_BASE}/Tanpura_C%233_Ni.wav` },     // C4 Ni string (4.0s)
+];
 
 const KICK_SAMPLES = [
   'DRUMS/pearl-master-studio/samples/kick-01.wav',
@@ -200,7 +271,7 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'grand-piano',
     name: 'Grand Piano',
-    category: 'instruments',
+    category: 'keyboard',
     midiProgram: 0,
     sampleSet: 'acoustic_grand_piano',
     soundfontBank: 'FluidR3_GM',
@@ -209,20 +280,9 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
-    id: 'upright-piano',
-    name: 'Upright Piano',
-    category: 'instruments',
-    midiProgram: 0,
-    sampleSet: 'acoustic_grand_piano',
-    soundfontBank: 'FatBoy',
-    gainTrim: 3.4,
-    description: 'Warm intimate upright-voiced acoustic piano — 88 sampled keys',
-    licensedSource: 'FatBoy SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
-  },
-  {
     id: 'electric-piano',
     name: 'Electric Piano',
-    category: 'instruments',
+    category: 'keyboard',
     midiProgram: 4,
     sampleSet: 'electric_piano_1',
     soundfontBank: 'FluidR3_GM',
@@ -231,9 +291,42 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
+    id: 'upright-piano',
+    name: 'Upright Piano',
+    category: 'keyboard',
+    midiProgram: 0,
+    sampleSet: 'acoustic_grand_piano',
+    soundfontBank: 'FatBoy',
+    gainTrim: 3.4,
+    description: 'Warm intimate upright-voiced acoustic piano — 88 sampled keys',
+    licensedSource: 'FatBoy SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'soft-piano',
+    name: 'Soft Piano',
+    category: 'keyboard',
+    midiProgram: 0,
+    sampleSet: 'acoustic_grand_piano',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 2.0,
+    description: 'Mellow felt-style soft acoustic piano — gentle studio voicing',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'organ',
+    name: 'Organ',
+    category: 'keyboard',
+    midiProgram: 18,
+    sampleSet: 'rock_organ',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 1.9,
+    description: 'Tonewheel organ — rich harmonic drawbars',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
     id: 'stage-piano',
     name: 'Stage Piano',
-    category: 'instruments',
+    category: 'keyboard',
     midiProgram: 1,
     sampleSet: 'bright_acoustic_piano',
     soundfontBank: 'FluidR3_GM',
@@ -244,7 +337,7 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'digital-piano',
     name: 'Digital Piano',
-    category: 'instruments',
+    category: 'keyboard',
     midiProgram: 5,
     sampleSet: 'electric_piano_2',
     soundfontBank: 'FluidR3_GM',
@@ -253,31 +346,9 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
-    id: 'organ',
-    name: 'Organ',
-    category: 'instruments',
-    midiProgram: 18,
-    sampleSet: 'rock_organ',
-    soundfontBank: 'FluidR3_GM',
-    gainTrim: 1.9,
-    description: 'Tonewheel rock/Hammond organ — rich harmonic drawbars',
-    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
-  },
-  {
-    id: 'synthesizer',
-    name: 'Synthesizer',
-    category: 'instruments',
-    midiProgram: 81,
-    sampleSet: 'lead_2_sawtooth',
-    soundfontBank: 'FluidR3_GM',
-    gainTrim: 2.0,
-    description: 'Recorded hardware synthesizer lead sample bank (not oscillator fallback)',
-    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
-  },
-  {
     id: 'electric-organ',
     name: 'Electric Organ',
-    category: 'instruments',
+    category: 'keyboard',
     midiProgram: 16,
     sampleSet: 'drawbar_organ',
     soundfontBank: 'FluidR3_GM',
@@ -288,7 +359,7 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'church-organ',
     name: 'Church Organ',
-    category: 'instruments',
+    category: 'keyboard',
     midiProgram: 19,
     sampleSet: 'church_organ',
     soundfontBank: 'FluidR3_GM',
@@ -297,13 +368,191 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     description: 'Cathedral pipe organ — genuine pipe recordings',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
+  {
+    id: 'synthesizer',
+    name: 'Synthesizer',
+    category: 'keyboard',
+    midiProgram: 81,
+    sampleSet: 'lead_2_sawtooth',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.0,
+    description: 'Recorded hardware synthesizer lead sample bank',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+];
+
+export const STRINGS_INSTRUMENTS: InstrumentDef[] = [
+  {
+    id: 'solo-violin',
+    name: 'Solo Violin',
+    category: 'strings',
+    midiProgram: 40,
+    sampleSet: 'violin',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.2,
+    description: 'Expressive solo concert violin — bowed acoustic recordings',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'violin-section',
+    name: 'Violin Section',
+    category: 'strings',
+    midiProgram: 40,
+    sampleSet: 'violin',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 2.3,
+    description: 'Lush orchestral violin section voicing — distinct studio sample set',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'viola',
+    name: 'Viola',
+    category: 'strings',
+    midiProgram: 41,
+    sampleSet: 'viola',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.2,
+    description: 'Warm alto orchestral viola — genuine bowed recordings',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'cello',
+    name: 'Cello',
+    category: 'strings',
+    midiProgram: 42,
+    sampleSet: 'cello',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.3,
+    description: 'Rich orchestral solo cello — full bowed resonance',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'double-bass',
+    name: 'Double Bass',
+    category: 'strings',
+    midiProgram: 43,
+    sampleSet: 'contrabass',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 2.4,
+    description: 'Deep bowed orchestral contrabass — verified full range',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'string-ensemble',
+    name: 'String Ensemble',
+    category: 'strings',
+    midiProgram: 48,
+    sampleSet: 'string_ensemble_1',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.1,
+    description: 'Full orchestral string section — violins, violas, cellos & basses',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'orchestral-strings',
+    name: 'Orchestral Strings',
+    category: 'strings',
+    midiProgram: 48,
+    sampleSet: 'string_ensemble_1',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 2.2,
+    description: 'Symphonic concert-hall orchestral strings — lush wide ensemble',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'warm-strings',
+    name: 'Warm Strings',
+    category: 'strings',
+    midiProgram: 49,
+    sampleSet: 'string_ensemble_2',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.2,
+    description: 'Slow-swell warm legato string ensemble — ideal for worship & ballads',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'cinematic-strings',
+    name: 'Cinematic Strings',
+    category: 'strings',
+    midiProgram: 48,
+    sampleSet: 'string_ensemble_1',
+    soundfontBank: 'FatBoy',
+    gainTrim: 2.5,
+    description: 'Broad film-score cinematic string ensemble — rich dramatic swell',
+    licensedSource: 'FatBoy SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'pizzicato-strings',
+    name: 'Pizzicato Strings',
+    category: 'strings',
+    midiProgram: 45,
+    sampleSet: 'pizzicato_strings',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.4,
+    description: 'Plucked orchestral pizzicato strings — crisp rhythmic articulation',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+];
+
+export const INDIAN_INSTRUMENTS: InstrumentDef[] = [
+  {
+    id: 'tabla',
+    name: 'Tabla',
+    category: 'indian',
+    sampleSet: 'loofa_acoustic_tabla',
+    isPercussive: true,
+    gainTrim: 0.72,
+    drumMap: TABLA_MAP,
+    drumCycle: TABLA_CYCLE,
+    description: 'Authentic acoustic Indian Tabla — Dayan (Na, Tin, Tun, Te) & Bayan (Dha, Dhin, Ge, Ke)',
+    licensedSource: 'Freesound Acoustic Tabla by loofa (CC Sampling Plus 1.0 via tidalcycles/Dirt-Samples)',
+  },
+  {
+    id: 'tanpura',
+    name: 'Tanpura',
+    category: 'indian',
+    sampleSet: 'aditvishnu_tanpura',
+    minMidi: 24,
+    maxMidi: 84,
+    gainTrim: 1.55,
+    pitchedSamples: TANPURA_SAMPLES,
+    description: 'Authentic acoustic Indian Tanpura drone strings (Sa, Pa, Ni, Kharaj — 48kHz PCM)',
+    licensedSource: 'aditvishnu/tambura Recorded Tanpura Samples (MIT License)',
+  },
+  {
+    id: 'flute',
+    name: 'Flute',
+    category: 'indian',
+    midiProgram: 73,
+    sampleSet: 'flute',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.2,
+    description: 'Acoustic concert / classical flute — genuine breathy woodwind recordings',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'harmonium',
+    name: 'Harmonium',
+    category: 'indian',
+    midiProgram: 20,
+    sampleSet: 'reed_organ',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.2,
+    description: 'Acoustic free-reed pump organ / Indian Harmonium — full 88-key sampled reeds',
+    licensedSource: 'FluidR3_GM Reed Organ / Harmonium (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
 ];
 
 export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'acoustic-guitar',
     name: 'Acoustic Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 25,
     sampleSet: 'acoustic_guitar_steel',
     soundfontBank: 'FluidR3_GM',
@@ -314,7 +563,7 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'classical-guitar',
     name: 'Classical Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 24,
     sampleSet: 'acoustic_guitar_nylon',
     soundfontBank: 'FluidR3_GM',
@@ -325,7 +574,7 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'electric-guitar',
     name: 'Electric Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 26,
     sampleSet: 'electric_guitar_jazz',
     soundfontBank: 'FluidR3_GM',
@@ -337,7 +586,7 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'clean-electric-guitar',
     name: 'Clean Electric Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 27,
     sampleSet: 'electric_guitar_clean',
     soundfontBank: 'FluidR3_GM',
@@ -348,7 +597,7 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'distorted-electric-guitar',
     name: 'Distorted Electric Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 30,
     sampleSet: 'distortion_guitar',
     soundfontBank: 'FluidR3_GM',
@@ -359,7 +608,7 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'steel-guitar',
     name: 'Steel Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 25,
     sampleSet: 'acoustic_guitar_steel',
     soundfontBank: 'MusyngKite',
@@ -370,7 +619,7 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
   {
     id: '12-string-guitar',
     name: '12-String Guitar',
-    category: 'instruments',
+    category: 'guitar',
     midiProgram: 25,
     sampleSet: 'acoustic_guitar_steel',
     soundfontBank: 'FatBoy',
@@ -384,14 +633,14 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
 export const BASS_INSTRUMENTS: InstrumentDef[] = [
   {
     id: 'electric-bass',
-    name: 'Electric Bass',
+    name: 'Bass Guitar',
     category: 'bass',
     midiProgram: 33,
     sampleSet: 'electric_bass_finger',
     soundfontBank: 'FluidR3_GM',
     maxMidi: 84,
     gainTrim: 2.1,
-    description: 'Electric fingered bass — warm fundamental punch',
+    description: 'Electric fingered bass guitar — warm fundamental punch',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
@@ -599,38 +848,38 @@ export const DRUM_INSTRUMENTS: InstrumentDef[] = [
 
 export const OTHER_INSTRUMENTS: InstrumentDef[] = [
   {
-    id: 'string-ensemble',
-    name: 'String Ensemble',
+    id: 'synth-pad',
+    name: 'Synth Pad',
     category: 'other',
-    midiProgram: 48,
-    sampleSet: 'string_ensemble_1',
+    midiProgram: 89,
+    sampleSet: 'pad_2_warm',
     soundfontBank: 'FluidR3_GM',
-    maxMidi: 96,
-    gainTrim: 2.1,
-    description: 'Orchestral bowed string section — violins, violas, cellos & basses',
+    gainTrim: 2.2,
+    description: 'Lush warm ambient synth pad — recorded hardware pad bank',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
     id: 'brass-section',
-    name: 'Brass Section',
+    name: 'Brass',
     category: 'other',
     midiProgram: 61,
     sampleSet: 'brass_section',
     soundfontBank: 'FluidR3_GM',
     maxMidi: 96,
     gainTrim: 1.8,
-    description: 'Orchestral & studio brass ensemble — trumpets, trombones & horns',
+    description: 'Orchestral & studio brass section — trumpets, trombones & horns',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
-    id: 'flute',
-    name: 'Concert Flute',
+    id: 'choir',
+    name: 'Choir',
     category: 'other',
-    midiProgram: 73,
-    sampleSet: 'flute',
+    midiProgram: 52,
+    sampleSet: 'choir_aahs',
     soundfontBank: 'FluidR3_GM',
-    gainTrim: 2.2,
-    description: 'Acoustic concert flute woodwind — genuine recordings',
+    maxMidi: 96,
+    gainTrim: 2.1,
+    description: 'Vocal Choir Aahs ensemble — authentic recorded choir',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
   {
@@ -647,8 +896,69 @@ export const OTHER_INSTRUMENTS: InstrumentDef[] = [
   },
 ];
 
+export const INSTRUMENT_STYLE_PRESETS: InstrumentStylePreset[] = [
+  {
+    id: 'classical',
+    name: 'Classical',
+    description: 'Concert Grand Piano with refined classical accompaniment',
+    instrumentId: 'grand-piano',
+    arrangerStyle: 'classical',
+    tempo: 72,
+  },
+  {
+    id: 'cinematic',
+    name: 'Cinematic',
+    description: 'Wide Cinematic Strings with epic orchestral accompaniment',
+    instrumentId: 'cinematic-strings',
+    arrangerStyle: 'cinematic',
+    tempo: 76,
+  },
+  {
+    id: 'worship',
+    name: 'Worship',
+    description: 'Grand Piano with warm worship pad & sustained chords',
+    instrumentId: 'grand-piano',
+    arrangerStyle: 'worship',
+    tempo: 76,
+  },
+  {
+    id: 'ambient',
+    name: 'Ambient',
+    description: 'Lush Synth Pad with spacious atmospheric sustain',
+    instrumentId: 'synth-pad',
+    arrangerStyle: 'ambient',
+    tempo: 66,
+  },
+  {
+    id: 'soft',
+    name: 'Soft',
+    description: 'Mellow Soft Piano with gentle piano-ballad accompaniment',
+    instrumentId: 'soft-piano',
+    arrangerStyle: 'piano-ballad',
+    tempo: 64,
+  },
+  {
+    id: 'orchestral',
+    name: 'Orchestral',
+    description: 'Symphonic Orchestral Strings for full string arrangements',
+    instrumentId: 'orchestral-strings',
+    arrangerStyle: 'classical',
+    tempo: 74,
+  },
+  {
+    id: 'indian-classical',
+    name: 'Indian Classical',
+    description: 'Harmonium lead with authentic rhythmic Tabla & Tanpura drone',
+    instrumentId: 'harmonium',
+    arrangerStyle: 'indian-classical',
+    tempo: 88,
+  },
+];
+
 export const ALL_INSTRUMENTS: InstrumentDef[] = [
   ...KEYBOARD_INSTRUMENTS,
+  ...STRINGS_INSTRUMENTS,
+  ...INDIAN_INSTRUMENTS,
   ...GUITAR_INSTRUMENTS,
   ...BASS_INSTRUMENTS,
   ...DRUM_INSTRUMENTS,
@@ -700,15 +1010,21 @@ export function noteNameToMidi(name: string): number {
 export function getKeyboardNotes(
   startOctave: number,
   octaves: number,
-): Array<{ midi: number; name: string; isBlack: boolean }> {
+): Array<{ midi: number; name: string; noteLetter: string; isBlack: boolean }> {
   const notes = [];
   const startMidi = noteNameToMidi(`C${startOctave}`);
   const endMidi = startMidi + octaves * 12;
   for (let midi = startMidi; midi < endMidi; midi++) {
-    const isBlack = !WHITE_NOTES.includes(((midi % 12) + 12) % 12);
-    notes.push({ midi, name: midiToNoteName(midi), isBlack });
+    const pc = ((midi % 12) + 12) % 12;
+    const isBlack = !WHITE_NOTES.includes(pc);
+    notes.push({ midi, name: midiToNoteName(midi), noteLetter: NOTE_NAMES[pc], isBlack });
   }
   return notes;
+}
+
+function toAbsoluteSampleUrl(pathOrUrl: string): string {
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  return `${ORAMICS_SAMPLED_BASE}/${pathOrUrl}`;
 }
 
 function resolveDrumPath(inst: InstrumentDef, midiNote: number): string | null {
@@ -720,53 +1036,68 @@ function resolveDrumPath(inst: InstrumentDef, midiNote: number): string | null {
     return inst.drumCycle[idx];
   }
   if (inst.drumMap) {
-    // Wrap notes outside GM drum range (e.g., default keyboard C4–B5) across GM drum range 36–59
     const wrapped = 36 + (((midiNote - 36) % 24) + 24) % 24;
     if (inst.drumMap[wrapped]) return inst.drumMap[wrapped];
   }
   return null;
 }
 
-function sampleUrl(instrument: InstrumentDef, midiNote: number): string {
-  if (!Number.isInteger(midiNote) || midiNote < 0 || midiNote > 127) {
-    return '';
+/**
+ * Resolves the exact genuine sample URL AND playbackRate for `(instrumentId, midiNote)`.
+ * Never substitutes an unrelated instrument.
+ */
+export function resolveInstrumentSample(instrumentId: string, midiNote: number): ResolvedSample | null {
+  const inst = getInstrument(instrumentId);
+  if (!inst || !Number.isInteger(midiNote) || midiNote < 0 || midiNote > 127) {
+    return null;
   }
 
-  if (instrument.drumMap || instrument.drumCycle) {
-    const relPath = resolveDrumPath(instrument, midiNote);
-    if (!relPath) return '';
-    return `${ORAMICS_SAMPLED_BASE}/${relPath}`;
+  if (inst.drumMap || inst.drumCycle) {
+    const relOrAbs = resolveDrumPath(inst, midiNote);
+    if (!relOrAbs) return null;
+    return { url: toAbsoluteSampleUrl(relOrAbs), playbackRate: 1 };
   }
 
-  if (!instrument.soundfontBank) {
-    return '';
+  if (inst.pitchedSamples && inst.pitchedSamples.length > 0) {
+    const minMidi = inst.minMidi ?? MIN_MELODIC_MIDI;
+    const maxMidi = inst.maxMidi ?? MAX_MELODIC_MIDI;
+    if (midiNote < minMidi || midiNote > maxMidi) return null;
+    let best = inst.pitchedSamples[0];
+    let bestDist = Math.abs(midiNote - best.baseMidi);
+    for (const entry of inst.pitchedSamples) {
+      const dist = Math.abs(midiNote - entry.baseMidi);
+      if (dist < bestDist) {
+        best = entry;
+        bestDist = dist;
+      }
+    }
+    const playbackRate = 2 ** ((midiNote - best.baseMidi) / 12);
+    return { url: toAbsoluteSampleUrl(best.url), playbackRate };
   }
 
-  const minMidi = instrument.minMidi ?? MIN_MELODIC_MIDI;
-  const maxMidi = instrument.maxMidi ?? MAX_MELODIC_MIDI;
-  if (midiNote < minMidi || midiNote > maxMidi) {
-    return '';
-  }
+  if (!inst.soundfontBank) return null;
+
+  const minMidi = inst.minMidi ?? MIN_MELODIC_MIDI;
+  const maxMidi = inst.maxMidi ?? MAX_MELODIC_MIDI;
+  if (midiNote < minMidi || midiNote > maxMidi) return null;
 
   const noteFile = midiToSoundfontNoteName(midiNote);
-  return `${SOUNDFONT_BASE}/${instrument.soundfontBank}/${instrument.sampleSet}-mp3/${noteFile}.mp3`;
+  return {
+    url: `${SOUNDFONT_BASE}/${inst.soundfontBank}/${inst.sampleSet}-mp3/${noteFile}.mp3`,
+    playbackRate: 1,
+  };
 }
 
 /**
  * Returns the verified genuine sample URL for a given instrument ID and MIDI note,
  * or empty string '' if the instrument ID is unknown or the note is out of range.
- * Never substitutes another instrument.
  */
 export function getSampleUrl(instrumentId: string, midiNote: number): string {
-  const inst = getInstrument(instrumentId);
-  if (!inst) return '';
-  return sampleUrl(inst, midiNote);
+  return resolveInstrumentSample(instrumentId, midiNote)?.url ?? '';
 }
 
 /**
- * Enumerates every unique sample URL referenced by an instrument definition
- * (for melodic instruments, returns a representative sample across playable octaves
- * or the full playable note range when `allMelodicNotes` is true).
+ * Enumerates every unique sample URL referenced by an instrument definition.
  */
 export function getInstrumentSampleUrls(instrumentId: string, allMelodicNotes = false): string[] {
   const inst = getInstrument(instrumentId);
@@ -774,12 +1105,17 @@ export function getInstrumentSampleUrls(instrumentId: string, allMelodicNotes = 
   const urls = new Set<string>();
   if (inst.drumMap) {
     for (const rel of Object.values(inst.drumMap)) {
-      urls.add(`${ORAMICS_SAMPLED_BASE}/${rel}`);
+      urls.add(toAbsoluteSampleUrl(rel));
     }
   }
   if (inst.drumCycle) {
     for (const rel of inst.drumCycle) {
-      urls.add(`${ORAMICS_SAMPLED_BASE}/${rel}`);
+      urls.add(toAbsoluteSampleUrl(rel));
+    }
+  }
+  if (inst.pitchedSamples) {
+    for (const entry of inst.pitchedSamples) {
+      urls.add(toAbsoluteSampleUrl(entry.url));
     }
   }
   if (inst.soundfontBank) {
@@ -787,11 +1123,12 @@ export function getInstrumentSampleUrls(instrumentId: string, allMelodicNotes = 
     const maxMidi = inst.maxMidi ?? MAX_MELODIC_MIDI;
     if (allMelodicNotes) {
       for (let midi = minMidi; midi <= maxMidi; midi++) {
-        urls.add(sampleUrl(inst, midi));
+        const u = getSampleUrl(instrumentId, midi);
+        if (u) urls.add(u);
       }
     } else {
       for (const midi of [minMidi, 36, 48, 60, 61, 64, 67, 72, maxMidi]) {
-        const u = sampleUrl(inst, midi);
+        const u = getSampleUrl(instrumentId, midi);
         if (u) urls.add(u);
       }
     }
@@ -799,13 +1136,8 @@ export function getInstrumentSampleUrls(instrumentId: string, allMelodicNotes = 
   return [...urls];
 }
 
-export const SAMPLE_CACHE_NAME = 'wishes-instrument-samples-v2';
+export const SAMPLE_CACHE_NAME = 'wishes-instrument-samples-v3';
 
-/**
- * Fetches, decodes, and caches a genuine recorded instrument sample using the provided
- * AudioContext. Returns null only if no AudioContext is available; throws clearly if
- * the instrument is unknown or its sample cannot be loaded/decoded.
- */
 export async function loadInstrumentSample(
   instrumentId: string,
   midiNote: number,
@@ -828,7 +1160,7 @@ export async function loadInstrumentSample(
       const cached = await cache.match(url);
       if (cached && cached.ok) response = cached;
     } catch {
-      // Cache API unavailable in non-secure context
+      // Cache API unavailable
     }
   }
 
@@ -848,14 +1180,27 @@ export async function loadInstrumentSample(
       const contentType = response.headers.get('content-type') || (url.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg');
       await cache.put(url, new Response(bytes.slice(0), { headers: { 'Content-Type': contentType } }));
     } catch {
-      // Ignore cache write errors (quota / non-secure context)
+      // Ignore cache write errors
     }
   }
 
   return decoded;
 }
 
-// Create instrument track name
+export const INSTRUMENT_CATEGORIES: Array<{ id: InstrumentCategory; name: string }> = [
+  { id: 'keyboard', name: 'Keyboards' },
+  { id: 'strings', name: 'Strings & Orchestral' },
+  { id: 'indian', name: 'Indian' },
+  { id: 'guitar', name: 'Guitar' },
+  { id: 'bass', name: 'Bass' },
+  { id: 'drums', name: 'Drums' },
+  { id: 'other', name: 'Synth, Brass & Choir' },
+];
+
+export function getInstrumentsByCategory(category: InstrumentCategory): InstrumentDef[] {
+  return ALL_INSTRUMENTS.filter((inst) => inst.category === category);
+}
+
 export function instrumentTrackName(instrumentId: string): string {
   const inst = getInstrument(instrumentId);
   return inst ? `${inst.name} Track` : 'Instrument Track';

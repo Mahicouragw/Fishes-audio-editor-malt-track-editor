@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
 import { Transport } from './Transport';
 import { Timeline } from './Timeline';
+import { CreateTrackMenu } from './CreateTrackMenu';
 import { TrackControls, VocalPanel, HarmonyPanel, RangeEffectsPanel } from './EffectsPanel';
 import { AutomationPanel } from './AutomationPanel';
 import { RecordPanel } from './RecordPanel';
@@ -10,7 +11,7 @@ import { MergePanel } from './MergePanel';
 import { ExportDialog } from './ExportDialog';
 import { PlaybackEngine, type ScheduledClip } from '../audio/engine';
 import { loadAudioData, storeAudioData, cacheAudioData } from '../storage/assets';
-import { audioDataToAudioBuffer } from '../audio/decode';
+import { audioDataToAudioBuffer, decodeAudioFile, extractAudioFromVideo, validateMediaFile } from '../audio/decode';
 import { decodeWav } from '../audio/wav';
 import { encodeWavBlob } from '../audio/wav';
 import { prepareClipData, effectivePitchSemis, harmonyClipFactor } from '../audio/mixdown';
@@ -659,14 +660,53 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     }
   }, [runRangeEffect]);
 
+  const handleCreateVoiceTrack = useCallback(() => {
+    setError('');
+    const voiceNum = store.project.tracks.length + 1;
+    const trackId = store.addTrack(`Voice ${voiceNum}`);
+    store.selectTrack(trackId);
+    setActiveTab('record');
+    store.announce(`Created dry Voice ${voiceNum} track (Auto-Pitch and voice effects OFF)`);
+  }, [store]);
+
+  const handleImportTrackFile = useCallback(async (file: File) => {
+    setError('');
+    try {
+      const isVideo = file.type.startsWith('video/');
+      const check = validateMediaFile(file, isVideo ? 'video' : 'audio', store.settings.maxFileSizeMB);
+      if (check) throw new Error(check);
+      setPrep({ busy: true, progress: 0.05, message: `Importing ${file.name}` });
+      const data = isVideo
+        ? await extractAudioFromVideo(file, (p, m) => setPrep({ busy: true, progress: p, message: m }))
+        : await decodeAudioFile(file, (p) => setPrep({ busy: true, progress: p, message: `Decoding ${file.name}` }));
+      const baseName = file.name.replace(/\.[^.]+$/, '') || file.name;
+      const trackId = store.addTrack(baseName);
+      if (isVideo) {
+        await store.storeVideoOriginal(file).catch(() => undefined);
+      }
+      await store.importAudioData(data, file.name, trackId, 0);
+      store.selectTrack(trackId);
+      store.announce(`Imported ${file.name} onto new track ${baseName}`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPrep({ busy: false, progress: 0, message: '' });
+    }
+  }, [store]);
+
   return (
     <div className="studio">
       <header className="studio-header">
         <h1>Multitrack Studio</h1>
         <div className="row wrap">
+          <CreateTrackMenu
+            disabled={prep.busy || dsp.busy}
+            onVoiceRecording={handleCreateVoiceTrack}
+            onImportFile={(file) => void handleImportTrackFile(file)}
+            onInstrument={() => onOpenInstruments?.()}
+          />
           <button type="button" className="btn" aria-label="Undo" disabled={!store.canUndo || dsp.busy} onClick={store.undo}>Undo</button>
           <button type="button" className="btn" aria-label="Redo" disabled={!store.canRedo || dsp.busy} onClick={store.redo}>Redo</button>
-          <button type="button" className="btn" aria-label="New track" onClick={() => store.addTrack()}>New track</button>
           <button type="button" className="btn" aria-label="Save project" onClick={() => store.save().catch(() => undefined)}>Save project</button>
           <button type="button" className="btn btn-primary" aria-label="Export audio" onClick={() => setShowExport(true)}>Export</button>
           <span className="hint" aria-live="off">{formatTime(position)} / {formatTime(duration)}</span>
@@ -723,10 +763,6 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
         </div>
 
         <aside className="studio-side" aria-label="Editing panels">
-          <div className="panel" style={{ borderColor: 'var(--accent)', borderWidth: 2 }}>
-            <button type="button" className="btn btn-primary" aria-label="Create Instrument Track — open real instrument studio" onClick={() => onOpenInstruments?.()}>🎹 Create Instrument Track</button>
-            <p className="hint">Real sampled Grand Piano, Guitar, Bass, Drums — play while hearing existing tracks, record as separate synchronized track.</p>
-          </div>
           <div className="tabs" role="tablist" aria-label="Studio panels">
             {(['effects', 'automation', 'record', 'silence', 'merge'] as const).map((tab) => (
               <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={`tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>{tab === 'automation' ? 'Vocal Automation' : tab}</button>

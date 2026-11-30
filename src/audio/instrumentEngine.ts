@@ -15,9 +15,9 @@ import { audioData } from './dsp';
 import { decodeWav } from './wav';
 import {
   getInstrument,
-  getSampleUrl,
   isDrumInstrument,
   midiToNoteName,
+  resolveInstrumentSample,
   SAMPLE_CACHE_NAME,
 } from './instruments';
 
@@ -27,6 +27,7 @@ export interface NoteEvent {
   startTime: number; // seconds from recording start
   duration?: number; // seconds, undefined for natural sample length
   instrumentId?: string; // optional override for multi-instrument rendering
+  releaseSec?: number; // optional smooth release tail in seconds
 }
 
 export interface PlayNoteOptions {
@@ -34,6 +35,10 @@ export interface PlayNoteOptions {
   channel?: string;
   /** Optional explicit note duration in seconds; stops only this exact voice token after duration. */
   duration?: number;
+  /** Optional WebAudio AudioContext timestamp to start at (defaults to immediate). */
+  startAt?: number;
+  /** Optional smooth musical release tail in seconds (default ~0.08s; chords use ~0.24s). */
+  releaseSec?: number;
 }
 
 export interface NoteHandle {
@@ -71,6 +76,7 @@ interface ActiveVoice {
   source: AudioBufferSourceNode;
   gain: GainNode;
   releasing: boolean;
+  releaseSec: number;
   releaseTimer?: ReturnType<typeof setTimeout>;
   autoStopTimer?: ReturnType<typeof setTimeout>;
 }
@@ -193,6 +199,11 @@ export class InstrumentEngine {
 
   getActiveVoiceCount(): number {
     return this.activeVoices.size;
+  }
+
+  /** Returns current WebAudio hardware clock time in seconds (ensuring context exists). */
+  getCurrentTime(): number {
+    return this.ensureContext().currentTime;
   }
 
   /** Clear in-memory decoded buffer cache (useful for tests or memory reclamation). */
@@ -361,7 +372,8 @@ export class InstrumentEngine {
       );
     }
 
-    const url = getSampleUrl(instrumentId, midi);
+    const resolved = resolveInstrumentSample(instrumentId, midi);
+    const url = resolved?.url ?? '';
     if (!url) {
       throw new SampleUnavailableError(
         instrumentId,
@@ -439,6 +451,8 @@ export class InstrumentEngine {
         await ctx.resume();
       }
 
+      const resolved = resolveInstrumentSample(instrumentId, midi);
+      const playbackRate = resolved?.playbackRate ?? 1;
       const buffer = await this.getSampleBuffer(instrumentId, midi, ctx);
 
       // If stopped/cancelled while sample was loading, do not start a ghost note
@@ -449,6 +463,9 @@ export class InstrumentEngine {
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
+      if (source.playbackRate && typeof source.playbackRate.value === 'number') {
+        source.playbackRate.value = playbackRate;
+      }
 
       const gain = ctx.createGain();
       const noteGain = this.computeNoteGain(instrumentId, velocity);
@@ -457,6 +474,7 @@ export class InstrumentEngine {
       source.connect(gain);
       gain.connect(this.masterGain ?? ctx.destination);
 
+      const releaseSec = clamp(options.releaseSec ?? 0.08, 0.03, 0.6);
       const voice: ActiveVoice = {
         token,
         midi,
@@ -465,6 +483,7 @@ export class InstrumentEngine {
         source,
         gain,
         releasing: false,
+        releaseSec,
       };
       this.activeVoices.set(token, voice);
 
@@ -490,16 +509,31 @@ export class InstrumentEngine {
         }
       };
 
-      source.start();
+      const startSec = options.startAt !== undefined && Number.isFinite(options.startAt)
+        ? Math.max(ctx.currentTime, options.startAt)
+        : ctx.currentTime;
+      if (options.startAt !== undefined && startSec > ctx.currentTime + 0.001) {
+        source.start(startSec);
+      } else {
+        source.start();
+      }
 
-      // If caller requested an explicit duration (e.g., accompaniment step),
-      // stop ONLY this exact voice token — never another note on the same MIDI pitch.
+      // If caller requested an explicit duration (e.g., sustained accompaniment chord),
+      // gently fade out ONLY AFTER the full requested hold duration so sustained chords
+      // never chop prematurely. Callers leaving duration undefined (live notes, one-shot
+      // drums, Tabla hits) let the real sample decay naturally until release or end.
       if (options.duration !== undefined && Number.isFinite(options.duration) && options.duration > 0) {
-        const stopDelayMs = Math.min(options.duration * 1000, buffer.duration * 1000);
-        voice.autoStopTimer = setTimeout(() => {
-          voice.autoStopTimer = undefined;
-          this.stopVoice(token);
-        }, Math.max(15, stopDelayMs));
+        const effectiveBufferDur = buffer.duration / Math.max(0.1, playbackRate);
+        // If the requested hold duration is shorter than the natural recording, gently fade after hold;
+        // if the recording naturally decays before duration ends, allow full natural resonance!
+        if (options.duration < effectiveBufferDur - 0.05) {
+          const startOffsetMs = Math.max(0, (startSec - ctx.currentTime) * 1000);
+          const stopDelayMs = startOffsetMs + options.duration * 1000;
+          voice.autoStopTimer = setTimeout(() => {
+            voice.autoStopTimer = undefined;
+            this.stopVoice(token);
+          }, Math.max(20, stopDelayMs));
+        }
       }
 
       return handle;
@@ -513,7 +547,7 @@ export class InstrumentEngine {
    * Stops ONLY the single active or pending voice identified by `token`.
    * Safe to call multiple times; never affects any other voice.
    */
-  stopVoice(token: number): void {
+  stopVoice(token: number, quickStop = false): void {
     const pending = this.pendingVoices.get(token);
     if (pending) {
       pending.cancelled = true;
@@ -539,8 +573,13 @@ export class InstrumentEngine {
         if (typeof voice.gain.gain.setValueAtTime === 'function') {
           voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
         }
+        const effectiveRelease = quickStop ? 0.06 : voice.releaseSec;
+        const tc = Math.max(RELEASE_TIME_CONSTANT_SEC, effectiveRelease / 3);
+        const stopWaitMs = quickStop
+          ? RELEASE_STOP_DELAY_MS
+          : Math.max(RELEASE_STOP_DELAY_MS, Math.round(effectiveRelease * 1250));
         if (typeof voice.gain.gain.setTargetAtTime === 'function') {
-          voice.gain.gain.setTargetAtTime(0, now, RELEASE_TIME_CONSTANT_SEC);
+          voice.gain.gain.setTargetAtTime(0, now, tc);
         } else {
           voice.gain.gain.value = 0;
         }
@@ -562,7 +601,7 @@ export class InstrumentEngine {
           } catch {
             // ignore
           }
-        }, RELEASE_STOP_DELAY_MS);
+        }, stopWaitMs);
       } else {
         try {
           voice.source.stop();
@@ -618,7 +657,7 @@ export class InstrumentEngine {
     }
     for (const voice of [...this.activeVoices.values()]) {
       if (voice.channel === channel) {
-        this.stopVoice(voice.token);
+        this.stopVoice(voice.token, true);
       }
     }
   }
@@ -631,7 +670,7 @@ export class InstrumentEngine {
     this.pendingVoices.clear();
 
     for (const token of [...this.activeVoices.keys()]) {
-      this.stopVoice(token);
+      this.stopVoice(token, true);
     }
   }
 
@@ -701,19 +740,22 @@ export class InstrumentEngine {
 
       const key = `${ev.instrumentId}|${ev.midi}`;
       const buffer = loadedBuffers.get(key)!;
+      const resolved = resolveInstrumentSample(ev.instrumentId, ev.midi);
+      const playbackRate = resolved?.playbackRate ?? 1;
       const gain = this.computeNoteGain(ev.instrumentId, ev.velocity);
       if (gain <= 0) continue;
 
       const srcLeft = buffer.getChannelData(0);
       const srcRight = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : srcLeft;
-      const ratio = buffer.sampleRate / safeRate;
+      const ratio = (buffer.sampleRate * playbackRate) / safeRate;
       const maxSourceOutSamples = Math.floor(srcLeft.length / ratio);
 
       const percussive = isDrumInstrument(ev.instrumentId);
       const hasExplicitDuration = ev.duration !== undefined && Number.isFinite(ev.duration) && ev.duration > 0;
+      const evReleaseSamples = Math.max(1, Math.round((ev.releaseSec ?? RENDER_RELEASE_SEC) * safeRate));
 
-      // One-shot drums play their natural recorded decay rather than cutting off on brief key taps.
-      // Melodic notes hold for `event.duration` then fade out cleanly over RENDER_RELEASE_SEC.
+      // One-shot drums/tabla play their natural recorded decay rather than cutting off on brief key taps.
+      // Melodic notes hold for `event.duration` then fade out cleanly over evReleaseSamples.
       let holdSamples: number;
       let totalNoteSamples: number;
       if (percussive || !hasExplicitDuration) {
@@ -721,7 +763,7 @@ export class InstrumentEngine {
         totalNoteSamples = maxSourceOutSamples;
       } else {
         holdSamples = Math.max(1, Math.round(ev.duration! * safeRate));
-        totalNoteSamples = Math.min(maxSourceOutSamples, holdSamples + releaseSamples);
+        totalNoteSamples = Math.min(maxSourceOutSamples, holdSamples + evReleaseSamples);
       }
 
       const startIdx = Math.max(0, start);
@@ -735,8 +777,8 @@ export class InstrumentEngine {
         const i = sampleOffset + j;
         let env = 1;
         if (!percussive && hasExplicitDuration && i >= holdSamples) {
-          const relProgress = (i - holdSamples) / releaseSamples;
-          // Smooth exponential-like release matching live setTargetAtTime(0, now, 0.02)
+          const relProgress = (i - holdSamples) / evReleaseSamples;
+          // Smooth exponential-like release matching live setTargetAtTime
           env = Math.max(0, (1 - relProgress) * (1 - relProgress));
         }
 
