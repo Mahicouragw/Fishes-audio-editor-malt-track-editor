@@ -111,6 +111,20 @@ export class PlaybackEngine {
     return this.position;
   }
 
+  /**
+   * AudioContext time at which `getOriginTimeline()` occurs. Exposed so a
+   * microphone capture on the same AudioContext can be aligned sample-exactly
+   * with playback instead of guessing a latency.
+   */
+  getOriginContextTime(): number {
+    return this.originContextTime;
+  }
+
+  /** Timeline position (seconds) that corresponds to `getOriginContextTime()`. */
+  getOriginTimeline(): number {
+    return this.originTimeline;
+  }
+
   isPlaying(): boolean {
     return this.playing;
   }
@@ -252,5 +266,4 @@ export class PlaybackEngine {
     if (context && context.state !== 'closed') await context.close();
   }
 }
-
 

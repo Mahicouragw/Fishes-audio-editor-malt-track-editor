@@ -332,6 +332,12 @@ export interface AppSettings {
   separationApiUrl: string;
   maxFileSizeMB: number;
   masterVolume: number;
+  /**
+   * Optional, user-measured microphone capture latency in milliseconds.
+   * 0 (the default) applies no fixed compensation; takes are aligned from
+   * measured capture/playback timestamps instead.
+   */
+  recordingLatencyOffsetMs?: number;
   /** User-saved reusable vocal automation presets. */
   customAutomationPresets?: AutomationPreset[];
 }
@@ -380,6 +386,7 @@ export const defaultAppSettings = (): AppSettings => ({
   separationApiUrl: 'https://fishes-audio-editor-malt-track.onrender.com',
   maxFileSizeMB: 250,
   masterVolume: 0.85,
+  recordingLatencyOffsetMs: 0,
 });
 
 export const makeId = (prefix = 'id'): string =>
