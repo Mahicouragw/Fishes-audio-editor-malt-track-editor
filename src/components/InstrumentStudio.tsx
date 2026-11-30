@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
 import {
   INSTRUMENT_CATEGORIES,
@@ -119,6 +119,10 @@ export function InstrumentStudio({
   const recordedChordsRef = useRef<RecordedChordEvent[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const bgMonitorRef = useRef<BackgroundPlaybackMonitor | null>(null);
+  const stopRecordingRef = useRef<HTMLButtonElement>(null);
+  const startRecordingRef = useRef<HTMLButtonElement>(null);
+  const focusMovedRef = useRef(false);
+  const hadRecordingRef = useRef(false);
 
   const selectedInstrument = useMemo(
     () => getInstrument(selectedInstId) ?? getInstrument('grand-piano')!,
@@ -541,6 +545,27 @@ export function InstrumentStudio({
     }
   }, [arrangerMode, reportError, section, selectedInstrument, store, style]);
 
+  /**
+   * Move accessibility focus to the stable, timer-free Stop button once, right
+   * after recording starts. Nothing during the performance moves it again.
+   */
+  useLayoutEffect(() => {
+    if (!isRecording) return;
+    hadRecordingRef.current = true;
+    if (focusMovedRef.current) return;
+    focusMovedRef.current = true;
+    stopRecordingRef.current?.focus({ preventScroll: true });
+  }, [isRecording]);
+
+  useLayoutEffect(() => {
+    if (isRecording || isSaving) return;
+    if (!hadRecordingRef.current) return;
+    hadRecordingRef.current = false;
+    focusMovedRef.current = false;
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    if (!active || active === document.body) startRecordingRef.current?.focus({ preventScroll: true });
+  }, [isRecording, isSaving]);
+
   const topVisibleOctave = startOctave + octaveCount;
 
   return (
@@ -595,6 +620,7 @@ export function InstrumentStudio({
 
           {!isRecording ? (
             <button
+              ref={startRecordingRef}
               type="button"
               className="compact-btn rec-btn"
               aria-label="Start instrument recording"
@@ -607,6 +633,7 @@ export function InstrumentStudio({
             <>
               <span className="rec-timer" aria-hidden="true">{formatTime(recordElapsed)}</span>
               <button
+                ref={stopRecordingRef}
                 type="button"
                 className="compact-btn rec-btn recording"
                 aria-label="Stop instrument recording"
