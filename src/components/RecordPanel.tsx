@@ -1,14 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PcmRecorder } from '../audio/recorder';
 import {
   BackgroundPlaybackMonitor,
   collectAudibleBackgroundClips,
   DEFAULT_RECORDING_DUCK_LEVEL,
 } from '../audio/backgroundMonitor';
+import { computeRecordingAlignment, trimAudioHead } from '../audio/recordingSync';
 import type { ProjectStore } from '../store/projectStore';
 import { formatTime } from '../types';
 
-export function RecordPanel({ store, position }: { store: ProjectStore; position: number }) {
+export function RecordPanel({
+  store,
+  position,
+  onPrepareRecording,
+}: {
+  store: ProjectStore;
+  position: number;
+  /** Called before the mic opens so the transport can stop a second playback copy. */
+  onPrepareRecording?: () => void;
+}) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState('');
   const [monitoring, setMonitoring] = useState(false);
@@ -28,6 +38,15 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
   const recorderRef = useRef<PcmRecorder | null>(null);
   const monitorRef = useRef<BackgroundPlaybackMonitor | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopButtonRef = useRef<HTMLButtonElement>(null);
+  const startButtonRef = useRef<HTMLButtonElement>(null);
+  const focusMovedRef = useRef(false);
+  const hadActiveTakeRef = useRef(false);
+  // Everything the take needs to be placed must be frozen when recording starts.
+  const intendedStartRef = useRef(0);
+  const targetTrackRef = useRef('');
+  const playbackOriginRef = useRef<number | null>(null);
+  const playbackTimelineStartRef = useRef<number | null>(null);
 
   const getMonitor = () => {
     if (!monitorRef.current) monitorRef.current = new BackgroundPlaybackMonitor();
@@ -39,6 +58,7 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
   }, []);
 
   const targetTrackId = store.project.selectedTrackId ?? store.project.tracks[0]?.id ?? '';
+  const calibrationMs = store.settings.recordingLatencyOffsetMs ?? 0;
 
   const availableBackingCount = useMemo(() => {
     const items = collectAudibleBackgroundClips(
@@ -54,6 +74,30 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
     if (!positionTouched && !recording) setStartPosition(Number(position.toFixed(3)));
   }, [position, positionTouched, recording]);
 
+  /**
+   * Move accessibility focus to the (stable, timer-free) Stop button once the
+   * recording UI is on screen. Guarded by a ref so timer/level/volume updates
+   * can never steal focus again; nothing else is focused during recording.
+   */
+  useLayoutEffect(() => {
+    if (!recording) return;
+    hadActiveTakeRef.current = true;
+    if (focusMovedRef.current) return;
+    focusMovedRef.current = true;
+    stopButtonRef.current?.focus({ preventScroll: true });
+  }, [recording]);
+
+  // When recording ends the Stop button disappears; give focus back to Start
+  // instead of leaving TalkBack on the document body.
+  useLayoutEffect(() => {
+    if (recording || saving) return;
+    if (!hadActiveTakeRef.current) return;
+    hadActiveTakeRef.current = false;
+    focusMovedRef.current = false;
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    if (!active || active === document.body) startButtonRef.current?.focus({ preventScroll: true });
+  }, [recording, saving]);
+
   const handleBgMonitorChange = (value: number) => {
     setBgMonitorLevel(value);
     monitorRef.current?.setMonitorLevel(value);
@@ -61,8 +105,15 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
 
   const start = async () => {
     setError('');
+    onPrepareRecording?.();
     const recorder = new PcmRecorder();
     recorderRef.current = recorder;
+    const intendedStart = Math.max(0, Number(startPosition.toFixed(3)) || 0);
+    intendedStartRef.current = intendedStart;
+    targetTrackRef.current = targetTrackId;
+    playbackOriginRef.current = null;
+    playbackTimelineStartRef.current = null;
+    focusMovedRef.current = false;
     if (countIn > 0) {
       setStatus(`Count-in ${countIn}s`);
       store.announce(`Count-in ${countIn} seconds.`);
@@ -80,15 +131,20 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
 
       // Automatically play existing recorded tracks in background, ducked to ~38% (user-adjustable)
       // without ever mutating original track volumes in the project.
+      // The monitor runs on the recorder's AudioContext so capture and playback
+      // share one clock and can be aligned from measured timestamps.
       let playingTracks = 0;
       if (playBackground && availableBackingCount > 0) {
         const monResult = await getMonitor().start(store.project, {
-          startAt: startPosition,
+          startAt: intendedStart,
           duckLevel: bgMonitorLevel,
           excludeTrackId: replaceTake ? targetTrackId || undefined : undefined,
+          context: recorder.audioContext ?? undefined,
         });
         if (monResult.started) {
           playingTracks = monResult.trackCount;
+          playbackOriginRef.current = monResult.playbackOriginContextTime ?? null;
+          playbackTimelineStartRef.current = monResult.timelineStart ?? intendedStart;
         }
       }
       setBgActiveTracks(playingTracks);
@@ -102,6 +158,7 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
           : 'Recording started.',
       );
       timerRef.current = setInterval(() => {
+        // Visual-only updates: no live regions, no accessible name changes.
         setElapsed(recorder.elapsed);
         setLevel(recorder.level);
       }, 80);
@@ -122,7 +179,8 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
       timerRef.current = null;
     }
     // Stop ducked background monitoring immediately; original track volumes were never modified.
-    monitorRef.current?.stop();
+    const monitor = monitorRef.current;
+    monitor?.stop();
     setBgActiveTracks(0);
     setSaving(true);
     setStatus(save ? 'Saving take' : 'Discarding take');
@@ -136,21 +194,36 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
       setElapsed(0);
       setLevel(0);
       if (save) {
-        const target = store.project.selectedTrackId ?? store.project.tracks[0]?.id;
+        const target = targetTrackRef.current || store.project.selectedTrackId || store.project.tracks[0]?.id;
         if (!target) throw new Error('No track selected for recording');
-        // Compensate estimated input latency first so both the search and the
-        // insertion use the same latency-corrected timeline position.
-        const at = Math.max(0, startPosition - result.latencySeconds);
+        // Only trust the playback origin when monitoring really ran on the
+        // recorder's AudioContext — otherwise the timestamps are not comparable.
+        const sharedClock = Boolean(
+          result.captureStartContextTime != null
+          && monitor?.getContext()
+          && recorder.audioContext
+          && monitor.getContext() === recorder.audioContext,
+        );
+        const alignment = computeRecordingAlignment({
+          timelineStart: intendedStartRef.current,
+          captureStartContextTime: result.captureStartContextTime ?? null,
+          playbackOriginContextTime: sharedClock ? playbackOriginRef.current : null,
+          playbackTimelineStart: playbackTimelineStartRef.current ?? intendedStartRef.current,
+          calibrationOffsetSeconds: (store.settings.recordingLatencyOffsetMs ?? 0) / 1000,
+        });
+        const data = trimAudioHead(result.data, alignment.trimStartSeconds);
+        const at = alignment.clipStart;
         if (replaceTake) {
           for (const take of store.project.recordings) {
-            if (take.trackId === target && Math.abs(take.start - at) < 0.05) {
+            if (take.trackId === target && Math.abs(take.start - at) < 0.2) {
               store.deleteClip(take.id);
             }
           }
         }
-        await store.importAudioData(result.data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true });
+        const savedDuration = data.length / data.sampleRate;
+        await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true });
         store.announce('Recording saved.');
-        setStatus(`Saved ${formatTime(result.duration)} at ${formatTime(at)}`);
+        setStatus(`Saved ${formatTime(savedDuration)} at ${formatTime(at)}`);
       } else {
         setStatus('Take discarded');
         store.announce('Recording stopped. Take discarded.');
@@ -259,6 +332,25 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
         <span>Count-in (seconds): {countIn}</span>
         <input type="number" min={0} max={8} step={0.5} value={countIn} aria-label="Count-in duration in seconds" onChange={(e) => setCountIn(Number(e.target.value) || 0)} disabled={recording} />
       </label>
+      <label className="field">
+        <span>Input latency calibration: {calibrationMs} ms</span>
+        <input
+          type="number"
+          min={0}
+          max={400}
+          step={1}
+          value={calibrationMs}
+          aria-label="Microphone input latency calibration in milliseconds"
+          onChange={(e) => {
+            const value = Math.max(0, Math.min(400, Math.round(Number(e.target.value) || 0)));
+            void store.updateSettings({ recordingLatencyOffsetMs: value });
+          }}
+          disabled={recording}
+        />
+      </label>
+      <p className="hint">
+        Takes are placed from measured capture and playback timestamps, so 0 ms applies no fixed compensation. Only raise this if you have measured your own device&apos;s microphone delay.
+      </p>
       <label className="field checkbox">
         <input type="checkbox" checked={monitoring} aria-label="Headphone monitoring" onChange={(e) => { setMonitoring(e.target.checked); recorderRef.current?.setMonitoring(e.target.checked); }} />
         <span>Microphone headphone monitoring (OFF avoids feedback)</span>
@@ -279,11 +371,11 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
 
       <div className="row">
         {!recording ? (
-          <button type="button" className="btn btn-primary" aria-label="Start recording" onClick={start} disabled={saving}>Start recording</button>
+          <button ref={startButtonRef} type="button" className="btn btn-primary" aria-label="Start recording" onClick={start} disabled={saving}>Start recording</button>
         ) : (
           <>
             <button type="button" className="btn" aria-label={paused ? 'Resume recording' : 'Pause recording'} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
-            <button type="button" className="btn btn-primary" aria-label="Stop and save recording" onClick={() => stop(true)} disabled={saving}>Stop and save</button>
+            <button ref={stopButtonRef} type="button" className="btn btn-primary" aria-label="Stop and save recording" onClick={() => stop(true)} disabled={saving}>Stop and save</button>
             <button type="button" className="btn btn-danger" aria-label="Discard take" onClick={() => stop(false)} disabled={saving}>Discard take</button>
           </>
         )}
