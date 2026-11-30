@@ -4,6 +4,7 @@ import { useDsp } from '../audio/useDsp';
 import { formatTime } from '../types';
 import type { ProjectStore } from '../store/projectStore';
 import { loadAudioData, storeAudioData, cacheAudioData } from '../storage/assets';
+import { AccessibleProgress } from './AccessibleProgress';
 
 export function SilencePanel({ store }: { store: ProjectStore }) {
   const [threshold, setThreshold] = useState(-40);
@@ -102,15 +103,10 @@ export function SilencePanel({ store }: { store: ProjectStore }) {
         <input type="range" min={0} max={400} step={10} value={preserve} aria-label={`Preserve ${preserve} milliseconds around speech`} onChange={(e) => setPreserve(Number(e.target.value))} />
       </label>
       <div className="row">
-        <button type="button" className="btn btn-primary" aria-label="Analyse silence" disabled={busy} onClick={analyse}>{busy ? `Analysing ${Math.round(dsp.progress * 100)}%` : 'Preview silent regions'}</button>
+        <button type="button" className="btn btn-primary" aria-label="Analyse silence" disabled={busy} onClick={analyse}>{busy ? 'Analysing…' : 'Preview silent regions'}</button>
         <button type="button" className="btn" aria-label="Remove selected silent regions" disabled={busy || !regions.length} onClick={apply}>Remove selected</button>
       </div>
-  {busy && (
-        <div className="progress" role="progressbar" aria-valuenow={Math.round(dsp.progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={dsp.message}>
-          <div className="progress-bar" style={{ width: `${dsp.progress * 100}%` }} />
-          <span aria-live="polite">{dsp.message} {Math.round(dsp.progress * 100)}%</span>
-        </div>
-      )}
+      {busy && <AccessibleProgress progress={dsp.progress} message={dsp.message} />}
   {error && <div className="error" role="alert">{error}</div>}
   {regions.length > 0 && (
         <ul className="region-list" aria-label={`Detected silent regions, ${selected.size} of ${regions.length} selected`}>

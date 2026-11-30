@@ -199,6 +199,23 @@ export class BackgroundPlaybackMonitor {
     };
   }
 
+  /** Pauses background monitor playback cleanly at the current synchronized position. */
+  pause(): void {
+    if (this.engine && this.active) {
+      this.engine.pause();
+      this.active = false;
+    }
+  }
+
+  /** Resumes paused background monitor playback at the exact synchronized position. */
+  async resume(): Promise<void> {
+    if (this.engine && this.engine.isPaused()) {
+      this.engine.setVolume(this.monitorLevel);
+      await this.engine.resume();
+      this.active = true;
+    }
+  }
+
   /** Stops background monitor playback cleanly. Project track volumes remain untouched at their originals. */
   stop(): void {
     if (this.engine) {

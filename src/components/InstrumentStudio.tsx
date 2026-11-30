@@ -405,13 +405,14 @@ export function InstrumentStudio({
 
     setStatusMsg(
       playingBackingCount > 0
-        ? `Recording ${selectedInstrument.name} · Backing ducked to ${Math.round(backingMonitorLevel * 100)}%`
-        : `Recording ${selectedInstrument.name}…`,
+        ? `Recording ${selectedInstrument.name} with background playback`
+        : `Recording ${selectedInstrument.name}`,
     );
+    // Announce ONCE on recording start (never repeat ducking percentage or timer ticks)
     store.announce(
       playingBackingCount > 0
-        ? `Instrument recording started with ${playingBackingCount} background tracks ducked to ${Math.round(backingMonitorLevel * 100)} percent`
-        : `Instrument recording started for ${selectedInstrument.name}`,
+        ? 'Recording started. Background music is playing.'
+        : 'Recording started.',
     );
   }, [
     backingMonitorLevel,
@@ -470,12 +471,13 @@ export function InstrumentStudio({
 
     if (notes.length === 0 && chords.length === 0) {
       setStatusMsg('Recording stopped — no notes were played.');
-      store.announce('Recording stopped with no notes');
+      store.announce('Recording stopped.');
       return;
     }
 
     setIsSaving(true);
-    setStatusMsg(`Rendering authentic ${selectedInstrument.name} audio…`);
+    setStatusMsg(`Saving ${selectedInstrument.name} take…`);
+    store.announce('Recording stopped. Saving your take.');
 
     try {
       const tailPad = 0.65;
@@ -492,7 +494,7 @@ export function InstrumentStudio({
             renderDuration,
             44100,
           );
-          const melodyTrackId = store.addTrack(`${baseName} Melody`);
+          const melodyTrackId = store.addTrack(`${baseName} Melody`, { silent: true });
           await store.importAudioData(melodyAudio, `${baseName} Melody take`, melodyTrackId, 0, {
             recording: true,
           });
@@ -508,7 +510,7 @@ export function InstrumentStudio({
           })),
           44100,
         );
-        const accompTrackId = store.addTrack(`${baseName} Accompaniment (${style} ${section})`);
+        const accompTrackId = store.addTrack(`${baseName} Accompaniment (${style} ${section})`, { silent: true });
         await store.importAudioData(
           accompAudio,
           `${baseName} Accompaniment take`,
@@ -517,8 +519,8 @@ export function InstrumentStudio({
           { recording: true },
         );
 
-        setStatusMsg(`Saved ${baseName} (Melody & Accompaniment). Background tracks at full original volume.`);
-        store.announce(`Saved ${baseName} Melody and Accompaniment tracks`);
+        setStatusMsg(`Saved ${baseName} (Melody & Accompaniment). Background tracks at original volume.`);
+        store.announce('Recording saved.');
       } else {
         const audio = await instrumentEngine.renderToAudioData(
           notes,
@@ -526,10 +528,10 @@ export function InstrumentStudio({
           renderDuration,
           44100,
         );
-        const trackId = store.addTrack(baseName);
+        const trackId = store.addTrack(baseName, { silent: true });
         await store.importAudioData(audio, `${baseName} take`, trackId, 0, { recording: true });
-        setStatusMsg(`Saved ${baseName} (${notes.length} notes). Background tracks at full original volume.`);
-        store.announce(`Saved ${baseName} with ${notes.length} notes`);
+        setStatusMsg(`Saved ${baseName} (${notes.length} notes). Background tracks at original volume.`);
+        store.announce('Recording saved.');
       }
     } catch (err) {
       reportError(err);
@@ -595,21 +597,24 @@ export function InstrumentStudio({
             <button
               type="button"
               className="compact-btn rec-btn"
-              aria-label="Record instrument while listening to background tracks"
+              aria-label="Start instrument recording"
               disabled={isSaving}
               onClick={() => void handleStartRecording()}
             >
               ● Record
             </button>
           ) : (
-            <button
-              type="button"
-              className="compact-btn rec-btn recording"
-              aria-label="Stop recording"
-              onClick={() => void handleStopRecording()}
-            >
-              ■ Stop ({formatTime(recordElapsed)})
-            </button>
+            <>
+              <span className="rec-timer" aria-hidden="true">{formatTime(recordElapsed)}</span>
+              <button
+                type="button"
+                className="compact-btn rec-btn recording"
+                aria-label="Stop instrument recording"
+                onClick={() => void handleStopRecording()}
+              >
+                ■ Stop
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -629,8 +634,9 @@ export function InstrumentStudio({
         </div>
       )}
 
+      {/* Visual status only (aria-live="off") — discrete state events announce once via store.announce */}
       {(statusMsg || loadingSamples) && !errorMsg && (
-        <div className="inst-status-strip" aria-live="polite">
+        <div className="inst-status-strip" aria-live="off">
           <span>{statusMsg || `Loading authentic ${selectedInstrument.name} samples…`}</span>
           {loadingSamples && statusMsg && <span className="loading-dot">Loading samples…</span>}
         </div>
@@ -772,7 +778,7 @@ export function InstrumentStudio({
           >
             Oct −
           </button>
-          <span className="octave-readout" aria-live="polite">
+          <span className="octave-readout" aria-live="off">
             Oct {startOctave}–{topVisibleOctave}
           </span>
           <button
@@ -823,6 +829,7 @@ export function InstrumentStudio({
               step={0.05}
               value={instVolume}
               aria-label="Instrument volume"
+              aria-valuetext={`${Math.round(instVolume * 100)} percent`}
               onChange={(e) => setInstVolume(Number(e.target.value))}
             />
           </label>
@@ -851,7 +858,8 @@ export function InstrumentStudio({
                   max={1}
                   step={0.02}
                   value={backingMonitorLevel}
-                  aria-label="Background monitor volume while recording"
+                  aria-label="Background monitor volume"
+                  aria-valuetext={`${Math.round(backingMonitorLevel * 100)} percent`}
                   onChange={(e) => handleBackingMonitorVolume(Number(e.target.value))}
                 />
               </label>
@@ -870,7 +878,7 @@ export function InstrumentStudio({
             >
               {accompPlaying ? '■ Style' : '▶ Style'}
             </button>
-            <span className="chord-pill" aria-live="polite">
+            <span className="chord-pill" aria-live="off">
               {currentChord ? currentChord.name : `${musicalKey} ${scaleDef.name}`}
             </span>
             <button

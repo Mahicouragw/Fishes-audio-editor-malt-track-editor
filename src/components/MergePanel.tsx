@@ -3,6 +3,7 @@ import { useDsp } from '../audio/useDsp';
 import { makeTrack, makeClip } from '../store/projectStore';
 import type { ProjectStore } from '../store/projectStore';
 import { loadAudioData, storeAudioData, cacheAudioData } from '../storage/assets';
+import { AccessibleProgress } from './AccessibleProgress';
 
 export function MergePanel({ store }: { store: ProjectStore }) {
   const [mode, setMode] = useState<'sequential' | 'timeline'>('sequential');
@@ -116,15 +117,10 @@ export function MergePanel({ store }: { store: ProjectStore }) {
           )}
         </>
       )}
-      {busy && (
-        <div className="progress" role="progressbar" aria-valuenow={Math.round(dsp.progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={dsp.message}>
-          <div className="progress-bar" style={{ width: `${dsp.progress * 100}%` }} />
-          <span aria-live="polite">{dsp.message} {Math.round(dsp.progress * 100)}%</span>
-        </div>
-      )}
+      {busy && <AccessibleProgress progress={dsp.progress} message={dsp.message} />}
       {error && <div className="error" role="alert">{error}</div>}
       <button type="button" className="btn btn-primary" aria-label="Merge audio" disabled={busy || clips.length < 2} onClick={doMerge}>
-        {busy ? `Merging ${Math.round(dsp.progress * 100)}%` : 'Merge and preview'}
+        {busy ? 'Merging…' : 'Merge and preview'}
       </button>
       <p className="hint">The merged result is rendered from real PCM samples (sample-accurate concatenation or timeline summing) and appears as a new track you can preview, adjust and export.</p>
     </section>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState } from 'react';
 import { STYLES, SECTIONS } from '../audio/arranger';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 
@@ -31,7 +31,6 @@ interface Props {
 
 export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
   const [tapTimes, setTapTimes] = useState<number[]>([]);
-  const metronomeRef = useRef<number | null>(null);
 
   const handleTap = () => {
     const now = performance.now();
@@ -135,13 +134,13 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
           {(Object.keys(partVolumes) as Array<keyof PartVolumes>).map(part => (
             <label key={part} className="field">
               <span>{part}: {Math.round(partVolumes[part] * 100)}%</span>
-              <input type="range" min={0} max={1} step={0.05} value={partVolumes[part]} aria-label={`${part} volume ${Math.round(partVolumes[part] * 100)} percent`} onChange={e => onPartVolume(part, parseFloat(e.target.value))} />
+              <input type="range" min={0} max={1} step={0.05} value={partVolumes[part]} aria-label={`${part} volume`} aria-valuetext={`${Math.round(partVolumes[part] * 100)} percent`} onChange={e => onPartVolume(part, parseFloat(e.target.value))} />
             </label>
           ))}
         </div>
       </div>
 
-      {currentChordName && <div className="current-chord" role="status" aria-live="polite">Current chord: <strong>{currentChordName}</strong></div>}
+      {currentChordName && <div className="current-chord" aria-live="off">Current chord: <strong>{currentChordName}</strong></div>}
     </div>
   );
 }

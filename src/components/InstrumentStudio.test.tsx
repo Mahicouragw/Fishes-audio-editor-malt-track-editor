@@ -175,7 +175,7 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     const initialTrackCount = latestStore.project.tracks.length;
 
     // Backing monitor slider appears defaulted to 38% (ducking)
-    const bgSlider = screen.getByRole('slider', { name: /Background monitor volume while recording/i });
+    const bgSlider = screen.getByRole('slider', { name: /^Background monitor volume$/i });
     expect(Number((bgSlider as HTMLInputElement).value)).toBeCloseTo(0.38, 2);
 
     // Select Guitar -> Acoustic Guitar
@@ -184,7 +184,7 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
 
     // Start recording while existing vocal track plays
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Record instrument while listening to background tracks/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Start instrument recording/i }));
     });
 
     // Play a simultaneous C major chord (C4=60, E4=64, G4=67)
@@ -205,7 +205,7 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     fireEvent.pointerUp(e4);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Stop recording/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Stop instrument recording/i }));
     });
 
     await waitFor(() => expect(renderSpy).toHaveBeenCalledTimes(1));
@@ -270,7 +270,7 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     fireEvent.click(screen.getByRole('switch', { name: /Professional arranger keyboard/i }));
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Record instrument while listening to background tracks/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Start instrument recording/i }));
     });
 
     const leftC = screen.getByRole('button', { name: /Left hand piano key C3/i });
@@ -282,7 +282,7 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     fireEvent.pointerUp(leftC);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Stop recording/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Stop instrument recording/i }));
     });
 
     await waitFor(() => expect(accompRenderSpy).toHaveBeenCalledTimes(1));

@@ -36,9 +36,11 @@ export default function App() {
         {view === 'studio' && <StudioPage key={store.project.id} store={store} initialTab={studioTab} onOpenInstruments={() => setView('instruments')} />}
         {view === 'library' && <LibraryPage store={store} onOpen={() => setView('studio')} />}
         {view === 'settings' && <SettingsPage store={store} />}
-        {view === 'instruments' && <InstrumentStudio store={store} />}
+        {view === 'instruments' && <InstrumentStudio store={store} onBack={() => setView('studio')} />}
       </main>
-      <div className="live-region" aria-live="polite" aria-atomic="true">{store.settings.announcements ? store.announcement : ''}</div>
+      <div className="live-region" role="status" aria-live="polite" aria-atomic="true">
+        {store.settings.announcements ? store.announcement : ''}
+      </div>
     </div>
   );
 }

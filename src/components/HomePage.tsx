@@ -3,6 +3,7 @@ import { Upload, Film, Layers, Scissors, Mic, Music, Clock } from 'lucide-react'
 import type { ProjectStore } from '../store/projectStore';
 import type { StudioTab } from './StudioPage';
 import { decodeAudioFile, extractAudioFromVideo, validateMediaFile } from '../audio/decode';
+import { AccessibleProgress } from './AccessibleProgress';
 
 export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: ProjectStore; onOpenStudio: (tab?: StudioTab) => void; onOpenInstruments?: () => void }) {
   const [busy, setBusy] = useState('');
@@ -93,12 +94,7 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
       <header className="home-hero">
         <h1>Wishes Audio Editor</h1>
         <p>Upload, record, separate vocals, pitch and time-stretch, and mix multitrack projects — all in your browser.</p>
-        {busy && (
-          <div className="progress" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={busy}>
-            <div className="progress-bar" style={{ width: `${progress * 100}%` }} />
-            <span aria-live="polite">{busy} {Math.round(progress * 100)}%</span>
-          </div>
-        )}
+        {busy && <AccessibleProgress progress={progress} message={busy} />}
         {error && <div className="error" role="alert">{error}</div>}
       </header>
 
