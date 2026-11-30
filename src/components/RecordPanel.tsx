@@ -63,12 +63,18 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
     setError('');
     const recorder = new PcmRecorder();
     recorderRef.current = recorder;
-    setStatus(countIn > 0 ? `Count-in ${countIn}s` : 'Requesting microphone');
+    if (countIn > 0) {
+      setStatus(`Count-in ${countIn}s`);
+      store.announce(`Count-in ${countIn} seconds.`);
+    } else {
+      setStatus('Starting microphone');
+    }
     try {
       await recorder.start({
         deviceId: deviceId || undefined,
         countInSeconds: countIn,
         monitoring,
+        // Visual-only countdown update (never inside an aria-live region)
         onCountIn: (remaining) => setStatus(`Count-in ${remaining.toFixed(1)}s`),
       });
 
@@ -88,15 +94,12 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
       setBgActiveTracks(playingTracks);
       setRecording(true);
       setPaused(false);
-      setStatus(
-        playingTracks > 0
-          ? `Recording (background ducked to ${Math.round(bgMonitorLevel * 100)}%)`
-          : 'Recording (dry)',
-      );
+      setStatus(playingTracks > 0 ? 'Recording with background playback' : 'Recording');
+      // Announce ONCE at recording start (never repeat ducking percentage or timer ticks)
       store.announce(
         playingTracks > 0
-          ? `Recording started with ${playingTracks} background track${playingTracks > 1 ? 's' : ''} ducked to ${Math.round(bgMonitorLevel * 100)} percent`
-          : 'Recording started',
+          ? 'Recording started. Background music is playing.'
+          : 'Recording started.',
       );
       timerRef.current = setInterval(() => {
         setElapsed(recorder.elapsed);
@@ -114,12 +117,18 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
   const stop = async (save: boolean) => {
     const recorder = recorderRef.current;
     if (!recorder) return;
-    if (timerRef.current) clearInterval(timerRef.current);
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
     // Stop ducked background monitoring immediately; original track volumes were never modified.
     monitorRef.current?.stop();
     setBgActiveTracks(0);
     setSaving(true);
-    setStatus('Saving recording');
+    setStatus(save ? 'Saving take' : 'Discarding take');
+    if (save) {
+      store.announce('Recording stopped. Saving your take.');
+    }
     try {
       const result = await recorder.stop();
       setRecording(false);
@@ -140,11 +149,11 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
           }
         }
         await store.importAudioData(result.data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true });
-        store.announce(`Recording saved at ${formatTime(at)}: ${formatTime(result.duration)}. Background tracks restored to original volume.`);
+        store.announce('Recording saved.');
         setStatus(`Saved ${formatTime(result.duration)} at ${formatTime(at)}`);
       } else {
         setStatus('Take discarded');
-        store.announce('Take discarded');
+        store.announce('Recording stopped. Take discarded.');
       }
     } catch (e) {
       setError((e as Error).message);
@@ -159,13 +168,16 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
     if (!r) return;
     if (paused) {
       r.resume();
+      void monitorRef.current?.resume().catch(() => undefined);
       setPaused(false);
-      setStatus('Recording');
+      setStatus(bgActiveTracks > 0 ? 'Recording with background playback' : 'Recording');
+      store.announce('Recording resumed.');
     } else {
       r.pause();
-      monitorRef.current?.stop();
+      monitorRef.current?.pause();
       setPaused(true);
       setStatus('Paused');
+      store.announce('Recording paused.');
     }
   };
 
@@ -189,7 +201,7 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
     <section className="panel" aria-label="Recording studio">
       <h3 className="panel-title">Voice Recording</h3>
       <p className="hint">
-        Clean dry capture by default (Auto-Pitch &amp; voice effects OFF). Existing tracks automatically play in sync during recording, ducked to {Math.round(bgMonitorLevel * 100)}%, and remain at their original volumes when stopped.
+        Clean dry capture by default (Auto-Pitch &amp; voice effects OFF). Existing tracks automatically play in sync during recording at reduced monitor volume and remain at their original volumes when stopped.
       </p>
       <label className="field">
         <span>Input device</span>
@@ -205,7 +217,7 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
         </select>
       </label>
 
-      {/* Automatic background playback & adjustable ducked monitor volume */}
+      {/* Automatic background playback & adjustable monitor volume (accessible on focus, never spams live regions) */}
       <label className="field checkbox">
         <input
           type="checkbox"
@@ -221,14 +233,15 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
       </label>
       {playBackground && (
         <label className="field">
-          <span>Background monitor volume (ducked): {Math.round(bgMonitorLevel * 100)}%</span>
+          <span>Background monitor volume: {Math.round(bgMonitorLevel * 100)}%</span>
           <input
             type="range"
             min={0}
             max={1}
             step={0.02}
             value={bgMonitorLevel}
-            aria-label="Background monitor volume while recording"
+            aria-label="Background monitor volume"
+            aria-valuetext={`${Math.round(bgMonitorLevel * 100)} percent`}
             onChange={(e) => handleBgMonitorChange(Number(e.target.value))}
           />
         </label>
@@ -250,11 +263,20 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
         <input type="checkbox" checked={monitoring} aria-label="Headphone monitoring" onChange={(e) => { setMonitoring(e.target.checked); recorderRef.current?.setMonitoring(e.target.checked); }} />
         <span>Microphone headphone monitoring (OFF avoids feedback)</span>
       </label>
-      <div className="level-meter" aria-label={`Input level ${Math.round(Math.min(1, level * 4) * 100)} percent`} role="progressbar" aria-valuenow={Math.round(Math.min(1, level * 4) * 100)} aria-valuemin={0} aria-valuemax={100}>
+
+      {/* Decorative visual input level meter — hidden from screen readers so 80ms updates never interrupt singing */}
+      <div className="level-meter" aria-hidden="true">
         <div className="level-fill" style={{ width: `${Math.min(100, level * 400)}%` }} />
       </div>
-      <div className="timer" aria-live="polite">{formatTime(elapsed)} {status ? `· ${status}` : ''}</div>
+
+      {/* Visual-only recording timer & status — NEVER an aria-live region (discrete events announce via store.announce) */}
+      <div className="timer" aria-live="off">
+        <span aria-hidden="true">{formatTime(elapsed)}</span>
+        {status ? <span> · {status}</span> : null}
+      </div>
+
       {error && <div className="error" role="alert">{error}</div>}
+
       <div className="row">
         {!recording ? (
           <button type="button" className="btn btn-primary" aria-label="Start recording" onClick={start} disabled={saving}>Start recording</button>
@@ -262,7 +284,7 @@ export function RecordPanel({ store, position }: { store: ProjectStore; position
           <>
             <button type="button" className="btn" aria-label={paused ? 'Resume recording' : 'Pause recording'} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
             <button type="button" className="btn btn-primary" aria-label="Stop and save recording" onClick={() => stop(true)} disabled={saving}>Stop and save</button>
-            <button type="button" className="btn btn-danger" aria-label="Stop and discard take" onClick={() => stop(false)} disabled={saving}>Discard take</button>
+            <button type="button" className="btn btn-danger" aria-label="Discard take" onClick={() => stop(false)} disabled={saving}>Discard take</button>
           </>
         )}
       </div>

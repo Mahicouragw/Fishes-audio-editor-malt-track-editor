@@ -8,6 +8,7 @@ import { audioData } from '../audio/dsp';
 import { encodeWavBlob } from '../audio/wav';
 import { encodeMp3Blob, encodeAacBlob, aacEncoderAvailable, aacUnavailableReason } from '../audio/encoders';
 import { formatTime } from '../types';
+import { AccessibleProgress } from './AccessibleProgress';
 
 interface ExportFile {
   name: string;
@@ -306,12 +307,7 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
           <span>Prevent clipping (soft limiter)</span>
         </label>
 
-        {busy && (
-          <div className="progress" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={message}>
-            <div className="progress-bar" style={{ width: `${progress * 100}%` }} />
-            <span aria-live="polite">{message} {Math.round(progress * 100)}%</span>
-          </div>
-        )}
+        {busy && <AccessibleProgress progress={progress} message={message} />}
         {error && <div className="error" role="alert">{error}</div>}
         {files.length > 0 && (
           <div className="field">

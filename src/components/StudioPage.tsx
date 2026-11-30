@@ -9,6 +9,7 @@ import { RecordPanel } from './RecordPanel';
 import { SilencePanel } from './SilencePanel';
 import { MergePanel } from './MergePanel';
 import { ExportDialog } from './ExportDialog';
+import { AccessibleProgress } from './AccessibleProgress';
 import { PlaybackEngine, type ScheduledClip } from '../audio/engine';
 import { loadAudioData, storeAudioData, cacheAudioData } from '../storage/assets';
 import { audioDataToAudioBuffer, decodeAudioFile, extractAudioFromVideo, validateMediaFile } from '../audio/decode';
@@ -720,19 +721,9 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
         onSeek={handleSeek} onRestart={handleRestart}
       />
 
-      {prep.busy && (
-        <div className="progress" role="progressbar" aria-valuenow={Math.round(prep.progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={prep.message}>
-          <div className="progress-bar" style={{ width: `${prep.progress * 100}%` }} />
-          <span aria-live="polite">{prep.message} {Math.round(prep.progress * 100)}%</span>
-        </div>
-      )}
+      {prep.busy && <AccessibleProgress progress={prep.progress} message={prep.message} />}
 
-      {dsp.busy && (
-        <div className="progress" role="progressbar" aria-valuenow={Math.round(dsp.progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={dsp.message}>
-          <div className="progress-bar" style={{ width: `${dsp.progress * 100}%` }} />
-          <span aria-live="polite">{dsp.message} {Math.round(dsp.progress * 100)}%</span>
-        </div>
-      )}
+      {dsp.busy && <AccessibleProgress progress={dsp.progress} message={dsp.message} />}
 
       {error && <div className="error" role="alert">{error}</div>}
 

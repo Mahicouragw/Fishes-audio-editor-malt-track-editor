@@ -73,7 +73,7 @@ describe('Create New Track Menu, Auto-Pitch Default OFF, Background Recording UI
     expect(newVoiceTrack.automationRegions ?? []).toEqual([]);
 
     // RecordPanel opens automatically with auto-ducked 38% background monitor volume control
-    expect(screen.getByRole('slider', { name: /Background monitor volume while recording/i })).toHaveValue('0.38');
+    expect(screen.getByRole('slider', { name: /^Background monitor volume$/i })).toHaveValue('0.38');
 
     // Add raw vocal signal to the new dry track and verify prepareClipData outputs completely untouched dry PCM
     const raw = new Float32Array(4410);

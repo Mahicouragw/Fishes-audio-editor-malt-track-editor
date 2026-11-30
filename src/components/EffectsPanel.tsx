@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { HarmonyLayer, RangeEffect, Track } from '../types';
 import { formatTime, parseTime, makeId } from '../types';
+import { AccessibleProgress } from './AccessibleProgress';
 
 export function describeSemis(semis: number): string {
   if (semis === 0) return 'original pitch';
@@ -47,7 +48,7 @@ export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewO
       </div>
       <label className="field">
         <span>Volume: {Math.round(track.volume * 100)}%</span>
-        <input type="range" min={0} max={2} step={0.01} value={track.volume} aria-label={`${track.name} volume, ${Math.round(track.volume * 100)} percent`} onChange={(e) => onVolume(Number(e.target.value))} />
+        <input type="range" min={0} max={2} step={0.01} value={track.volume} aria-label={`${track.name} volume`} aria-valuetext={`${Math.round(track.volume * 100)} percent`} onChange={(e) => onVolume(Number(e.target.value))} />
       </label>
       <div className="field">
         <span>Pitch (preview, then apply): {describeSemis(pendingSemis)}{pendingCents ? `, ${pendingCents > 0 ? '+' : ''}${pendingCents} cents` : ''}</span>
@@ -63,9 +64,9 @@ export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewO
         </div>
         <label className="field">
           <span>Fine tuning (cents): {pendingCents > 0 ? `+${pendingCents}` : pendingCents}</span>
-          <input type="range" min={-50} max={50} step={1} value={pendingCents} aria-label={`${track.name} fine tuning, ${pendingCents} cents`} disabled={busy} onChange={(e) => setPendingCents(Number(e.target.value))} />
+          <input type="range" min={-50} max={50} step={1} value={pendingCents} aria-label={`${track.name} fine tuning`} aria-valuetext={`${pendingCents} cents`} disabled={busy} onChange={(e) => setPendingCents(Number(e.target.value))} />
         </label>
-        <div className="row" aria-live="polite">
+        <div className="row">
           <button type="button" className="btn" aria-label={`Preview ${track.name} at ${describeSemis(pendingSemis)}${pendingCents ? ` ${pendingCents > 0 ? '+' : ''}${pendingCents} cents` : ''}`} disabled={busy} onClick={() => onPreviewPitch(pendingSemis, pendingCents)}>Preview</button>
           <button type="button" className="btn" aria-label={`Preview ${track.name} at original pitch`} disabled={busy} onClick={onPreviewOriginal}>Preview original</button>
           <button type="button" className="btn btn-primary" aria-label={`Apply pitch ${describeSemis(pendingSemis)} to ${track.name}`} disabled={busy || !dirty} onClick={() => onPitch(pendingSemis, pendingCents)}>Apply</button>
@@ -106,15 +107,10 @@ export function VocalPanel({ track, onToggle, onPitch, onPreserve, onVocalVolume
         {v.warning && <span className="warning" role="status">{v.warning}</span>}
         {v.error && <span className="error" role="alert">{v.error}</span>}
       </div>
-      {busy && (
-        <div className="progress" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={message}>
-          <div className="progress-bar" style={{ width: `${progress * 100}%` }} />
-          <span aria-live="polite">{message} {Math.round(progress * 100)}%</span>
-        </div>
-      )}
+      {busy && <AccessibleProgress progress={progress} message={message} />}
       <div className="row">
         <button type="button" className="btn btn-primary" aria-label="Run vocal separation" onClick={onSeparate} disabled={busy}>
-          {busy ? `Separating ${Math.round(progress * 100)}%` : 'Run vocal separation'}
+          {busy ? 'Separating…' : 'Run vocal separation'}
         </button>
         <button type="button" className="btn" aria-label="Preview original track audio" onClick={() => onPreview('original')} disabled={busy}>Original</button>
         <button type="button" className="btn" aria-label="Preview isolated vocal stem" onClick={() => onPreview('vocal')} disabled={busy || v.status !== 'ready' || !v.vocalAssetId}>Vocal stem</button>
@@ -418,12 +414,7 @@ export function RangeEffectsPanel({ duration, selection, clipDuration, onSelecti
         <label className="field"><span>Threshold {threshold} dB</span><input type="range" min={-60} max={-10} step={1} value={threshold} aria-label="Noise reduction threshold in decibels" onChange={(e) => setThreshold(Number(e.target.value))} /></label>
       )}
       {validation && <div className="error" role="alert">{validation}</div>}
-      {busy && (
-        <div className="progress" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={message}>
-          <div className="progress-bar" style={{ width: `${progress * 100}%` }} />
-          <span aria-live="polite">{message} {Math.round(progress * 100)}%</span>
-        </div>
-      )}
+      {busy && <AccessibleProgress progress={progress} message={message} />}
       <div className="row">
         <button type="button" className="btn btn-primary" aria-label="Apply effect to selected range" disabled={busy} onClick={() => run(true)}>Apply to Selection</button>
         <button type="button" className="btn" aria-label="Preview effect on selected range without applying" disabled={busy} onClick={() => run(false)}>Preview</button>

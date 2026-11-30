@@ -161,10 +161,10 @@ export function Timeline({
         aria-label="Timeline position and range selection. Arrow keys seek, Shift plus arrows selects a range, Escape clears the selection."
         aria-valuemin={0}
         aria-valuemax={Math.max(0.001, duration)}
-        aria-valuenow={Number(position.toFixed(3))}
+        aria-valuenow={Math.floor(position)}
         aria-valuetext={project.selection
-          ? `Selection ${formatTime(project.selection.start)} to ${formatTime(project.selection.end)}; cursor ${formatTime(position)}`
-          : formatTime(position)}
+          ? `Selection ${formatTime(project.selection.start)} to ${formatTime(project.selection.end)}; cursor ${formatTime(Math.floor(position))}`
+          : formatTime(Math.floor(position))}
         onPointerDown={handleRulerPointerDown}
         onPointerMove={handleRulerPointerMove}
         onPointerUp={handleRulerPointerUp}

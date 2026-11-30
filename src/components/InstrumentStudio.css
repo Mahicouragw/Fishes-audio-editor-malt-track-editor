@@ -92,6 +92,17 @@
   box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35);
 }
 
+.rec-timer {
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: var(--text, #fecaca);
+}
+
 /* Alerts & status */
 .inst-alert {
   display: flex;

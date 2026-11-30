@@ -77,6 +77,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const history = useRef<Project[]>([]);
   const future = useRef<Project[]>([]);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const announceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAnnouncementRef = useRef<string>('');
   const projectRef = useRef(project);
 
   // Keep the ref in sync so event handlers always see the latest project
@@ -113,9 +115,29 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [refreshProjects, refreshSettings]);
 
   const announce = useCallback((message: string) => {
-    setAnnouncement(message);
-    // Clear after a tick so repeated identical messages re-announce
-    setTimeout(() => setAnnouncement(''), 800);
+    const trimmed = message.trim();
+    if (!trimmed) return;
+    // Prevent duplicate back-to-back announcements while the same message is still active
+    if (trimmed === lastAnnouncementRef.current && announceTimer.current !== null) {
+      return;
+    }
+    if (announceTimer.current !== null) {
+      clearTimeout(announceTimer.current);
+      announceTimer.current = null;
+    }
+    lastAnnouncementRef.current = trimmed;
+    setAnnouncement(trimmed);
+    // Clear cleanly after TalkBack has read the event so future discrete events re-announce
+    announceTimer.current = setTimeout(() => {
+      announceTimer.current = null;
+      lastAnnouncementRef.current = '';
+      setAnnouncement('');
+    }, 1200);
+  }, []);
+
+  useEffect(() => () => {
+    if (announceTimer.current !== null) clearTimeout(announceTimer.current);
+    if (autosaveTimer.current !== null) clearTimeout(autosaveTimer.current);
   }, []);
 
   const pushHistory = useCallback((previous: Project) => {
@@ -249,7 +271,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const canRedo = future.current.length > 0;
 
   // Track helpers
-  const addTrack = useCallback((name?: string): string => {
+  const addTrack = useCallback((name?: string, opts?: { silent?: boolean }): string => {
     let newTrackId = '';
     updateProject((p) => {
       const count = p.tracks.length + 1;
@@ -260,7 +282,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     });
     // Auto-select the new track so karaoke / recording lands where the user expects
     if (newTrackId) updateView({ selectedTrackId: newTrackId });
-    announce('Track added');
+    if (!opts?.silent) announce('Track added');
     return newTrackId;
   }, [announce, updateProject, updateView]);
 
