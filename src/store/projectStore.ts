@@ -79,6 +79,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAnnouncementRef = useRef<string>('');
+  const mountedRef = useRef<boolean>(true);
   const projectRef = useRef(project);
 
   // Keep the ref in sync so event handlers always see the latest project
@@ -115,6 +116,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [refreshProjects, refreshSettings]);
 
   const announce = useCallback((message: string) => {
+    if (!mountedRef.current) return;
     const trimmed = message.trim();
     if (!trimmed) return;
     // Prevent duplicate back-to-back announcements while the same message is still active
@@ -131,13 +133,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announceTimer.current = setTimeout(() => {
       announceTimer.current = null;
       lastAnnouncementRef.current = '';
-      setAnnouncement('');
+      if (mountedRef.current) setAnnouncement('');
     }, 1200);
   }, []);
 
-  useEffect(() => () => {
-    if (announceTimer.current !== null) clearTimeout(announceTimer.current);
-    if (autosaveTimer.current !== null) clearTimeout(autosaveTimer.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (announceTimer.current !== null) {
+        clearTimeout(announceTimer.current);
+        announceTimer.current = null;
+      }
+      if (autosaveTimer.current !== null) {
+        clearTimeout(autosaveTimer.current);
+        autosaveTimer.current = null;
+      }
+    };
   }, []);
 
   const pushHistory = useCallback((previous: Project) => {
