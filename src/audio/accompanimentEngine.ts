@@ -1,13 +1,22 @@
 /**
- * Automatic Accompaniment Engine — low-latency, authentic sampled accompaniment.
- * Plays drums, bass, guitar, piano, strings, and brass in time using genuine
- * recorded instrument samples via InstrumentEngine (no oscillator or synthetic substitutes).
+ * Automatic Accompaniment Engine — low-latency, drift-free, authentic sampled accompaniment.
+ * Plays drums, bass, guitar, sustained piano chords, orchestral strings, brass, and
+ * Indian Classical Tabla + Tanpura using genuine recorded samples via InstrumentEngine.
+ *
+ * Root-cause fix for the piano "tong" bug:
+ * - Uses tempo-locked multi-beat hold durations (pianoHoldSteps * stepDurationSec, >= 1.0s)
+ *   with smooth 240ms musical release tails instead of short hardcoded cutoffs.
+ * - Preloads chord voices immediately when chord changes or playback starts so beat 1
+ *   plays the full sustained chord without dropped notes.
+ * - Uses drift-corrected step timestamps rather than raw fixed interval accumulation.
+ * - Shares `buildStepEvents()` between live playback and `renderToAudioData()` for exact export parity.
  */
 import type { AudioData } from '../types';
 import { clamp } from '../types';
 import type { DetectedChord, PatternStep, PartVolumes, Section, StyleName } from './arranger';
 import { getPattern, chordTones } from './arranger';
 import { audioData } from './dsp';
+import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
 
 export interface RecordedChordEvent {
@@ -62,11 +71,12 @@ export class AccompanimentEngine {
     piano: 0.8,
     brass: 0.7,
     organ: 0.6,
-    percussion: 0.6,
+    percussion: 0.8,
   };
   private step = 0;
   private bar = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private nextStepDueMs = 0;
   private sectionTimer: ReturnType<typeof setTimeout> | null = null;
   private accompanimentVolume = 0.9;
   private splitPoint = 60; // C4
@@ -96,7 +106,6 @@ export class AccompanimentEngine {
       this.sectionTimer = null;
     }
 
-    // Smooth transition: if it's a fill, schedule return to main after 1 bar
     if (section.startsWith('fill') || section === 'break') {
       this.nextSection = this.section;
       this.section = section;
@@ -110,7 +119,6 @@ export class AccompanimentEngine {
     } else if (section.startsWith('intro') || section.startsWith('ending')) {
       this.section = section;
       if (section.startsWith('ending')) {
-        // Play ending then stop
         this.sectionTimer = setTimeout(() => {
           this.sectionTimer = null;
           this.stop();
@@ -123,7 +131,9 @@ export class AccompanimentEngine {
 
   setTempo(bpm: number) {
     this.tempo = Math.max(40, Math.min(200, bpm));
-    if (this.isPlaying) this.restartTimer();
+    if (this.isPlaying) {
+      this.nextStepDueMs = performance.now() + this.stepDurationSec() * 1000;
+    }
   }
 
   setVolumes(vols: Partial<PartVolumes>) {
@@ -146,6 +156,18 @@ export class AccompanimentEngine {
     this.transpose = semi;
   }
 
+  private preloadChordSamples(chord: DetectedChord): void {
+    const tones = chordTones(chord);
+    if (this.style === 'indian-classical') {
+      void this.engine.preloadNotes('tabla', Object.values(TABLA_BOL_MIDI)).catch(() => undefined);
+      void this.engine.preloadNotes('tanpura', tones.tanpura).catch(() => undefined);
+      return;
+    }
+    void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
+    void this.engine.preloadNotes('string-ensemble', tones.strings).catch(() => undefined);
+    void this.engine.preloadNotes('electric-bass', [tones.bass]).catch(() => undefined);
+  }
+
   setChord(chord: DetectedChord | null) {
     if (!chord) return;
     if (this.transpose !== 0) {
@@ -162,7 +184,7 @@ export class AccompanimentEngine {
     if (this.currentChord && this.currentChord.root === chord.root && this.currentChord.type === chord.type) {
       return;
     }
-    // Queue for next beat/bar boundary for glitch-free transitions (or apply immediately if none set yet)
+    this.preloadChordSamples(chord);
     if (!this.currentChord) {
       this.currentChord = chord;
     } else {
@@ -193,7 +215,10 @@ export class AccompanimentEngine {
     this.recordedEvents = this.currentChord
       ? [{ time: 0, chord: this.currentChord, section: this.section, style: this.style }]
       : [];
-    this.scheduleTick();
+    if (this.currentChord) {
+      this.preloadChordSamples(this.currentChord);
+    }
+    this.scheduleLoop();
   }
 
   stop() {
@@ -219,15 +244,31 @@ export class AccompanimentEngine {
     return this.stepDurationSec() * 16 * 1000;
   }
 
-  private scheduleTick() {
-    const stepMs = this.stepDurationSec() * 1000;
-    this.timer = setInterval(() => this.tick(), stepMs);
-    this.tick();
-  }
-
-  private restartTimer() {
+  /**
+   * Drift-corrected scheduler: fires step 0 immediately and polls every 20ms to
+   * trigger upcoming steps right on their exact beat timestamps (avoiding cumulative
+   * timer drift or mobile browser stalls).
+   */
+  private scheduleLoop() {
     if (this.timer !== null) clearInterval(this.timer);
-    this.scheduleTick();
+    const stepMs = this.stepDurationSec() * 1000;
+    this.nextStepDueMs = performance.now() + stepMs;
+    this.tick();
+    this.timer = setInterval(() => {
+      if (!this.isPlaying) return;
+      const now = performance.now();
+      const currentStepMs = this.stepDurationSec() * 1000;
+      let catchup = 0;
+      while (now >= this.nextStepDueMs - 2 && catchup < 2) {
+        this.nextStepDueMs += currentStepMs;
+        this.tick();
+        catchup++;
+      }
+      // If tab slept for a long time, re-anchor cleanly instead of bursting stale notes
+      if (now - this.nextStepDueMs > currentStepMs * 4) {
+        this.nextStepDueMs = now + currentStepMs;
+      }
+    }, 20);
   }
 
   private tick() {
@@ -243,7 +284,6 @@ export class AccompanimentEngine {
       if (stepData) this.playStep(stepData, this.currentChord);
     }
 
-    // Metronome click on beat using genuine recorded woodblock sample
     if (this.metronomeOn && this.step % 4 === 0) {
       this.playClick(this.step === 0);
     }
@@ -251,7 +291,6 @@ export class AccompanimentEngine {
     this.step = (this.step + 1) % 16;
     if (this.step === 0) {
       this.bar++;
-      // Handle intro -> main transition after 2 bars
       if (this.section.startsWith('intro') && this.bar >= 2) {
         this.section = 'mainA';
       }
@@ -260,10 +299,11 @@ export class AccompanimentEngine {
 
   /**
    * Builds the authentic instrument note events for a single pattern step.
-   * Shared by both live playback (`playStep`) and offline export (`renderToAudioData`)
-   * so live accompaniment and rendered tracks use the exact same genuine instruments and timings.
+   * Uses tempo-synced full sustain lengths so sustained piano chords, strings,
+   * guitar, and Indian Tabla + Tanpura play smoothly without abrupt "tong" cutoffs.
+   * Shared identically by live playback (`playStep`) and offline export (`renderToAudioData`).
    */
-  private buildStepEvents(
+  buildStepEvents(
     stepData: PatternStep,
     chord: DetectedChord,
     startTime: number,
@@ -271,6 +311,7 @@ export class AccompanimentEngine {
     const events: Array<NoteEvent & { instrumentId: string }> = [];
     const tones = chordTones(chord);
     const master = this.accompanimentVolume;
+    const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
 
     if (stepData.drums && this.volumes.drums > 0.001) {
@@ -287,19 +328,52 @@ export class AccompanimentEngine {
       }
     }
 
+    if (stepData.tabla && this.volumes.percussion > 0.001) {
+      const velocity = clamp(0.85 * master * this.volumes.percussion, 0, 1);
+      for (const bol of stepData.tabla) {
+        const midi = TABLA_BOL_MIDI[bol];
+        if (midi === undefined) continue;
+        events.push({
+          instrumentId: 'tabla',
+          midi,
+          velocity,
+          startTime,
+        });
+      }
+    }
+
+    if (stepData.tanpura && this.volumes.strings > 0.001) {
+      const velocity = clamp(0.55 * master * this.volumes.strings, 0, 1);
+      const tanpuraDuration = Math.max(stepSec * 16, 3.2);
+      for (const idx of stepData.tanpura) {
+        const midi = tones.tanpura[idx % tones.tanpura.length];
+        events.push({
+          instrumentId: 'tanpura',
+          midi,
+          velocity,
+          startTime,
+          duration: tanpuraDuration,
+          releaseSec: 0.35,
+        });
+      }
+    }
+
     if (stepData.bass !== undefined && this.volumes.bass > 0.001) {
       const bassMidi = bassMidiForStep(chord, stepData.bass);
+      const bassDuration = Math.max(stepSec * (stepData.bassHoldSteps ?? 4), 0.55);
       events.push({
         instrumentId: 'electric-bass',
         midi: bassMidi,
         velocity: clamp(0.8 * master * this.volumes.bass, 0, 1),
         startTime,
-        duration: 0.42,
+        duration: bassDuration,
+        releaseSec: 0.14,
       });
     }
 
     if (stepData.guitar && this.volumes.guitar > 0.001) {
       const velocity = clamp(0.65 * master * this.volumes.guitar, 0, 1);
+      const guitarDuration = Math.max(stepSec * (stepData.guitarHoldSteps ?? 4), 0.85);
       for (const idx of stepData.guitar) {
         const midi = tones.guitar[idx % tones.guitar.length];
         events.push({
@@ -307,13 +381,16 @@ export class AccompanimentEngine {
           midi,
           velocity,
           startTime,
-          duration: 0.6,
+          duration: guitarDuration,
+          releaseSec: 0.18,
         });
       }
     }
 
     if (stepData.piano && this.volumes.piano > 0.001) {
-      const velocity = clamp(0.6 * master * this.volumes.piano, 0, 1);
+      const velocity = clamp(0.62 * master * this.volumes.piano, 0, 1);
+      // Full sustained musical chord duration (never a brief premature "tong" cutoff!)
+      const pianoDuration = Math.max(stepSec * (stepData.pianoHoldSteps ?? 8), 1.15);
       for (const idx of stepData.piano) {
         const midi = tones.piano[idx % tones.piano.length];
         events.push({
@@ -321,13 +398,15 @@ export class AccompanimentEngine {
           midi,
           velocity,
           startTime,
-          duration: 0.8,
+          duration: pianoDuration,
+          releaseSec: 0.24,
         });
       }
     }
 
     if (stepData.strings && this.volumes.strings > 0.001) {
       const velocity = clamp(0.55 * master * this.volumes.strings, 0, 1);
+      const stringsDuration = Math.max(stepSec * (stepData.stringsHoldSteps ?? 12), 2.0);
       for (const idx of stepData.strings) {
         const midi = tones.strings[idx % tones.strings.length];
         events.push({
@@ -335,13 +414,15 @@ export class AccompanimentEngine {
           midi,
           velocity,
           startTime,
-          duration: 1.2,
+          duration: stringsDuration,
+          releaseSec: 0.35,
         });
       }
     }
 
     if (stepData.brass && this.volumes.brass > 0.001) {
       const velocity = clamp(0.6 * master * this.volumes.brass, 0, 1);
+      const brassDuration = Math.max(stepSec * (stepData.brassHoldSteps ?? 6), 1.0);
       for (const idx of stepData.brass) {
         const midi = tones.piano[idx % tones.piano.length];
         events.push({
@@ -349,7 +430,8 @@ export class AccompanimentEngine {
           midi,
           velocity,
           startTime,
-          duration: 0.7,
+          duration: brassDuration,
+          releaseSec: 0.2,
         });
       }
     }
@@ -364,6 +446,7 @@ export class AccompanimentEngine {
         .playNote(ev.midi, ev.velocity, ev.instrumentId, {
           channel: 'accompaniment',
           duration: ev.duration,
+          releaseSec: ev.releaseSec,
         })
         .catch((err) => {
           this.onError?.(err instanceof Error ? err : new Error(String(err)));
@@ -387,8 +470,7 @@ export class AccompanimentEngine {
 
   /**
    * Renders the accompaniment performance to stereo `AudioData` using the exact same
-   * genuine recorded instrument samples (drums, bass, guitar, piano, strings, brass)
-   * and rhythm patterns as live accompaniment playback.
+   * genuine recorded instrument samples and sustain timings as live playback.
    */
   async renderToAudioData(
     totalDuration: number,

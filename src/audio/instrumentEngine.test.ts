@@ -7,6 +7,7 @@ import { mixEntries } from './mixdown';
 
 interface TrackedSource {
   buffer: AudioBuffer | null;
+  playbackRate: { value: number };
   started: boolean;
   stopped: boolean;
   disconnected: boolean;
@@ -90,6 +91,7 @@ function createTestAudioHarness(contextSampleRate = 44100) {
     createBufferSource: vi.fn(() => {
       const src: TrackedSource = {
         buffer: null,
+        playbackRate: { value: 1 },
         started: false,
         stopped: false,
         disconnected: false,
@@ -442,5 +444,28 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     expect(Math.abs(decodedExport.channels[0][Math.round(0.2 * 44100)])).toBeLessThan(1e-4);
     // Note present at 0.4s
     expect(decodedExport.channels[0][Math.round(0.4 * 44100)]).toBeCloseTo(expectedL, 2);
+  });
+
+  it('applies exact playbackRate pitching consistently across live playback and offline render (e.g. Tanpura across keys)', async () => {
+    const harness = createTestAudioHarness(44100);
+    const tanpuraUrl = getSampleUrl('tanpura', 50); // D3 pitches C#3 sample up by 1 semitone
+    const samples: Record<string, ArrayBuffer> = {
+      [tanpuraUrl]: makeSignedSampleWav(0.3, 0.3, 22050, 44100),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    await engine.playNote(50, 0.8, 'tanpura');
+    expect(harness.sources[0].playbackRate.value).toBeCloseTo(Math.pow(2, 1 / 12), 4);
+
+    const rendered = await engine.renderToAudioData(
+      [{ midi: 50, velocity: 0.8, startTime: 0, duration: 0.3 }],
+      'tanpura',
+      0.5,
+      44100,
+    );
+    expect(rendered.channels[0][4410]).toBeGreaterThan(0.1);
   });
 });

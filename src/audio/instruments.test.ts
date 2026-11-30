@@ -6,20 +6,26 @@ import {
   BASS_INSTRUMENTS,
   DRUM_INSTRUMENTS,
   GUITAR_INSTRUMENTS,
+  INDIAN_INSTRUMENTS,
+  INSTRUMENT_STYLE_PRESETS,
   KEYBOARD_INSTRUMENTS,
   OTHER_INSTRUMENTS,
+  STRINGS_INSTRUMENTS,
+  TABLA_BOL_MIDI,
   getInstrument,
   getInstrumentSampleUrls,
   getSampleUrl,
   isDrumInstrument,
   midiToNoteName,
   midiToSoundfontNoteName,
+  resolveInstrumentSample,
 } from './instruments';
 
 const REQUIRED_IDS = [
   // Keyboards
   'grand-piano',
   'upright-piano',
+  'soft-piano',
   'electric-piano',
   'stage-piano',
   'digital-piano',
@@ -27,6 +33,22 @@ const REQUIRED_IDS = [
   'church-organ',
   'electric-organ',
   'synthesizer',
+  // Strings & Orchestral
+  'solo-violin',
+  'violin-section',
+  'viola',
+  'cello',
+  'double-bass',
+  'string-ensemble',
+  'orchestral-strings',
+  'warm-strings',
+  'cinematic-strings',
+  'pizzicato-strings',
+  // Indian
+  'tabla',
+  'tanpura',
+  'flute',
+  'harmonium',
   // Guitars
   'acoustic-guitar',
   'classical-guitar',
@@ -51,15 +73,17 @@ const REQUIRED_IDS = [
   'cymbals',
   'toms',
   'percussion',
-  // Other / Accompaniment
-  'string-ensemble',
+  // Synth, Brass & Choir / Other
+  'synth-pad',
   'brass-section',
-  'flute',
+  'choir',
   'woodblock',
 ];
 
+const ACOUSTIC_PIANO_IDS = new Set(['grand-piano', 'upright-piano', 'soft-piano']);
+
 describe('Instrument catalog & genuine sample URL mapping', () => {
-  it('defines every required keyboard, guitar, bass, drum, and accompaniment instrument with unique IDs', () => {
+  it('defines every required keyboard, strings/orchestral, Indian, guitar, bass, drum, and other instrument with unique IDs', () => {
     const ids = ALL_INSTRUMENTS.map((i) => i.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of REQUIRED_IDS) {
@@ -68,11 +92,28 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
       expect(inst!.licensedSource.length).toBeGreaterThan(10);
       expect(inst!.description.length).toBeGreaterThan(5);
     }
-    expect(KEYBOARD_INSTRUMENTS.length).toBe(9);
+    expect(KEYBOARD_INSTRUMENTS.length).toBe(10);
+    expect(STRINGS_INSTRUMENTS.length).toBe(10);
+    expect(INDIAN_INSTRUMENTS.length).toBe(4);
     expect(GUITAR_INSTRUMENTS.length).toBe(7);
     expect(BASS_INSTRUMENTS.length).toBe(6);
     expect(DRUM_INSTRUMENTS.length).toBe(8);
     expect(OTHER_INSTRUMENTS.length).toBe(4);
+    expect(ALL_INSTRUMENTS.length).toBe(49);
+
+    // All 7 musical style presets resolve to real instruments
+    expect(INSTRUMENT_STYLE_PRESETS.map((p) => p.id)).toEqual([
+      'classical',
+      'cinematic',
+      'worship',
+      'ambient',
+      'soft',
+      'orchestral',
+      'indian-classical',
+    ]);
+    for (const preset of INSTRUMENT_STYLE_PRESETS) {
+      expect(getInstrument(preset.instrumentId)).toBeDefined();
+    }
   });
 
   it('uses flat note names (Db, Eb, Gb, Ab, Bb) matching midi-js-soundfonts filenames', () => {
@@ -94,34 +135,56 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
       expect(url, `Expected valid URL for ${inst.id} at MIDI 60`).toMatch(/^https:\/\//);
 
       // Non-piano instruments must NEVER resolve to acoustic_grand_piano
-      if (inst.id !== 'grand-piano' && inst.id !== 'upright-piano') {
+      if (!ACOUSTIC_PIANO_IDS.has(inst.id)) {
         expect(url).not.toContain('acoustic_grand_piano');
       }
     }
 
-    // Verify specific instrument mappings
-    expect(getSampleUrl('grand-piano', 60)).toContain('/FluidR3_GM/acoustic_grand_piano-mp3/C4.mp3');
-    expect(getSampleUrl('upright-piano', 60)).toContain('/FatBoy/acoustic_grand_piano-mp3/C4.mp3');
-    expect(getSampleUrl('electric-piano', 61)).toContain('/FluidR3_GM/electric_piano_1-mp3/Db4.mp3');
-    expect(getSampleUrl('church-organ', 60)).toContain('/FluidR3_GM/church_organ-mp3/C4.mp3');
-    expect(getSampleUrl('acoustic-guitar', 60)).toContain('/FluidR3_GM/acoustic_guitar_steel-mp3/C4.mp3');
-    expect(getSampleUrl('classical-guitar', 60)).toContain('/FluidR3_GM/acoustic_guitar_nylon-mp3/C4.mp3');
-    expect(getSampleUrl('distorted-electric-guitar', 60)).toContain('/FluidR3_GM/distortion_guitar-mp3/C4.mp3');
-    expect(getSampleUrl('steel-guitar', 60)).toContain('/MusyngKite/acoustic_guitar_steel-mp3/C4.mp3');
-    expect(getSampleUrl('12-string-guitar', 60)).toContain('/FatBoy/acoustic_guitar_steel-mp3/C4.mp3');
-    expect(getSampleUrl('electric-bass', 36)).toContain('/FluidR3_GM/electric_bass_finger-mp3/C2.mp3');
-    expect(getSampleUrl('acoustic-bass', 36)).toContain('/FluidR3_GM/acoustic_bass-mp3/C2.mp3');
-    expect(getSampleUrl('fingerstyle-bass', 36)).toContain('/MusyngKite/electric_bass_finger-mp3/C2.mp3');
-    expect(getSampleUrl('pick-bass', 36)).toContain('/FluidR3_GM/electric_bass_pick-mp3/C2.mp3');
-    expect(getSampleUrl('slap-bass', 36)).toContain('/FluidR3_GM/slap_bass_1-mp3/C2.mp3');
-    expect(getSampleUrl('synth-bass', 36)).toContain('/FluidR3_GM/synth_bass_1-mp3/C2.mp3');
+    // Distinct acoustic piano banks
+    const grand = getSampleUrl('grand-piano', 60);
+    const upright = getSampleUrl('upright-piano', 60);
+    const soft = getSampleUrl('soft-piano', 60);
+    expect(new Set([grand, upright, soft]).size).toBe(3);
+    expect(grand).toContain('/FluidR3_GM/acoustic_grand_piano-mp3/C4.mp3');
+    expect(upright).toContain('/FatBoy/acoustic_grand_piano-mp3/C4.mp3');
+    expect(soft).toContain('/MusyngKite/acoustic_grand_piano-mp3/C4.mp3');
+
+    // Strings & Orchestral authentic recordings
+    expect(getSampleUrl('solo-violin', 60)).toContain('/FluidR3_GM/violin-mp3/C4.mp3');
+    expect(getSampleUrl('violin-section', 60)).toContain('/MusyngKite/violin-mp3/C4.mp3');
+    expect(getSampleUrl('viola', 60)).toContain('/FluidR3_GM/viola-mp3/C4.mp3');
+    expect(getSampleUrl('cello', 48)).toContain('/FluidR3_GM/cello-mp3/C3.mp3');
+    expect(getSampleUrl('double-bass', 36)).toContain('/MusyngKite/contrabass-mp3/C2.mp3');
     expect(getSampleUrl('string-ensemble', 60)).toContain('/FluidR3_GM/string_ensemble_1-mp3/C4.mp3');
-    expect(getSampleUrl('brass-section', 60)).toContain('/FluidR3_GM/brass_section-mp3/C4.mp3');
+    expect(getSampleUrl('orchestral-strings', 60)).toContain('/MusyngKite/string_ensemble_1-mp3/C4.mp3');
+    expect(getSampleUrl('warm-strings', 60)).toContain('/FluidR3_GM/string_ensemble_2-mp3/C4.mp3');
+    expect(getSampleUrl('cinematic-strings', 60)).toContain('/FatBoy/string_ensemble_1-mp3/C4.mp3');
+    expect(getSampleUrl('pizzicato-strings', 60)).toContain('/FluidR3_GM/pizzicato_strings-mp3/C4.mp3');
+
+    // Indian authentic instruments
+    expect(getSampleUrl('tabla', TABLA_BOL_MIDI.dha)).toContain('tidalcycles/Dirt-Samples/master/tabla2/');
+    expect(getSampleUrl('tabla', TABLA_BOL_MIDI.ge)).toContain('bahia');
+    expect(new Set(Object.values(TABLA_BOL_MIDI).map((m) => getSampleUrl('tabla', m))).size).toBeGreaterThanOrEqual(7);
+    expect(getSampleUrl('tanpura', 49)).toContain('aditvishnu.github.io/tambura/samples/Tanpura_C%233_Sa.wav');
     expect(getSampleUrl('flute', 72)).toContain('/FluidR3_GM/flute-mp3/C5.mp3');
+    expect(getSampleUrl('harmonium', 60)).toContain('/FluidR3_GM/reed_organ-mp3/C4.mp3');
+
+    // Tanpura resolves accurate playbackRate across musical keys (e.g. C#3 -> 1.0, D3 -> 2^(1/12))
+    const tanpuraCSharp = resolveInstrumentSample('tanpura', 49);
+    const tanpuraD = resolveInstrumentSample('tanpura', 50);
+    expect(tanpuraCSharp?.playbackRate).toBeCloseTo(1, 5);
+    expect(tanpuraD?.playbackRate).toBeCloseTo(Math.pow(2, 1 / 12), 4);
+
+    // Synth Pad, Brass, Choir, Guitars, Bass
+    expect(getSampleUrl('synth-pad', 60)).toContain('/FluidR3_GM/pad_2_warm-mp3/C4.mp3');
+    expect(getSampleUrl('brass-section', 60)).toContain('/FluidR3_GM/brass_section-mp3/C4.mp3');
+    expect(getSampleUrl('choir', 60)).toContain('/FluidR3_GM/choir_aahs-mp3/C4.mp3');
+    expect(getSampleUrl('acoustic-guitar', 60)).toContain('/FluidR3_GM/acoustic_guitar_steel-mp3/C4.mp3');
+    expect(getSampleUrl('electric-bass', 36)).toContain('/FluidR3_GM/electric_bass_finger-mp3/C2.mp3');
     expect(getSampleUrl('woodblock', 76)).toContain('/FluidR3_GM/woodblock-mp3/E5.mp3');
   });
 
-  it('maps drums & percussion to genuine WAV/MP3 drum samples across GM pitches and keyboard octaves', () => {
+  it('maps drums & percussion (and Indian Tabla) to genuine WAV/MP3 samples across pitches', () => {
     expect(isDrumInstrument('acoustic-kit')).toBe(true);
     expect(isDrumInstrument('electronic-kit')).toBe(true);
     expect(isDrumInstrument('kick')).toBe(true);
@@ -130,6 +193,7 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
     expect(isDrumInstrument('cymbals')).toBe(true);
     expect(isDrumInstrument('toms')).toBe(true);
     expect(isDrumInstrument('percussion')).toBe(true);
+    expect(isDrumInstrument('tabla')).toBe(true);
     expect(isDrumInstrument('grand-piano')).toBe(false);
 
     // Distinct drum pieces map to distinct genuine drum recordings

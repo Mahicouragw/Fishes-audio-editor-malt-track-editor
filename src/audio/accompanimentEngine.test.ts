@@ -199,4 +199,123 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
     }
     expect(silentPeak).toBe(0);
   });
+
+  it('fixes the piano accompaniment "tong" bug: plays continuous sustained multi-note piano chords across every bar without premature cutoff', async () => {
+    // Use realistic 2.5s sustained samples to verify piano chords ring smoothly across beats
+    const createLongBuffer = (channels: number, length: number, sr: number): AudioBuffer => {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate: sr,
+        duration: length / sr,
+        getChannelData: (c: number) => data[c],
+        copyToChannel: (src: Float32Array, c: number) => data[c].set(src),
+      } as unknown as AudioBuffer;
+    };
+
+    const ctx = {
+      state: 'running' as AudioContextState,
+      currentTime: 0,
+      sampleRate: 44100,
+      destination: {} as AudioNode,
+      resume: vi.fn(async () => {}),
+      createBuffer: createLongBuffer,
+      createGain: vi.fn(() => ({
+        gain: { value: 1, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), linearRampToValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+      createDynamicsCompressor: vi.fn(() => ({
+        threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+        connect: vi.fn(), disconnect: vi.fn(),
+      })),
+      createBufferSource: vi.fn(() => ({
+        buffer: null, playbackRate: { value: 1 }, onended: null, start: vi.fn(), stop: vi.fn(), connect: vi.fn(), disconnect: vi.fn(),
+      })),
+      decodeAudioData: vi.fn(async (buf: ArrayBuffer) => {
+        const wav = decodeWav(buf);
+        const ab = createLongBuffer(wav.channels.length, wav.length, wav.sampleRate);
+        wav.channels.forEach((ch, idx) => ab.getChannelData(idx).set(ch));
+        return ab;
+      }),
+    } as unknown as AudioContext;
+
+    const longWav = makeWavBytes(0.18, 44100 * 2, 44100);
+    const fetchFn = vi.fn(async () => new Response(longWav.slice(0), { status: 200 })) as unknown as typeof fetch;
+    const engine = new InstrumentEngine({ contextFactory: () => ctx, fetchFn });
+    const accomp = new AccompanimentEngine(engine);
+
+    // Verify key-aware C# Minor detection
+    const cSharpMinor = detectChord([49], true, { key: 'C#', scale: 'minor' })!;
+    expect(cSharpMinor.rootName).toBe('C#');
+    expect(cSharpMinor.type).toBe('minor');
+    expect(cSharpMinor.name).toBe('C# Minor');
+
+    // Piano-only mix so we verify sustained piano chords exclusively (no drums/strings masking)
+    accomp.setStyle('piano-ballad');
+    accomp.setSection('mainA');
+    accomp.setTempo(72);
+    accomp.setVolumes({ drums: 0, bass: 0, guitar: 0, strings: 0, brass: 0, organ: 0, percussion: 0, piano: 0.9 });
+
+    // Beat 1 must trigger a full multi-note sustained chord (not a single 0.8s "tong")
+    const step0 = getPattern('piano-ballad', 'mainA')[0];
+    const stepEvents = accomp.buildStepEvents(step0, cSharpMinor, 0);
+    const pianoEvents = stepEvents.filter((e) => e.instrumentId === 'grand-piano');
+    expect(pianoEvents.length).toBeGreaterThanOrEqual(3);
+    for (const ev of pianoEvents) {
+      expect(ev.duration).toBeGreaterThanOrEqual(1.15);
+      expect(ev.releaseSec).toBeGreaterThanOrEqual(0.2);
+    }
+
+    // Render 4 seconds (~1.2 bars at 72 BPM) and verify continuous non-silent sustained energy in every 0.5s window
+    const rendered = await accomp.renderToAudioData(4.0, [{ time: 0, chord: cSharpMinor, style: 'piano-ballad', section: 'mainA' }], 44100);
+    for (let sec = 0.2; sec < 3.6; sec += 0.5) {
+      const idx = Math.floor(sec * 44100);
+      expect(Math.abs(rendered.channels[0][idx]), `Expected sustained piano sound at ${sec.toFixed(1)}s (no "tong" dropoff)`).toBeGreaterThan(0.02);
+    }
+  });
+
+  it('plays authentic 16-beat rhythmic Indian Classical Tabla (Teental) and continuous Tanpura drone', async () => {
+    const { engine, requestedUrls } = createHarnessWithAllSamples();
+    const accomp = new AccompanimentEngine(engine);
+    const cSharpMinor = detectChord([49], true, { key: 'C#', scale: 'minor' })!;
+
+    accomp.setStyle('indian-classical');
+    accomp.setSection('mainA');
+    accomp.setTempo(90);
+
+    // Every step in the 16-beat Teental bar must produce authentic Tabla rhythmic bols (never a single "tong")
+    const pattern = getPattern('indian-classical', 'mainA');
+    const tablaMidis = new Set<number>();
+    let tablaStepCount = 0;
+    for (let s = 0; s < 16; s++) {
+      const evs = accomp.buildStepEvents(pattern[s], cSharpMinor, s * 0.16);
+      const hits = evs.filter((e) => e.instrumentId === 'tabla');
+      if (hits.length > 0) tablaStepCount++;
+      for (const h of hits) {
+        tablaMidis.add(h.midi);
+        // One-shot Tabla strokes must NOT carry an artificial short duration cap
+        expect(h.duration).toBeUndefined();
+      }
+    }
+    expect(tablaStepCount).toBe(16);
+    expect(tablaMidis.size).toBeGreaterThanOrEqual(6);
+
+    // Offline render pulls real Tabla & Tanpura recordings
+    const rendered = await accomp.renderToAudioData(
+      2.0,
+      [{ time: 0, chord: cSharpMinor, style: 'indian-classical', section: 'mainA' }],
+      44100,
+    );
+    expect(requestedUrls.some((u) => u.includes('tidalcycles/Dirt-Samples/master/tabla2/'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('aditvishnu.github.io/tambura/samples/'))).toBe(true);
+
+    let peak = 0;
+    for (let i = 0; i < rendered.length; i++) {
+      peak = Math.max(peak, Math.abs(rendered.channels[0][i]));
+    }
+    expect(peak).toBeGreaterThan(0.1);
+    expect(peak).toBeLessThanOrEqual(0.95);
+  });
 });

@@ -1,0 +1,224 @@
+/**
+ * Non-destructive Background Playback Monitor with Automatic Recording Ducking.
+ *
+ * Used during Voice Recording (`RecordPanel`) and Instrument Recording (`InstrumentStudio`)
+ * so previously recorded tracks play automatically in sync at ~38% ducked monitoring volume
+ * (live-adjustable by the user) without EVER modifying `track.volume` in the project.
+ * When recording stops, monitoring stops cleanly and every track keeps its original volume.
+ */
+import type { AudioData, Clip, Project, Track } from '../types';
+import { clamp } from '../types';
+import { prepareClipData, harmonyClipFactor } from './mixdown';
+import { audioDataToAudioBuffer } from './decode';
+import { PlaybackEngine, type ScheduledClip } from './engine';
+
+/** Default background ducking level during recording (38%, right inside the 35–40% target). */
+export const DEFAULT_RECORDING_DUCK_LEVEL = 0.38;
+
+export interface BackgroundMonitorOptions {
+  /** Timeline offset (seconds) where recording begins. Default 0. */
+  startAt?: number;
+  /** Ducking monitor gain multiplier (0..1). Defaults to 0.38 (38%). */
+  duckLevel?: number;
+  /** Optional track ID to exclude from background monitoring (e.g., if replacing a take). */
+  excludeTrackId?: string;
+  /** Optional override for clip renderer (defaults to `prepareClipData`). */
+  prepareClip?: (track: Track, clip: Clip) => Promise<AudioData>;
+  /** Optional AudioContext factory (for tests). */
+  contextFactory?: () => AudioContext;
+  /** Optional PlaybackEngine factory (for tests). */
+  engineFactory?: () => PlaybackEngine;
+}
+
+export interface BackgroundMonitorStartResult {
+  started: boolean;
+  trackCount: number;
+  clipCount: number;
+  duration: number;
+  /** Snapshot of original track volumes BEFORE monitoring began (proves zero mutation). */
+  originalTrackVolumes: Record<string, number>;
+  /** Effective monitor gain currently applied during recording. */
+  appliedMonitorGain: number;
+}
+
+/**
+ * Pure helper: computes which tracks and clips should play in the background
+ * (respecting mute/solo, non-empty clips, and optional excluded track).
+ */
+export function collectAudibleBackgroundClips(
+  project: Project,
+  excludeTrackId?: string,
+): Array<{ track: Track; clip: Clip; effectiveGain: number }> {
+  const hasSolo = project.tracks.some((t) => t.solo);
+  const items: Array<{ track: Track; clip: Clip; effectiveGain: number }> = [];
+  for (const track of project.tracks) {
+    if (excludeTrackId && track.id === excludeTrackId) continue;
+    if (track.muted) continue;
+    if (hasSolo && !track.solo) continue;
+    if (!track.clips.length) continue;
+    for (const clip of track.clips) {
+      const effectiveGain = track.volume * clip.gain * harmonyClipFactor(track, clip, project.harmonies);
+      if (effectiveGain <= 0) continue;
+      items.push({ track, clip, effectiveGain });
+    }
+  }
+  return items;
+}
+
+export class BackgroundPlaybackMonitor {
+  private engine: PlaybackEngine | null = null;
+  private decodeCtx: AudioContext | null = null;
+  private active = false;
+  private monitorLevel = DEFAULT_RECORDING_DUCK_LEVEL;
+  private originalVolumes: Record<string, number> = {};
+  private readonly contextFactory: () => AudioContext;
+  private readonly engineFactory: () => PlaybackEngine;
+  private readonly prepareClipFn: (track: Track, clip: Clip) => Promise<AudioData>;
+
+  constructor(options: Pick<BackgroundMonitorOptions, 'contextFactory' | 'engineFactory' | 'prepareClip'> = {}) {
+    this.contextFactory = options.contextFactory ?? (() => new AudioContext());
+    this.engineFactory = options.engineFactory ?? (() => new PlaybackEngine(this.contextFactory));
+    this.prepareClipFn = options.prepareClip ?? ((track, clip) => prepareClipData(track, clip));
+  }
+
+  /** Returns the current live monitoring level (0..1, default 0.38 = 38%). */
+  getMonitorLevel(): number {
+    return this.monitorLevel;
+  }
+
+  /** Live-adjusts background playback volume during recording without touching project tracks. */
+  setMonitorLevel(level: number): void {
+    this.monitorLevel = clamp(level, 0, 1);
+    if (this.engine) {
+      this.engine.setVolume(this.monitorLevel);
+    }
+  }
+
+  isActive(): boolean {
+    return this.active;
+  }
+
+  /** Snapshot of original track volumes recorded when monitoring started. */
+  getOriginalTrackVolumes(): Record<string, number> {
+    return { ...this.originalVolumes };
+  }
+
+  /**
+   * Starts synchronized, ducked background playback of all audible existing tracks.
+   * Never mutates `project` or any `track.volume`.
+   */
+  async start(
+    project: Project,
+    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId'> = {},
+  ): Promise<BackgroundMonitorStartResult> {
+    this.stop();
+
+    const startAt = Math.max(0, options.startAt ?? 0);
+    const duckLevel = clamp(options.duckLevel ?? this.monitorLevel, 0, 1);
+    this.monitorLevel = duckLevel;
+
+    // Record immutable snapshot of original track volumes
+    const originalTrackVolumes: Record<string, number> = {};
+    for (const t of project.tracks) {
+      originalTrackVolumes[t.id] = t.volume;
+    }
+    this.originalVolumes = originalTrackVolumes;
+
+    const audible = collectAudibleBackgroundClips(project, options.excludeTrackId);
+    if (audible.length === 0) {
+      return {
+        started: false,
+        trackCount: 0,
+        clipCount: 0,
+        duration: 0,
+        originalTrackVolumes,
+        appliedMonitorGain: duckLevel,
+      };
+    }
+
+    if (!this.decodeCtx || this.decodeCtx.state === 'closed') {
+      this.decodeCtx = this.contextFactory();
+    }
+
+    const scheduled: ScheduledClip[] = [];
+    const trackIds = new Set<string>();
+    let maxEnd = 0;
+
+    for (const item of audible) {
+      try {
+        const data = await this.prepareClipFn(item.track, item.clip);
+        const buffer = await audioDataToAudioBuffer(this.decodeCtx, data);
+        const playable = Math.max(0, Math.min(item.clip.duration, buffer.duration - item.clip.sourceStart));
+        if (playable <= 0.001) continue;
+        scheduled.push({
+          id: item.clip.id,
+          buffer,
+          start: item.clip.start,
+          sourceStart: item.clip.sourceStart,
+          duration: playable,
+          // Keep per-clip gain proportional to original track volume; ducking is applied non-destructively at monitor master!
+          gain: item.effectiveGain,
+        });
+        trackIds.add(item.track.id);
+        maxEnd = Math.max(maxEnd, item.clip.start + playable);
+      } catch {
+        // Skip unreadable clip cleanly rather than crashing recording
+      }
+    }
+
+    if (scheduled.length === 0 || maxEnd <= startAt + 0.005) {
+      return {
+        started: false,
+        trackCount: 0,
+        clipCount: 0,
+        duration: maxEnd,
+        originalTrackVolumes,
+        appliedMonitorGain: duckLevel,
+      };
+    }
+
+    if (!this.engine) {
+      this.engine = this.engineFactory();
+    }
+    // Apply 38% (or user-adjusted) ducking exclusively on the monitor master bus
+    this.engine.setVolume(duckLevel);
+    await this.engine.play(scheduled, startAt, maxEnd, {
+      onEnded: () => {
+        this.active = false;
+      },
+    });
+    this.active = true;
+
+    return {
+      started: true,
+      trackCount: trackIds.size,
+      clipCount: scheduled.length,
+      duration: maxEnd,
+      originalTrackVolumes,
+      appliedMonitorGain: duckLevel,
+    };
+  }
+
+  /** Stops background monitor playback cleanly. Project track volumes remain untouched at their originals. */
+  stop(): void {
+    if (this.engine) {
+      this.engine.stop();
+    }
+    this.active = false;
+  }
+
+  /** Full cleanup on component unmount. */
+  async dispose(): Promise<void> {
+    this.stop();
+    const eng = this.engine;
+    this.engine = null;
+    if (eng) {
+      await eng.dispose().catch(() => undefined);
+    }
+    const ctx = this.decodeCtx;
+    this.decodeCtx = null;
+    if (ctx && ctx.state !== 'closed') {
+      await ctx.close().catch(() => undefined);
+    }
+  }
+}

@@ -1,753 +1,959 @@
-import { useCallback, useRef, useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
-import { PlaybackEngine, type ScheduledClip } from '../audio/engine';
-import { audioDataToAudioBuffer } from '../audio/decode';
-import { prepareClipData, harmonyClipFactor } from '../audio/mixdown';
-import { instrumentEngine, type NoteEvent, type NoteHandle } from '../audio/instrumentEngine';
+import {
+  INSTRUMENT_CATEGORIES,
+  INSTRUMENT_STYLE_PRESETS,
+  getInstrument,
+  getInstrumentsByCategory,
+  type InstrumentCategory,
+  type InstrumentStylePreset,
+} from '../audio/instruments';
+import {
+  instrumentEngine,
+  SampleUnavailableError,
+  type NoteEvent,
+  type NoteHandle,
+} from '../audio/instrumentEngine';
+import {
+  accompanimentEngine,
+  type RecordedChordEvent,
+} from '../audio/accompanimentEngine';
+import {
+  DEFAULT_VOLUMES,
+  type DetectedChord,
+  type PartVolumes,
+  type ScaleContext,
+  type Section,
+  type StyleName,
+} from '../audio/arranger';
+import {
+  KEYS,
+  KEYBOARD_SCALES,
+  getScaleDef,
+  getScaleNoteNames,
+  type KeyboardScaleId,
+} from '../audio/scales';
+import {
+  BackgroundPlaybackMonitor,
+  collectAudibleBackgroundClips,
+  DEFAULT_RECORDING_DUCK_LEVEL,
+} from '../audio/backgroundMonitor';
+import type { MusicalKey } from '../types';
+import { formatTime } from '../types';
 import { InstrumentKeyboard } from './InstrumentKeyboard';
 import { ArrangerKeyboard } from './ArrangerKeyboard';
 import { ArrangerControls } from './ArrangerControls';
-import { accompanimentEngine } from '../audio/accompanimentEngine';
-import {
-  KEYBOARD_INSTRUMENTS,
-  GUITAR_INSTRUMENTS,
-  BASS_INSTRUMENTS,
-  DRUM_INSTRUMENTS,
-  OTHER_INSTRUMENTS,
-  getInstrument,
-  instrumentTrackName,
-  isDrumInstrument,
-} from '../audio/instruments';
-import { DEFAULT_VOLUMES } from '../audio/arranger';
-import type { StyleName, Section, PartVolumes, DetectedChord } from '../audio/arranger';
+import './InstrumentStudio.css';
 
-type Category = 'instruments' | 'bass' | 'drums' | 'other';
-type InstrumentsSub = 'keyboard' | 'guitar' | null;
-
-interface ActiveRecordingSession {
-  startTime: number;
-  velocity: number;
-  instrumentId: string;
+interface OctaveRangePreset {
+  id: string;
+  label: string;
+  startOctave: number;
+  octaveCount: number;
 }
 
-export function InstrumentStudio({ store }: { store: ProjectStore }) {
-  const [category, setCategory] = useState<Category | null>(null);
-  const [instrumentsSub, setInstrumentsSub] = useState<InstrumentsSub>(null);
-  const [selectedInstrument, setSelectedInstrument] = useState<string | null>(null);
-  const [octave, setOctave] = useState(4);
-  const [isRecording, setIsRecording] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isPlayingBack, setIsPlayingBack] = useState(false);
-  const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
-  const [recordTime, setRecordTime] = useState(0);
-  const [volume, setVolume] = useState(0.85);
-  const [sampleError, setSampleError] = useState<string | null>(null);
+const OCTAVE_RANGE_PRESETS: OctaveRangePreset[] = [
+  { id: '2-4', label: '2–4', startOctave: 2, octaveCount: 2 },
+  { id: '3-5', label: '3–5', startOctave: 3, octaveCount: 2 },
+  { id: '4-6', label: '4–6', startOctave: 4, octaveCount: 2 },
+  { id: '2-6', label: '2–6', startOctave: 2, octaveCount: 4 },
+];
 
-  // Professional Arranger state
+export function InstrumentStudio({
+  store,
+  onBack,
+}: {
+  store: ProjectStore;
+  onBack?: () => void;
+}) {
+  // Instrument selection & collapsible panels
+  const [selectedCategory, setSelectedCategory] = useState<InstrumentCategory>('keyboard');
+  const [selectedInstId, setSelectedInstId] = useState<string>('grand-piano');
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [showInstrumentPicker, setShowInstrumentPicker] = useState(true);
+  const [showKeyScalePanel, setShowKeyScalePanel] = useState(false);
+  const [showArrangerDrawer, setShowArrangerDrawer] = useState(false);
+
+  // Key & Scale (compact collapsible panel)
+  const [musicalKey, setMusicalKey] = useState<MusicalKey>('C');
+  const [musicalScale, setMusicalScale] = useState<KeyboardScaleId>('major');
+
+  // Piano keyboard range (Octaves 2–6) & play controls
+  const [startOctave, setStartOctave] = useState<number>(3);
+  const [octaveCount, setOctaveCount] = useState<number>(2);
+  const [sustain, setSustain] = useState(false);
+  const [instVolume, setInstVolume] = useState(0.85);
+  const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
+
+  // Arranger mode state
   const [arrangerMode, setArrangerMode] = useState(false);
   const [style, setStyle] = useState<StyleName>('worship');
   const [section, setSection] = useState<Section>('mainA');
-  const [tempo, setTempo] = useState(80);
+  const [tempo, setTempo] = useState(78);
   const [timeSig, setTimeSig] = useState('4/4');
   const [transpose, setTranspose] = useState(0);
-  const [accompVolume, setAccompVolume] = useState(0.9);
-  const [splitPoint, setSplitPoint] = useState(60);
-  const [singleFingerMode, setSingleFingerMode] = useState(true);
+  const [accompVolume, setAccompVolume] = useState(0.85);
+  const [splitPoint, setSplitPoint] = useState(60); // C4
+  const [singleFinger, setSingleFinger] = useState(true);
   const [metronome, setMetronome] = useState(false);
-  const [partVolumes, setPartVolumes] = useState<PartVolumes>(DEFAULT_VOLUMES);
+  const [partVolumes, setPartVolumes] = useState<PartVolumes>({ ...DEFAULT_VOLUMES });
   const [currentChord, setCurrentChord] = useState<DetectedChord | null>(null);
   const [accompPlaying, setAccompPlaying] = useState(false);
 
-  const eventsRef = useRef<NoteEvent[]>([]);
-  const noteSessionsRef = useRef<Map<number, ActiveRecordingSession>>(new Map());
-  const liveHandlesRef = useRef<Map<number, { handle: NoteHandle; instrumentId: string }>>(new Map());
-  const isRecordingRef = useRef(false);
-  const recordingStartRef = useRef<number>(0);
-  const engineRef = useRef<PlaybackEngine | null>(null);
-  const bgAudioCtxRef = useRef<AudioContext | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Recording & background monitor (auto-ducked to 38%, non-destructive)
+  const [playBacking, setPlayBacking] = useState(true);
+  const [backingMonitorLevel, setBackingMonitorLevel] = useState(DEFAULT_RECORDING_DUCK_LEVEL);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [recordElapsed, setRecordElapsed] = useState(0);
+  const [loadingSamples, setLoadingSamples] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
 
-  const selectedInstDef = selectedInstrument ? getInstrument(selectedInstrument) : null;
-  const visibleOctaves = arrangerMode ? 3 : 2;
-  const maxPlayableMidi = selectedInstDef?.maxMidi ?? 108;
-  // Highest startOctave whose visible keys [(startOctave+1)*12 .. (startOctave+1+visibleOctaves)*12 - 1]
-  // stay within the selected instrument's verified audible sample range.
-  const maxOctave = Math.max(
-    1,
-    Math.min(arrangerMode ? 5 : 6, Math.floor((maxPlayableMidi + 1) / 12) - 1 - visibleOctaves),
+  // Refs for voice isolation, exact recording capture, and background monitor
+  const activeHandlesRef = useRef<Map<number, NoteHandle[]>>(new Map());
+  const recordingRef = useRef(false);
+  const recordStartMsRef = useRef(0);
+  const recordedNotesRef = useRef<NoteEvent[]>([]);
+  const openRecNotesRef = useRef<Map<number, { startTime: number; velocity: number }>>(new Map());
+  const recordedChordsRef = useRef<RecordedChordEvent[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bgMonitorRef = useRef<BackgroundPlaybackMonitor | null>(null);
+
+  const selectedInstrument = useMemo(
+    () => getInstrument(selectedInstId) ?? getInstrument('grand-piano')!,
+    [selectedInstId],
   );
 
-  // Keep octave inside the selected instrument's verified audible sample range
-  useEffect(() => {
-    setOctave((o) => Math.min(o, maxOctave));
-  }, [maxOctave]);
+  const categoryInstruments = useMemo(
+    () => getInstrumentsByCategory(selectedCategory),
+    [selectedCategory],
+  );
 
-  const getEngine = useCallback(() => {
-    if (!engineRef.current) engineRef.current = new PlaybackEngine();
-    return engineRef.current;
+  const scaleContext = useMemo<ScaleContext>(
+    () => ({ key: musicalKey, scale: musicalScale }),
+    [musicalKey, musicalScale],
+  );
+
+  const scaleDef = useMemo(() => getScaleDef(musicalScale), [musicalScale]);
+  const scaleNoteNames = useMemo(
+    () => getScaleNoteNames(musicalKey, musicalScale),
+    [musicalKey, musicalScale],
+  );
+
+  const backingTrackCount = useMemo(() => {
+    const items = collectAudibleBackgroundClips(store.project);
+    return new Set(items.map((i) => i.track.id)).size;
+  }, [store.project]);
+
+  const getMonitor = useCallback(() => {
+    if (!bgMonitorRef.current) bgMonitorRef.current = new BackgroundPlaybackMonitor();
+    return bgMonitorRef.current;
   }, []);
 
-  const getBgAudioContext = useCallback((): AudioContext => {
-    if (!bgAudioCtxRef.current || bgAudioCtxRef.current.state === 'closed') {
-      bgAudioCtxRef.current = new AudioContext();
-    }
-    return bgAudioCtxRef.current;
-  }, []);
-
-  // Wire accompaniment sample errors to the UI alert banner
+  // Keep InstrumentEngine master volume synced
   useEffect(() => {
+    instrumentEngine.setMasterVolume(instVolume);
+  }, [instVolume]);
+
+  // Keep AccompanimentEngine parameters synced
+  useEffect(() => {
+    accompanimentEngine.setStyle(style);
+    accompanimentEngine.setTempo(tempo);
+    accompanimentEngine.setTranspose(transpose);
+    accompanimentEngine.setAccompanimentVolume(accompVolume);
+    accompanimentEngine.setSplitPoint(splitPoint);
+    accompanimentEngine.setMetronome(metronome);
+    accompanimentEngine.setVolumes(partVolumes);
     accompanimentEngine.setErrorHandler((err) => {
-      setSampleError(err.message);
-      store.announce(err.message);
+      setErrorMsg(err.message);
     });
     return () => {
       accompanimentEngine.setErrorHandler(null);
     };
-  }, [store]);
+  }, [style, tempo, transpose, accompVolume, splitPoint, metronome, partVolumes]);
+
+  // Preload visible keyboard octave samples cleanly when instrument or octave changes
+  useEffect(() => {
+    let cancelled = false;
+    const minMidi = (startOctave + 1) * 12;
+    const maxMidi = Math.min(96, minMidi + octaveCount * 12);
+    const toPreload: number[] = [];
+    for (let m = minMidi; m <= maxMidi; m += 2) toPreload.push(m);
+    setLoadingSamples(true);
+    instrumentEngine
+      .preloadNotes(selectedInstId, toPreload)
+      .then(() => {
+        if (!cancelled) setLoadingSamples(false);
+      })
+      .catch(() => {
+        // Real per-note errors still surface clearly when the user plays a key
+        if (!cancelled) setLoadingSamples(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedInstId, startOctave, octaveCount]);
 
   // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      accompanimentEngine.stop();
-      instrumentEngine.stopAll();
-      liveHandlesRef.current.clear();
-      void engineRef.current?.dispose().catch(() => undefined);
-      void bgAudioCtxRef.current?.close().catch(() => undefined);
-      bgAudioCtxRef.current = null;
-    };
+  useEffect(() => () => {
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    accompanimentEngine.stop();
+    instrumentEngine.stopAll();
+    if (bgMonitorRef.current) void bgMonitorRef.current.dispose().catch(() => undefined);
   }, []);
 
-  const selectInstrument = useCallback((id: string) => {
-    // Stop any live notes from the previously selected instrument cleanly
-    instrumentEngine.stopChannel('live');
-    liveHandlesRef.current.clear();
-    setActiveNotes(new Set());
-    setSampleError(null);
-    setSelectedInstrument(id);
+  const reportError = useCallback((err: unknown) => {
+    if (err instanceof SampleUnavailableError) {
+      setErrorMsg(err.message);
+    } else if (err instanceof Error) {
+      setErrorMsg(err.message);
+    } else {
+      setErrorMsg(String(err));
+    }
   }, []);
 
-  const triggerLiveNoteOn = useCallback(
-    async (midi: number, velocity: number) => {
+  // Core polyphonic note-on handler (shared by Standard keyboard, Arranger right hand, AND Arranger left hand!)
+  const playLiveNote = useCallback(
+    (midi: number, velocity: number) => {
+      setErrorMsg('');
+      const instId = selectedInstId;
+
       setActiveNotes((prev) => {
         const next = new Set(prev);
         next.add(midi);
         return next;
       });
 
-      const instId = selectedInstrument;
-      if (isRecordingRef.current && instId) {
-        const elapsed = Math.max(0, (performance.now() - recordingStartRef.current) / 1000);
-        noteSessionsRef.current.set(midi, {
-          startTime: elapsed,
-          velocity,
-          instrumentId: instId,
+      if (recordingRef.current) {
+        const startTime = Math.max(0, (performance.now() - recordStartMsRef.current) / 1000);
+        openRecNotesRef.current.set(midi, { startTime, velocity });
+      }
+
+      instrumentEngine
+        .playNote(midi, velocity, instId, { channel: 'live' })
+        .then((handle) => {
+          const list = activeHandlesRef.current.get(midi) ?? [];
+          list.push(handle);
+          activeHandlesRef.current.set(midi, list);
+        })
+        .catch((err) => {
+          reportError(err);
+        });
+    },
+    [selectedInstId, reportError],
+  );
+
+  // Core polyphonic note-off handler — stops ONLY the released pitch without cutting off other notes!
+  const stopLiveNote = useCallback((midi: number) => {
+    setActiveNotes((prev) => {
+      if (!prev.has(midi)) return prev;
+      const next = new Set(prev);
+      next.delete(midi);
+      return next;
+    });
+
+    const handles = activeHandlesRef.current.get(midi);
+    if (handles && handles.length > 0) {
+      activeHandlesRef.current.delete(midi);
+      for (const h of handles) h.stop();
+    } else {
+      instrumentEngine.stopNote(midi, selectedInstId, 'live');
+    }
+
+    if (recordingRef.current) {
+      const open = openRecNotesRef.current.get(midi);
+      if (open) {
+        openRecNotesRef.current.delete(midi);
+        const nowSec = Math.max(0, (performance.now() - recordStartMsRef.current) / 1000);
+        const duration = Math.max(0.08, nowSec - open.startTime);
+        recordedNotesRef.current.push({
+          midi,
+          velocity: open.velocity,
+          startTime: open.startTime,
+          duration,
         });
       }
+    }
+  }, [selectedInstId]);
 
-      if (instId) {
-        try {
-          const handle = await instrumentEngine.playNote(midi, velocity, instId, { channel: 'live' });
-          liveHandlesRef.current.set(midi, { handle, instrumentId: instId });
-          setSampleError(null);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          setSampleError(msg);
-          store.announce(msg);
-        }
-      }
-    },
-    [selectedInstrument, store],
-  );
+  // Arranger left-hand chord detection handler (fires alongside playLiveNote so left-hand ALWAYS sounds!)
+  const handleLeftChord = useCallback((chord: DetectedChord | null) => {
+    if (!chord) return;
+    setCurrentChord(chord);
+    accompanimentEngine.setChord(chord);
+    if (recordingRef.current) {
+      const t = Math.max(0, (performance.now() - recordStartMsRef.current) / 1000);
+      recordedChordsRef.current.push({ time: t, chord, section, style });
+    }
+    if (arrangerMode && !accompanimentEngine.isActive()) {
+      accompanimentEngine.start();
+      setAccompPlaying(true);
+    }
+  }, [arrangerMode, section, style]);
 
-  const triggerLiveNoteOff = useCallback(
-    (midi: number) => {
-      setActiveNotes((prev) => {
-        if (!prev.has(midi)) return prev;
-        const next = new Set(prev);
-        next.delete(midi);
-        return next;
-      });
+  const handleSelectInstrument = useCallback((instId: string) => {
+    const inst = getInstrument(instId);
+    if (!inst) return;
+    setErrorMsg('');
+    setSelectedInstId(inst.id);
+    setSelectedCategory(inst.category);
+    setActivePresetId(null);
+    store.announce(`Selected ${inst.name}`);
+  }, [store]);
 
-      const activeEntry = liveHandlesRef.current.get(midi);
-      liveHandlesRef.current.delete(midi);
+  const handleApplyStylePreset = useCallback((preset: InstrumentStylePreset) => {
+    const inst = getInstrument(preset.instrumentId);
+    setErrorMsg('');
+    setActivePresetId(preset.id);
+    if (inst) {
+      setSelectedInstId(inst.id);
+      setSelectedCategory(inst.category);
+    }
+    setStyle(preset.arrangerStyle as StyleName);
+    setTempo(preset.tempo);
+    accompanimentEngine.setStyle(preset.arrangerStyle as StyleName);
+    accompanimentEngine.setTempo(preset.tempo);
+    setStatusMsg(`${preset.name} preset: ${inst?.name ?? preset.instrumentId} · ${preset.tempo} BPM`);
+    store.announce(`Applied ${preset.name} style preset with ${inst?.name ?? preset.instrumentId}`);
+  }, [store]);
 
-      const instId = activeEntry?.instrumentId ?? selectedInstrument;
-      if (activeEntry) {
-        // Let one-shot drum/percussion samples decay naturally on key-up (stopAll still stops them)
-        if (!isDrumInstrument(activeEntry.instrumentId)) {
-          activeEntry.handle.stop();
-        }
-      } else if (instId && !isDrumInstrument(instId)) {
-        // Key released before async sample load finished — cancel pending live voice for this instrument only
-        instrumentEngine.stopNote(midi, instId, 'live');
-      }
+  const handleKeyChange = useCallback((key: MusicalKey) => {
+    setMusicalKey(key);
+    store.announce(`Key set to ${key} ${scaleDef.name}`);
+  }, [scaleDef.name, store]);
 
-      if (isRecordingRef.current) {
-        const session = noteSessionsRef.current.get(midi);
-        if (session) {
-          const elapsed = Math.max(0, (performance.now() - recordingStartRef.current) / 1000);
-          const duration = Math.max(0.08, elapsed - session.startTime);
-          eventsRef.current.push({
-            midi,
-            velocity: session.velocity,
-            startTime: session.startTime,
-            duration: isDrumInstrument(session.instrumentId) ? undefined : duration,
-            instrumentId: session.instrumentId,
-          });
-          noteSessionsRef.current.delete(midi);
-        }
-      }
-    },
-    [selectedInstrument],
-  );
+  const handleScaleChange = useCallback((scaleId: KeyboardScaleId) => {
+    setMusicalScale(scaleId);
+    const def = getScaleDef(scaleId);
+    store.announce(`Scale set to ${musicalKey} ${def.name}`);
+  }, [musicalKey, store]);
 
-  const handleNoteOn = triggerLiveNoteOn;
-  const handleNoteOff = triggerLiveNoteOff;
+  const handleOctaveShift = useCallback((delta: number) => {
+    setStartOctave((prev) => {
+      const maxStart = Math.max(2, 6 - octaveCount);
+      return Math.max(2, Math.min(maxStart, prev + delta));
+    });
+  }, [octaveCount]);
 
-  // Arranger handlers
-  const handleLeftChord = useCallback(
-    (chord: DetectedChord | null) => {
-      setCurrentChord(chord);
-      if (chord) {
-        accompanimentEngine.setChord(chord);
-        instrumentEngine.setMasterVolume(volume);
-      }
-    },
-    [volume],
-  );
+  const handleOctaveRangePreset = useCallback((preset: OctaveRangePreset) => {
+    setStartOctave(preset.startOctave);
+    setOctaveCount(preset.octaveCount);
+    store.announce(`Keyboard range set to Octaves ${preset.label}`);
+  }, [store]);
 
-  const handleRightNoteOn = triggerLiveNoteOn;
-  const handleRightNoteOff = triggerLiveNoteOff;
-
-  const handleArrangerStart = useCallback(() => {
-    setSampleError(null);
-    accompanimentEngine.setStyle(style);
-    accompanimentEngine.setTempo(tempo);
-    accompanimentEngine.setAccompanimentVolume(accompVolume);
-    accompanimentEngine.setSplitPoint(splitPoint);
-    accompanimentEngine.setMetronome(metronome);
-    accompanimentEngine.setTranspose(transpose);
-    accompanimentEngine.setVolumes(partVolumes);
-    accompanimentEngine.setSection(section);
-    accompanimentEngine.start();
-    setAccompPlaying(true);
-    store.announce(`Accompaniment started: ${style} ${section} at ${tempo} BPM`);
-  }, [style, section, tempo, accompVolume, splitPoint, metronome, transpose, partVolumes, store]);
-
-  const handleArrangerStop = useCallback(() => {
-    accompanimentEngine.stop();
-    setAccompPlaying(false);
+  const handleBackingMonitorVolume = useCallback((val: number) => {
+    setBackingMonitorLevel(val);
+    bgMonitorRef.current?.setMonitorLevel(val);
   }, []);
 
-  const startPlayback = useCallback(async () => {
-    const project = store.project;
-    if (!project.tracks.length) return;
+  const toggleArrangerMode = useCallback(() => {
+    const next = !arrangerMode;
+    setArrangerMode(next);
+    if (!next) {
+      accompanimentEngine.stop();
+      setAccompPlaying(false);
+      setShowArrangerDrawer(false);
+    } else if (startOctave > 3) {
+      // Ensure left-hand bass octave is visible when switching into split Arranger mode
+      setStartOctave(3);
+    }
+    store.announce(next ? 'Arranger mode enabled — left hand plays notes and detects chords' : 'Standard piano mode enabled');
+  }, [arrangerMode, startOctave, store]);
 
-    const hasSolo = project.tracks.some((t) => t.solo);
-    const clips: ScheduledClip[] = [];
-    let maxEnd = 0;
-    const ctx = getBgAudioContext();
+  const toggleAccompPlay = useCallback(() => {
+    if (accompanimentEngine.isActive()) {
+      accompanimentEngine.stop();
+      setAccompPlaying(false);
+    } else {
+      accompanimentEngine.start();
+      setAccompPlaying(true);
+    }
+  }, []);
 
-    for (const track of project.tracks) {
-      if (track.muted || (hasSolo && !track.solo)) continue;
-      for (const clip of track.clips) {
-        try {
-          const data = await prepareClipData(track, clip);
-          const buffer = await audioDataToAudioBuffer(ctx, data);
-          const playable = Math.max(0, Math.min(clip.duration, buffer.duration - clip.sourceStart));
-          if (playable <= 0) continue;
-          clips.push({
-            id: clip.id,
-            buffer,
-            start: clip.start,
-            sourceStart: clip.sourceStart,
-            duration: playable,
-            gain: track.volume * clip.gain * harmonyClipFactor(track, clip, project.harmonies),
-          });
-          maxEnd = Math.max(maxEnd, clip.start + playable);
-        } catch {
-          // Skip missing/unreadable background clip without blocking recording
-        }
+  // Start synchronized recording with automatic 38% ducked background playback
+  const handleStartRecording = useCallback(async () => {
+    setErrorMsg('');
+    setStatusMsg('');
+    recordedNotesRef.current = [];
+    openRecNotesRef.current.clear();
+    recordedChordsRef.current = currentChord
+      ? [{ time: 0, chord: currentChord, section, style }]
+      : [];
+
+    // Start existing project tracks automatically at ducked monitor volume (38% default, never mutating track.volume)
+    let playingBackingCount = 0;
+    if (playBacking && backingTrackCount > 0) {
+      const res = await getMonitor().start(store.project, {
+        startAt: 0,
+        duckLevel: backingMonitorLevel,
+      });
+      if (res.started) {
+        playingBackingCount = res.trackCount;
       }
     }
 
-    if (!clips.length) return;
-    const engine = getEngine();
-    engine.setVolume(volume);
-    await engine.play(clips, 0, maxEnd, { onEnded: () => setIsPlayingBack(false) });
-    setIsPlayingBack(true);
-  }, [store.project, volume, getEngine, getBgAudioContext]);
-
-  const stopPlayback = useCallback(() => {
-    getEngine().stop();
-    setIsPlayingBack(false);
-  }, [getEngine]);
-
-  const startRecording = useCallback(async () => {
-    if (!selectedInstrument) {
-      alert('Select an instrument first (e.g., Instruments → Keyboard → Grand Piano)');
-      return;
-    }
-    setSampleError(null);
-    eventsRef.current = [];
-    noteSessionsRef.current.clear();
-
-    // Start playback of existing tracks (vocals + background) BEFORE locking recordingStartRef
-    // so captured instrument notes align cleanly with the existing vocal tracks.
-    await startPlayback();
-
-    recordingStartRef.current = performance.now();
-    isRecordingRef.current = true;
+    recordingRef.current = true;
+    recordStartMsRef.current = performance.now();
+    setRecordElapsed(0);
     setIsRecording(true);
-    setRecordTime(0);
 
-    if (arrangerMode && !accompPlaying) {
-      handleArrangerStart();
-    }
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    recordTimerRef.current = setInterval(() => {
+      setRecordElapsed((performance.now() - recordStartMsRef.current) / 1000);
+    }, 60);
 
-    timerRef.current = setInterval(() => {
-      setRecordTime((performance.now() - recordingStartRef.current) / 1000);
-    }, 100);
-
-    store.announce(
-      `Recording ${getInstrument(selectedInstrument)?.name}${arrangerMode ? ' with arranger accompaniment' : ''} — playing with existing tracks`,
+    setStatusMsg(
+      playingBackingCount > 0
+        ? `Recording ${selectedInstrument.name} · Backing ducked to ${Math.round(backingMonitorLevel * 100)}%`
+        : `Recording ${selectedInstrument.name}…`,
     );
-  }, [selectedInstrument, startPlayback, store, arrangerMode, accompPlaying, handleArrangerStart]);
+    store.announce(
+      playingBackingCount > 0
+        ? `Instrument recording started with ${playingBackingCount} background tracks ducked to ${Math.round(backingMonitorLevel * 100)} percent`
+        : `Instrument recording started for ${selectedInstrument.name}`,
+    );
+  }, [
+    backingMonitorLevel,
+    backingTrackCount,
+    currentChord,
+    getMonitor,
+    playBacking,
+    section,
+    selectedInstrument.name,
+    store,
+    style,
+  ]);
 
-  const stopRecording = useCallback(async () => {
-    isRecordingRef.current = false;
+  // Stop recording, stop ducked background monitor (restoring full original track volumes untouched),
+  // and render authentic recorded samples cleanly to track(s) without duplicates!
+  const handleStopRecording = useCallback(async () => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
     setIsRecording(false);
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
+
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
     }
 
-    const elapsed = Math.max(0, (performance.now() - recordingStartRef.current) / 1000);
+    // Stop ducked background playback immediately — existing tracks retain 100% original volumes
+    bgMonitorRef.current?.stop();
 
-    stopPlayback();
-    if (arrangerMode) accompanimentEngine.stop();
-    setAccompPlaying(false);
-    instrumentEngine.stopAll();
-    liveHandlesRef.current.clear();
-    setActiveNotes(new Set());
+    const totalElapsed = Math.max(0.6, (performance.now() - recordStartMsRef.current) / 1000);
 
-    // Flush any keys still held when Stop was clicked
-    for (const [midi, session] of noteSessionsRef.current.entries()) {
-      const duration = Math.max(0.08, elapsed - session.startTime);
-      eventsRef.current.push({
+    // Flush any keys still held down at stop
+    openRecNotesRef.current.forEach((open, midi) => {
+      const duration = Math.max(0.12, totalElapsed - open.startTime);
+      recordedNotesRef.current.push({
         midi,
-        velocity: session.velocity,
-        startTime: session.startTime,
-        duration: isDrumInstrument(session.instrumentId) ? undefined : duration,
-        instrumentId: session.instrumentId,
+        velocity: open.velocity,
+        startTime: open.startTime,
+        duration,
       });
+    });
+    openRecNotesRef.current.clear();
+
+    // Release active live voices & accompaniment cleanly
+    activeHandlesRef.current.forEach((list) => list.forEach((h) => h.stop()));
+    activeHandlesRef.current.clear();
+    setActiveNotes(new Set());
+    if (accompanimentEngine.isActive()) {
+      accompanimentEngine.stop();
+      setAccompPlaying(false);
     }
-    noteSessionsRef.current.clear();
 
-    const capturedEvents = [...eventsRef.current];
-    const hasMelody = capturedEvents.length > 0;
-    const accompanimentEvents = arrangerMode ? accompanimentEngine.getRecordedEvents() : [];
-    const chordForRender = accompanimentEvents
-      .filter((e): e is typeof e & { chord: DetectedChord } => Boolean(e.chord))
-      .map((e) => ({ time: e.time, chord: e.chord, section: e.section, style: e.style }));
-    const hasAccompaniment = arrangerMode && chordForRender.length > 0 && elapsed > 0.25;
+    const notes = [...recordedNotesRef.current].sort((a, b) => a.startTime - b.startTime);
+    const chords = [...recordedChordsRef.current].filter(
+      (c): c is RecordedChordEvent & { chord: DetectedChord } => c.chord !== null,
+    );
 
-    if (!hasMelody && !hasAccompaniment) {
-      alert('No notes recorded. Try again — press piano keys while recording.');
-      setRecordTime(0);
-      eventsRef.current = [];
+    if (notes.length === 0 && chords.length === 0) {
+      setStatusMsg('Recording stopped — no notes were played.');
+      store.announce('Recording stopped with no notes');
       return;
     }
-
-    const instId = selectedInstrument!;
-    const trackName = instrumentTrackName(instId);
-    const tailPad = isDrumInstrument(instId) ? 1.5 : 0.6;
-    const lastEventEnd = capturedEvents.reduce(
-      (max, e) => Math.max(max, e.startTime + (e.duration ?? 0.5)),
-      0,
-    );
-    const totalDuration = Math.max(elapsed, lastEventEnd) + tailPad;
 
     setIsSaving(true);
-    setSampleError(null);
-    try {
-      if (arrangerMode && hasAccompaniment) {
-        const melodyData = hasMelody
-          ? await instrumentEngine.renderToAudioData(capturedEvents, instId, totalDuration)
-          : null;
-        const accompData = await accompanimentEngine.renderToAudioData(totalDuration, chordForRender);
+    setStatusMsg(`Rendering authentic ${selectedInstrument.name} audio…`);
 
-        if (melodyData) {
-          const melodyTrackId = store.addTrack(`${trackName} Melody`);
-          await store.addClip(melodyTrackId, melodyData, `${trackName} Melody`, 0, { recording: true });
+    try {
+      const tailPad = 0.65;
+      const maxNoteEnd = notes.reduce((m, n) => Math.max(m, n.startTime + (n.duration ?? 0.5)), 0);
+      const renderDuration = Math.max(totalElapsed, maxNoteEnd) + tailPad;
+      const baseName = `${selectedInstrument.name} Track`;
+
+      if (arrangerMode && chords.length > 0) {
+        // Save Melody + Accompaniment as clean separate synchronized tracks (zero duplicate copies)
+        if (notes.length > 0) {
+          const melodyAudio = await instrumentEngine.renderToAudioData(
+            notes,
+            selectedInstrument.id,
+            renderDuration,
+            44100,
+          );
+          const melodyTrackId = store.addTrack(`${baseName} Melody`);
+          await store.importAudioData(melodyAudio, `${baseName} Melody take`, melodyTrackId, 0, {
+            recording: true,
+          });
         }
 
-        const accompTrackId = store.addTrack(`${trackName} Accompaniment (${style} ${section})`);
-        await store.addClip(
+        const accompAudio = await accompanimentEngine.renderToAudioData(
+          renderDuration,
+          chords.map((c) => ({
+            time: c.time,
+            chord: c.chord,
+            section: c.section,
+            style: c.style,
+          })),
+          44100,
+        );
+        const accompTrackId = store.addTrack(`${baseName} Accompaniment (${style} ${section})`);
+        await store.importAudioData(
+          accompAudio,
+          `${baseName} Accompaniment take`,
           accompTrackId,
-          accompData,
-          `${trackName} Accompaniment (${style} ${section})`,
           0,
           { recording: true },
         );
 
-        store.announce(
-          `Arranger performance saved: ${melodyData ? 'Melody + ' : ''}Accompaniment (${style} ${section}) — ${totalDuration.toFixed(1)}s using genuine recorded samples`,
-        );
+        setStatusMsg(`Saved ${baseName} (Melody & Accompaniment). Background tracks at full original volume.`);
+        store.announce(`Saved ${baseName} Melody and Accompaniment tracks`);
       } else {
-        const rendered = await instrumentEngine.renderToAudioData(capturedEvents, instId, totalDuration);
-        const trackId = store.addTrack(trackName);
-        await store.addClip(trackId, rendered, `${trackName} take`, 0, { recording: true });
-        store.announce(
-          `Saved ${trackName} — ${capturedEvents.length} notes, ${totalDuration.toFixed(1)}s — ready to play with all tracks`,
+        const audio = await instrumentEngine.renderToAudioData(
+          notes,
+          selectedInstrument.id,
+          renderDuration,
+          44100,
         );
+        const trackId = store.addTrack(baseName);
+        await store.importAudioData(audio, `${baseName} take`, trackId, 0, { recording: true });
+        setStatusMsg(`Saved ${baseName} (${notes.length} notes). Background tracks at full original volume.`);
+        store.announce(`Saved ${baseName} with ${notes.length} notes`);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setSampleError(msg);
-      store.announce(`Could not render instrument track: ${msg}`);
+      reportError(err);
+      setStatusMsg('');
     } finally {
       setIsSaving(false);
-      setRecordTime(0);
-      eventsRef.current = [];
     }
-  }, [arrangerMode, section, selectedInstrument, stopPlayback, store, style]);
+  }, [arrangerMode, reportError, section, selectedInstrument, store, style]);
 
-  const instrument = selectedInstrument ? getInstrument(selectedInstrument) : null;
+  const topVisibleOctave = startOctave + octaveCount;
 
   return (
-    <div className="instrument-studio" aria-label="Create Instrument Track Studio">
-      <h1>Create Instrument Track — Real Instrument Studio</h1>
-      <p className="hint">
-        Authentic recorded instrument samples (FluidR3_GM MIT/CC BY 3.0, MusyngKite &amp; FatBoy CC BY-SA 3.0, Pearl Master Studio CC BY 3.0, AVL Drumkits CC BY-SA, Roland TR-505 &amp; LinnDrum Public Domain, Philharmonia Percussion CC BY-SA 3.0). No oscillators or synthetic fallbacks. Samples cached for offline.
-      </p>
-
-      {sampleError && (
-        <div className="error" role="alert">
-          {sampleError}
-        </div>
-      )}
-
-      {!category && (
-        <div className="category-grid" role="list" aria-label="Instrument categories">
-          <button type="button" role="listitem" aria-label="Instruments category, contains Keyboard and Guitar" className="category-card btn btn-primary" onClick={() => setCategory('instruments')}>
-            <span>🎹 Instruments</span>
-            <small>Keyboard, Guitar</small>
-          </button>
-          <button type="button" role="listitem" aria-label="Bass category" className="category-card btn btn-primary" onClick={() => setCategory('bass')}>
-            <span>🎸 Bass</span>
-            <small>Electric, Acoustic, Slap, Synth</small>
-          </button>
-          <button type="button" role="listitem" aria-label="Drums category, acoustic and electronic kits" className="category-card btn btn-primary" onClick={() => setCategory('drums')}>
-            <span>🥁 Drums</span>
-            <small>Kits, Kick, Snare, Hi-Hat, Cymbals</small>
-          </button>
-          <button type="button" role="listitem" aria-label="Other Instruments category" className="category-card btn btn-primary" onClick={() => setCategory('other')}>
-            <span>🎺 Other Instruments</span>
-            <small>Strings, Brass, Woodwind</small>
-          </button>
-        </div>
-      )}
-
-      {category === 'instruments' && !instrumentsSub && (
-        <div className="subcategory-grid">
-          <button type="button" className="btn" onClick={() => setCategory(null)} aria-label="Back to categories">← Back</button>
-          <h2>Instruments</h2>
-          <div className="instrument-list" role="list">
-            <button type="button" role="listitem" aria-label="Keyboard instruments, 9 types" className="btn btn-primary" onClick={() => setInstrumentsSub('keyboard')}>
-              ⌨️ Keyboard — 9 types (Grand Piano, Upright, Electric Piano...)
+    <div className="instrument-studio" aria-label="Instrument Studio">
+      {/* Row 1: Compact BandLab-inspired top bar */}
+      <header className="inst-topbar">
+        <div className="inst-topbar-left">
+          {onBack && (
+            <button
+              type="button"
+              className="compact-btn"
+              aria-label="Back to Multitrack Studio"
+              onClick={onBack}
+            >
+              ← Studio
             </button>
-            <button type="button" role="listitem" aria-label="Guitar instruments, 7 types" className="btn btn-primary" onClick={() => setInstrumentsSub('guitar')}>
-              🎸 Guitar — 7 types (Acoustic, Classical, Electric, Steel, 12-String...)
+          )}
+          <button
+            type="button"
+            className={`compact-btn inst-selector-pill ${showInstrumentPicker ? 'active' : ''}`}
+            aria-label={`Instrument picker, selected ${selectedInstrument.name}`}
+            aria-expanded={showInstrumentPicker}
+            onClick={() => setShowInstrumentPicker((v) => !v)}
+          >
+            <span className="pill-label">{selectedInstrument.name}</span>
+            <span className="pill-caret" aria-hidden="true">{showInstrumentPicker ? '▴' : '▾'}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`compact-btn keyscale-pill ${showKeyScalePanel ? 'active' : ''}`}
+            aria-label={`Key and Scale panel, current ${musicalKey} ${scaleDef.name}`}
+            aria-expanded={showKeyScalePanel}
+            onClick={() => setShowKeyScalePanel((v) => !v)}
+          >
+            <span>{musicalKey} {scaleDef.name}</span>
+            <span className="pill-caret" aria-hidden="true">{showKeyScalePanel ? '▴' : '▾'}</span>
+          </button>
+        </div>
+
+        <div className="inst-topbar-right">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={arrangerMode}
+            aria-label="Professional arranger keyboard"
+            className={`compact-btn ${arrangerMode ? 'active' : ''}`}
+            onClick={toggleArrangerMode}
+          >
+            Arranger: {arrangerMode ? 'ON' : 'OFF'}
+          </button>
+
+          {!isRecording ? (
+            <button
+              type="button"
+              className="compact-btn rec-btn"
+              aria-label="Record instrument while listening to background tracks"
+              disabled={isSaving}
+              onClick={() => void handleStartRecording()}
+            >
+              ● Record
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="compact-btn rec-btn recording"
+              aria-label="Stop recording"
+              onClick={() => void handleStopRecording()}
+            >
+              ■ Stop ({formatTime(recordElapsed)})
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Alerts & compact status */}
+      {errorMsg && (
+        <div className="inst-alert error" role="alert">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            className="compact-btn btn-dismiss"
+            aria-label="Dismiss audio sample error"
+            onClick={() => setErrorMsg('')}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {(statusMsg || loadingSamples) && !errorMsg && (
+        <div className="inst-status-strip" aria-live="polite">
+          <span>{statusMsg || `Loading authentic ${selectedInstrument.name} samples…`}</span>
+          {loadingSamples && statusMsg && <span className="loading-dot">Loading samples…</span>}
+        </div>
+      )}
+
+      {/* Collapsible Panel A: Compact Instrument & Style Picker */}
+      {showInstrumentPicker && (
+        <section className="inst-collapsible-panel" aria-label="Instrument and Style Picker">
+          <div className="inst-panel-header">
+            <span className="inst-panel-title">Instruments &amp; Styles</span>
+            <button
+              type="button"
+              className="compact-chip"
+              aria-label="Collapse instrument picker"
+              onClick={() => setShowInstrumentPicker(false)}
+            >
+              Done
             </button>
           </div>
-        </div>
-      )}
 
-      {instrumentsSub === 'keyboard' && (
-        <div className="instrument-selector">
-          <button type="button" className="btn" onClick={() => setInstrumentsSub(null)} aria-label="Back to instruments">← Back</button>
-          <h2>Keyboard — 9 Authentic Types</h2>
-          <div className="instrument-grid" role="list">
-            {KEYBOARD_INSTRUMENTS.map(inst => (
+          {/* 7 Musical Style Presets */}
+          <div className="inst-chip-row" role="group" aria-label="Musical style presets">
+            <span className="row-caption">Style:</span>
+            {INSTRUMENT_STYLE_PRESETS.map((preset) => (
               <button
-                key={inst.id}
-                role="listitem"
-                aria-label={`${inst.name}, ${inst.description}, source ${inst.licensedSource}`}
-                aria-pressed={selectedInstrument === inst.id}
-                className={`instrument-card btn ${selectedInstrument === inst.id ? 'btn-active' : ''}`}
-                onClick={() => selectInstrument(inst.id)}
+                key={preset.id}
+                type="button"
+                className={`compact-chip ${activePresetId === preset.id ? 'active' : ''}`}
+                aria-label={`${preset.name} style preset — ${preset.description}`}
+                aria-pressed={activePresetId === preset.id}
+                onClick={() => handleApplyStylePreset(preset)}
               >
-                <strong>{inst.name}</strong>
-                <small>{inst.description}</small>
-                <small className="licensed">✓ {inst.licensedSource}</small>
+                {preset.name}
               </button>
             ))}
           </div>
-        </div>
-      )}
 
-      {instrumentsSub === 'guitar' && (
-        <div className="instrument-selector">
-          <button type="button" className="btn" onClick={() => setInstrumentsSub(null)} aria-label="Back to instruments">← Back</button>
-          <h2>Guitar — 7 Authentic Types</h2>
-          <div className="instrument-grid" role="list">
-            {GUITAR_INSTRUMENTS.map(inst => (
+          {/* Instrument Categories */}
+          <div className="inst-chip-row" role="tablist" aria-label="Instrument categories">
+            {INSTRUMENT_CATEGORIES.map((cat) => (
               <button
-                key={inst.id}
-                role="listitem"
-                aria-label={`${inst.name}, ${inst.description}`}
-                aria-pressed={selectedInstrument === inst.id}
-                className={`instrument-card btn ${selectedInstrument === inst.id ? 'btn-active' : ''}`}
-                onClick={() => selectInstrument(inst.id)}
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={selectedCategory === cat.id}
+                aria-label={`${cat.name} category`}
+                className={`compact-chip cat-chip ${selectedCategory === cat.id ? 'active' : ''}`}
+                onClick={() => setSelectedCategory(cat.id)}
               >
-                <strong>{inst.name}</strong>
-                <small>{inst.description}</small>
-                <small className="licensed">✓ {inst.licensedSource}</small>
+                {cat.name}
               </button>
             ))}
           </div>
-        </div>
+
+          {/* Authentic Sampled Instruments in selected category */}
+          <div className="inst-grid" role="list" aria-label={`${selectedCategory} instruments`}>
+            {categoryInstruments.map((inst) => {
+              const isSelected = inst.id === selectedInstId;
+              return (
+                <button
+                  key={inst.id}
+                  type="button"
+                  role="listitem"
+                  className={`inst-card-compact ${isSelected ? 'active' : ''}`}
+                  aria-label={`${inst.name}, ${inst.description}`}
+                  aria-current={isSelected ? 'true' : undefined}
+                  onClick={() => handleSelectInstrument(inst.id)}
+                >
+                  <span className="inst-card-name">{inst.name}</span>
+                  <span className="inst-card-desc">{inst.description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
 
-      {category === 'bass' && (
-        <div className="instrument-selector">
-          <button type="button" className="btn" onClick={() => setCategory(null)} aria-label="Back">← Back</button>
-          <h2>Bass — 6 Authentic Types</h2>
-          <div className="instrument-grid" role="list">
-            {BASS_INSTRUMENTS.map(inst => (
+      {/* Collapsible Panel B: Compact Key & Scale Panel (12 keys × 7 scales) */}
+      {showKeyScalePanel && (
+        <section className="inst-collapsible-panel keyscale-panel" aria-label="Key and Scale Settings">
+          <div className="inst-panel-header">
+            <span className="inst-panel-title">
+              Key &amp; Scale · <strong>{musicalKey} {scaleDef.name}</strong> ({scaleNoteNames.join(', ')})
+            </span>
+            <button
+              type="button"
+              className="compact-chip"
+              aria-label="Close Key and Scale panel"
+              onClick={() => setShowKeyScalePanel(false)}
+            >
+              Done
+            </button>
+          </div>
+
+          <div className="inst-chip-row" role="group" aria-label="Musical keys">
+            <span className="row-caption">Key:</span>
+            {KEYS.map((k) => (
               <button
-                key={inst.id}
-                role="listitem"
-                aria-label={`${inst.name}, ${inst.description}`}
-                aria-pressed={selectedInstrument === inst.id}
-                className={`instrument-card btn ${selectedInstrument === inst.id ? 'btn-active' : ''}`}
-                onClick={() => selectInstrument(inst.id)}
+                key={k}
+                type="button"
+                className={`compact-chip key-btn ${musicalKey === k ? 'active' : ''}`}
+                aria-label={`Key ${k}`}
+                aria-pressed={musicalKey === k}
+                onClick={() => handleKeyChange(k)}
               >
-                <strong>{inst.name}</strong>
-                <small>{inst.description}</small>
-                <small className="licensed">✓ {inst.licensedSource}</small>
+                {k}
               </button>
             ))}
           </div>
-        </div>
-      )}
 
-      {category === 'drums' && (
-        <div className="instrument-selector">
-          <button type="button" className="btn" onClick={() => setCategory(null)} aria-label="Back">← Back</button>
-          <h2>Drums — 8 Authentic Kits &amp; Pieces</h2>
-          <div className="instrument-grid" role="list">
-            {DRUM_INSTRUMENTS.map(inst => (
+          <div className="inst-chip-row" role="group" aria-label="Musical scales">
+            <span className="row-caption">Scale:</span>
+            {KEYBOARD_SCALES.map((sc) => (
               <button
-                key={inst.id}
-                role="listitem"
-                aria-label={`${inst.name}, ${inst.description}`}
-                aria-pressed={selectedInstrument === inst.id}
-                className={`instrument-card btn ${selectedInstrument === inst.id ? 'btn-active' : ''}`}
-                onClick={() => selectInstrument(inst.id)}
+                key={sc.id}
+                type="button"
+                className={`compact-chip ${musicalScale === sc.id ? 'active' : ''}`}
+                aria-label={`${sc.name} scale`}
+                aria-pressed={musicalScale === sc.id}
+                onClick={() => handleScaleChange(sc.id)}
               >
-                <strong>{inst.name}</strong>
-                <small>{inst.description}</small>
-                <small className="licensed">✓ {inst.licensedSource}</small>
+                {sc.name}
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {category === 'other' && (
-        <div className="instrument-selector">
-          <button type="button" className="btn" onClick={() => setCategory(null)} aria-label="Back">← Back</button>
-          <h2>Other Instruments</h2>
-          <p className="hint">Strings, Brass, Woodwind &amp; Orchestral Percussion — genuine recorded FluidR3_GM samples.</p>
-          <div className="instrument-grid" role="list">
-            {OTHER_INSTRUMENTS.map(inst => (
+      {/* Row 2: Compact Performance, Octave (2–6), Sustain & Background Ducking Toolbar */}
+      <div className="inst-toolbar" role="toolbar" aria-label="Keyboard and monitor controls">
+        {/* Octave selector (Octaves 2–6) */}
+        <div className="toolbar-group" role="group" aria-label="Octave range controls">
+          <button
+            type="button"
+            className="compact-chip"
+            aria-label="Octave down"
+            disabled={startOctave <= 2}
+            onClick={() => handleOctaveShift(-1)}
+          >
+            Oct −
+          </button>
+          <span className="octave-readout" aria-live="polite">
+            Oct {startOctave}–{topVisibleOctave}
+          </span>
+          <button
+            type="button"
+            className="compact-chip"
+            aria-label="Octave up"
+            disabled={topVisibleOctave >= 6}
+            onClick={() => handleOctaveShift(1)}
+          >
+            Oct +
+          </button>
+          {OCTAVE_RANGE_PRESETS.map((preset) => {
+            const selected = startOctave === preset.startOctave && octaveCount === preset.octaveCount;
+            return (
               <button
-                key={inst.id}
-                role="listitem"
-                aria-label={`${inst.name}, ${inst.description}`}
-                aria-pressed={selectedInstrument === inst.id}
-                className={`instrument-card btn ${selectedInstrument === inst.id ? 'btn-active' : ''}`}
-                onClick={() => selectInstrument(inst.id)}
+                key={preset.id}
+                type="button"
+                className={`compact-chip range-chip ${selected ? 'active' : ''}`}
+                aria-label={`Show Octaves ${preset.label}`}
+                aria-pressed={selected}
+                onClick={() => handleOctaveRangePreset(preset)}
               >
-                <strong>{inst.name}</strong>
-                <small>{inst.description}</small>
-                <small className="licensed">✓ {inst.licensedSource}</small>
+                {preset.label}
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
-      )}
 
-      {selectedInstrument && instrument && (
-        <div className="instrument-playground" aria-live="polite">
-          <h3>Selected: {instrument.name} — {instrument.description}</h3>
-          <p className="hint">Licensed source: {instrument.licensedSource} — cached for offline after first play.</p>
+        {/* Sustain & Instrument Volume */}
+        <div className="toolbar-group">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={sustain}
+            aria-label="Sustain pedal"
+            className={`compact-chip ${sustain ? 'active' : ''}`}
+            onClick={() => setSustain((s) => !s)}
+          >
+            Sustain: {sustain ? 'ON' : 'OFF'}
+          </button>
 
-          <div className="arranger-mode-toggle" role="group" aria-label="Professional arranger mode">
+          <label className="compact-slider">
+            <span>Inst {Math.round(instVolume * 100)}%</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={instVolume}
+              aria-label="Instrument volume"
+              onChange={(e) => setInstVolume(Number(e.target.value))}
+            />
+          </label>
+        </div>
+
+        {/* Background playback ducking monitor (always adjustable when backing tracks exist) */}
+        {backingTrackCount > 0 && (
+          <div className="toolbar-group backing-group" role="group" aria-label="Background track monitoring">
             <button
               type="button"
               role="switch"
-              aria-checked={arrangerMode}
-              aria-label="Professional arranger keyboard with automatic accompaniment"
-              className={`btn ${arrangerMode ? 'btn-primary' : ''}`}
-              onClick={() => {
-                const next = !arrangerMode;
-                setArrangerMode(next);
-                if (next) setOctave((o) => Math.min(o, 3));
-              }}
+              aria-checked={playBacking}
+              aria-label="Auto-play background tracks while recording"
+              className={`compact-chip ${playBacking ? 'active' : ''}`}
+              disabled={isRecording}
+              onClick={() => setPlayBacking((v) => !v)}
             >
-              {arrangerMode ? '🎹 Arranger Mode ON — Split Keyboard + Auto Accompaniment' : '🎹 Enable Professional Arranger Keyboard (Yamaha PSR-style)'}
+              Backing ({backingTrackCount}): {playBacking ? 'ON' : 'OFF'}
             </button>
-            <p className="hint">Arranger: split left-hand chords (C Major etc. via single-finger or multi-finger) + right-hand melody, auto drums/bass/guitar/piano/strings following chords. Intro/Main A-D/Fill/Break/Ending, styles Worship to Soft Rock, tempo/tap, split point, chord mode.</p>
+            {playBacking && (
+              <label className="compact-slider">
+                <span>Bg {Math.round(backingMonitorLevel * 100)}%</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={backingMonitorLevel}
+                  aria-label="Background monitor volume while recording"
+                  onChange={(e) => handleBackingMonitorVolume(Number(e.target.value))}
+                />
+              </label>
+            )}
           </div>
+        )}
 
-          <div className="octave-controls" role="group" aria-label="Octave selection">
-            <span>Octave: {octave}</span>
-            <button type="button" aria-label="Lower octave" className="btn" onClick={() => setOctave(o => Math.max(1, o - 1))}>− Oct</button>
-            <button type="button" aria-label="Higher octave" className="btn" onClick={() => setOctave(o => Math.min(maxOctave, o + 1))}>+ Oct</button>
-            <label>Volume: {Math.round(volume * 100)}%
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={volume}
-                aria-label="Instrument volume"
-                onChange={e => {
-                  const v = parseFloat(e.target.value);
-                  setVolume(v);
-                  instrumentEngine.setMasterVolume(v);
-                }}
-              />
-            </label>
-          </div>
-
-          {arrangerMode ? (
-            <>
-              <ArrangerControls
-                style={style}
-                section={section}
-                tempo={tempo}
-                timeSig={timeSig}
-                transpose={transpose}
-                masterVolume={volume}
-                accompVolume={accompVolume}
-                splitPoint={splitPoint}
-                singleFingerMode={singleFingerMode}
-                metronome={metronome}
-                partVolumes={partVolumes}
-                currentChordName={currentChord?.name}
-                onStyleChange={(s) => { setStyle(s); accompanimentEngine.setStyle(s); }}
-                onSection={(sec) => { setSection(sec); accompanimentEngine.setSection(sec); }}
-                onTempo={(bpm) => { setTempo(bpm); accompanimentEngine.setTempo(bpm); }}
-                onTimeSig={setTimeSig}
-                onTranspose={(semi) => { setTranspose(semi); accompanimentEngine.setTranspose(semi); }}
-                onMasterVolume={(v) => { setVolume(v); instrumentEngine.setMasterVolume(v); }}
-                onAccompVolume={(v) => { setAccompVolume(v); accompanimentEngine.setAccompanimentVolume(v); }}
-                onSplitPoint={(midi) => { setSplitPoint(midi); accompanimentEngine.setSplitPoint(midi); }}
-                onChordMode={setSingleFingerMode}
-                onMetronome={(on) => { setMetronome(on); accompanimentEngine.setMetronome(on); }}
-                onPartVolume={(part, v) => { const upd = { ...partVolumes, [part]: v }; setPartVolumes(upd); accompanimentEngine.setVolumes({ [part]: v }); }}
-                onTapTempo={() => {}}
-              />
-              <div className="arranger-transport" role="group" aria-label="Accompaniment transport">
-                <button
-                  type="button"
-                  aria-label={accompPlaying ? 'Stop automatic accompaniment' : 'Start automatic accompaniment'}
-                  className={`btn ${accompPlaying ? 'btn-active' : 'btn-primary'}`}
-                  onClick={accompPlaying ? handleArrangerStop : handleArrangerStart}
-                >
-                  {accompPlaying ? '⏹ Stop Accompaniment' : '▶ Start Auto Accompaniment (Left Chord + Right Melody)'}
-                </button>
-                <span className="hint" aria-live="polite">
-                  {accompPlaying
-                    ? `Playing ${style} ${section} @ ${tempo}BPM — Left: ${currentChord?.name || 'C Major (press C)'} — chord changes follow in real time`
-                    : 'Press Start, then left C for C Major + right melody C-E-G-E, change to G to hear follow'}
-                </span>
-              </div>
-              <ArrangerKeyboard
-                startOctave={octave}
-                octaves={3}
-                splitPoint={splitPoint}
-                singleFingerMode={singleFingerMode}
-                onLeftChord={handleLeftChord}
-                onRightNoteOn={handleRightNoteOn}
-                onRightNoteOff={handleRightNoteOff}
-                currentChord={currentChord}
-                activeNotes={activeNotes}
-              />
-            </>
-          ) : (
-            <InstrumentKeyboard
-              startOctave={octave}
-              octaves={2}
-              onNoteOn={handleNoteOn}
-              onNoteOff={handleNoteOff}
-              activeNotes={activeNotes}
-            />
-          )}
-
-          <div className="transport" role="group" aria-label="Recording controls — hear existing tracks while recording new instrument">
+        {/* Arranger quick bar */}
+        {arrangerMode && (
+          <div className="toolbar-group arranger-quick">
             <button
               type="button"
-              aria-label={isPlayingBack ? 'Stop playback of existing tracks' : 'Play existing vocals and background tracks'}
-              className={`btn ${isPlayingBack ? 'btn-active' : ''}`}
-              onClick={isPlayingBack ? stopPlayback : startPlayback}
-              disabled={isRecording || isSaving}
+              className={`compact-chip ${accompPlaying ? 'active' : ''}`}
+              aria-label={accompPlaying ? 'Stop accompaniment' : 'Start accompaniment'}
+              onClick={toggleAccompPlay}
             >
-              {isPlayingBack ? '⏹ Stop' : '▶ Play Background (vocals + music)'}
+              {accompPlaying ? '■ Style' : '▶ Style'}
             </button>
+            <span className="chord-pill" aria-live="polite">
+              {currentChord ? currentChord.name : `${musicalKey} ${scaleDef.name}`}
+            </span>
             <button
               type="button"
-              aria-label={isRecording ? `Stop recording, currently ${recordTime.toFixed(1)} seconds` : 'Record instrument while listening to background tracks'}
-              className={`btn ${isRecording ? 'btn-danger recording' : 'btn-primary'}`}
-              disabled={isSaving}
-              onClick={isRecording ? stopRecording : startRecording}
+              className={`compact-chip ${showArrangerDrawer ? 'active' : ''}`}
+              aria-label="Toggle arranger style settings"
+              aria-expanded={showArrangerDrawer}
+              onClick={() => setShowArrangerDrawer((v) => !v)}
             >
-              {isSaving
-                ? 'Rendering authentic samples…'
-                : isRecording
-                  ? `⏺ Recording ${recordTime.toFixed(1)}s — Stop & Save as Track`
-                  : '● Record Instrument (hear background while playing)'}
-            </button>
-            <button
-              type="button"
-              aria-label="Re-record, discard last take"
-              className="btn"
-              onClick={() => { eventsRef.current = []; noteSessionsRef.current.clear(); setRecordTime(0); }}
-              disabled={isRecording || isSaving}
-            >
-              Re-record
+              Style: {style} {showArrangerDrawer ? '▴' : '▾'}
             </button>
           </div>
+        )}
+      </div>
 
-          <div className="recording-workflow" aria-label="Workflow example">
-            <h4>Workflow: As you requested</h4>
-            <ol>
-              <li>✅ Record main vocal track (or import background music)</li>
-              <li>✅ This screen: Create Instrument Track → Keyboard → Grand Piano</li>
-              <li>▶ Press <strong>Play Background</strong> to hear vocals + music</li>
-              <li>● Press <strong>Record Instrument</strong> while background plays — you hear everything</li>
-              <li>🎹 Play keyboard — notes are captured with exact timing</li>
-              <li>⏹ Stop — saves as separate <strong>{instrument.name} Track</strong> at correct timeline position</li>
-              <li>▶ Play all tracks together — synchronized multitrack</li>
-            </ol>
-            <p className="hint">Each instrument is an independent track: volume, mute, solo, pan, delete, duplicate, trim, move, waveform — all in Studio timeline. Overdub as many as you want.</p>
-          </div>
-
-          <div className="project-tracks-preview" aria-label="Existing tracks that will be heard during recording">
-            <h4>Will be heard while recording:</h4>
-            <ul>
-              {store.project.tracks.map(t => (
-                <li key={t.id}>{t.name} — {t.clips.length} clips — volume {Math.round(t.volume * 100)}% {t.muted ? '(muted)' : ''} {t.solo ? '(solo)' : ''}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
+      {/* Collapsible Arranger Drawer (never overlaps or crowds the piano!) */}
+      {arrangerMode && showArrangerDrawer && (
+        <section className="inst-collapsible-panel arranger-drawer" aria-label="Arranger style controls">
+          <ArrangerControls
+            style={style}
+            section={section}
+            tempo={tempo}
+            timeSig={timeSig}
+            transpose={transpose}
+            masterVolume={instVolume}
+            accompVolume={accompVolume}
+            splitPoint={splitPoint}
+            singleFingerMode={singleFinger}
+            metronome={metronome}
+            partVolumes={partVolumes}
+            currentChordName={currentChord?.name}
+            onStyleChange={(s) => setStyle(s)}
+            onSection={(sec) => {
+              setSection(sec);
+              accompanimentEngine.setSection(sec);
+            }}
+            onTempo={(bpm) => setTempo(bpm)}
+            onTimeSig={(sig) => setTimeSig(sig)}
+            onTranspose={(semi) => setTranspose(semi)}
+            onMasterVolume={(v) => setInstVolume(v)}
+            onAccompVolume={(v) => setAccompVolume(v)}
+            onSplitPoint={(m) => setSplitPoint(m)}
+            onChordMode={(sf) => setSingleFinger(sf)}
+            onMetronome={(on) => setMetronome(on)}
+            onPartVolume={(part, v) =>
+              setPartVolumes((prev) => ({ ...prev, [part]: v }))
+            }
+          />
+        </section>
       )}
+
+      {/* Main Focus: Realistic Compact Piano Keyboard (never overlapped) */}
+      <main className="inst-keyboard-stage" aria-label="Playable instrument keyboard">
+        {arrangerMode ? (
+          <ArrangerKeyboard
+            splitPoint={splitPoint}
+            startOctave={startOctave}
+            octaveCount={octaveCount}
+            singleFingerMode={singleFinger}
+            scaleContext={scaleContext}
+            onLeftNoteOn={playLiveNote}
+            onLeftNoteOff={stopLiveNote}
+            onLeftChord={handleLeftChord}
+            onRightNoteOn={playLiveNote}
+            onRightNoteOff={stopLiveNote}
+            currentChord={currentChord}
+            disabled={isSaving}
+          />
+        ) : (
+          <InstrumentKeyboard
+            octave={startOctave}
+            octaveCount={octaveCount}
+            instrumentId={selectedInstId}
+            scaleContext={scaleContext}
+            sustain={sustain}
+            onSustainChange={setSustain}
+            onNoteOn={playLiveNote}
+            onNoteOff={stopLiveNote}
+            activeNotes={activeNotes}
+            disabled={isSaving}
+          />
+        )}
+      </main>
     </div>
   );
 }
