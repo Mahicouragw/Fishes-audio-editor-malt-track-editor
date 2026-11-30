@@ -2,19 +2,38 @@ import type { AudioData } from '../types';
 import { audioData } from './dsp';
 import { encodeWavBlob } from './wav';
 import { ensurePcmWorklet } from './worklet';
+import { PcmFrameAssembler } from './pcmAssembler';
 
 export interface StartRecordingOptions {
   deviceId?: string;
   countInSeconds?: number;
   monitoring?: boolean;
   onCountIn?: (remaining: number) => void;
+  /**
+   * Optional AudioContext shared with background monitoring. When supplied,
+   * capture timestamps and background playback live on the same clock, which
+   * is what makes sample-accurate timeline placement possible. The recorder
+   * will not close a context it does not own.
+   */
+  context?: AudioContext;
 }
 
 export interface RecordedResult {
   data: AudioData;
   blob: Blob;
   duration: number;
+  /**
+   * Diagnostic only: the browser's reported output latency
+   * (`baseLatency + inputLatency`). It is NOT used to place the take on the
+   * timeline — see `captureStartContextTime`.
+   */
   latencySeconds: number;
+  /**
+   * AudioContext time of the first captured PCM frame. Together with the
+   * background playback origin this gives the exact timeline offset of the
+   * take, without guessing latency.
+   */
+  captureStartContextTime?: number | null;
 }
 
 interface RecorderNode {
@@ -27,15 +46,14 @@ interface RecorderNode {
  */
 export class PcmRecorder {
   private context: AudioContext | null = null;
+  private ownsContext = true;
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
   private monitor: GainNode | null = null;
   private node: RecorderNode | null = null;
   private sink: GainNode | null = null;
-  private chunks: Float32Array[][] = [];
-  private channelCount = 1;
-  private frames = 0;
+  private assembler: PcmFrameAssembler | null = null;
   private active = false;
   private stopped = false;
   private latencySeconds = 0;
@@ -75,13 +93,17 @@ export class PcmRecorder {
       throw new Error(`Could not start microphone: ${(error as Error).message || name || 'unknown error'}`);
     }
     this.stream = stream;
-    const context = new AudioContext();
+    const context = options.context ?? new AudioContext();
     this.context = context;
+    this.ownsContext = !options.context;
     await context.resume();
+    // Diagnostic only — never subtracted from the timeline position.
     this.latencySeconds = (context.baseLatency ?? 0) + ((context as AudioContext & { inputLatency?: number }).inputLatency ?? 0);
     const source = context.createMediaStreamSource(stream);
     this.source = source;
-    this.channelCount = Math.max(1, stream.getAudioTracks()[0]?.getSettings().channelCount ?? 1);
+    const requestedChannels = Math.max(1, stream.getAudioTracks()[0]?.getSettings().channelCount ?? 1);
+    const assembler = new PcmFrameAssembler(context.sampleRate);
+    this.assembler = assembler;
     const analyser = context.createAnalyser();
     analyser.fftSize = 1024;
     this.analyser = analyser;
@@ -97,11 +119,9 @@ export class PcmRecorder {
     sink.connect(context.destination);
     this.sink = sink;
 
-    const collect = (channels: Float32Array[]) => {
-      if (!this.active || this.stopped) return;
-      this.chunks.push(channels);
-      this.frames += channels[0]?.length ?? 0;
-      this.channelCount = Math.max(this.channelCount, channels.length);
+    const collect = (channels: Float32Array[], time: number) => {
+      if (this.stopped || !this.active) return;
+      assembler.push(time, channels);
     };
 
     try {
@@ -110,25 +130,33 @@ export class PcmRecorder {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],
-        channelCount: Math.min(2, this.channelCount),
+        channelCount: Math.min(2, requestedChannels),
         channelCountMode: 'explicit',
       });
       worklet.port.onmessage = (event: MessageEvent) => {
-        if (event.data?.type === 'pcm') collect((event.data.channels as Float32Array[]) ?? []);
+        if (event.data?.type === 'pcm') {
+          collect(
+            (event.data.channels as Float32Array[]) ?? [],
+            typeof event.data.time === 'number' ? event.data.time : context.currentTime,
+          );
+        }
       };
       source.connect(worklet);
       worklet.connect(sink);
       this.node = worklet;
     } catch {
       // Deprecated but still available in some WebView browsers.
-      const processor = context.createScriptProcessor(4096, Math.min(2, this.channelCount), Math.min(2, this.channelCount));
+      const bufferSize = 4096;
+      const processor = context.createScriptProcessor(bufferSize, Math.min(2, requestedChannels), Math.min(2, requestedChannels));
       processor.onaudioprocess = (event) => {
         const input = event.inputBuffer;
         const channels: Float32Array[] = [];
         for (let c = 0; c < input.numberOfChannels; c++) {
           channels.push(new Float32Array(input.getChannelData(c)));
         }
-        collect(channels);
+        // The callback fires after the block was rendered; approximate the
+        // start of the block instead of the callback time.
+        collect(channels, context.currentTime - bufferSize / context.sampleRate);
       };
       source.connect(processor);
       processor.connect(sink);
@@ -169,12 +197,18 @@ export class PcmRecorder {
     }
   }
 
+  /** The AudioContext in use — share it with background monitoring for one clock. */
+  get audioContext(): AudioContext | null {
+    return this.context;
+  }
+
   get sampleRate(): number {
     return this.context?.sampleRate ?? 48000;
   }
 
+  /** Captured (non-silent) recording time, seconds. */
   get elapsed(): number {
-    return this.frames / this.sampleRate;
+    return this.assembler?.elapsed ?? 0;
   }
 
   get level(): number {
@@ -192,6 +226,9 @@ export class PcmRecorder {
 
   pause(): void {
     this.active = false;
+    // Background monitoring pauses with the microphone, so the take continues
+    // contiguously after resume instead of gaining a silent pause gap.
+    this.assembler?.breakContinuity();
     (this.node as AudioWorkletNode | null)?.port?.postMessage({ type: 'active', value: false });
   }
 
@@ -211,6 +248,7 @@ export class PcmRecorder {
     this.stopped = true;
     this.active = false;
     const context = this.context;
+    const assembler = this.assembler;
     try {
       (this.node as AudioWorkletNode | null)?.port?.postMessage({ type: 'active', value: false });
       this.node?.disconnect();
@@ -220,22 +258,17 @@ export class PcmRecorder {
       this.sink?.disconnect();
       this.stream?.getTracks().forEach((track) => track.stop());
     } finally {
-      if (context && context.state !== 'closed') await context.close();
+      if (context && this.ownsContext && context.state !== 'closed') await context.close();
     }
-    const channels = Array.from({ length: this.channelCount }, (_, c) => {
-      const out = new Float32Array(this.frames);
-      let offset = 0;
-      for (const chunk of this.chunks) {
-        const source = chunk[Math.min(c, chunk.length - 1)] ?? chunk[0];
-        if (!source) continue;
-        out.set(source, offset);
-        offset += source.length;
-      }
-      return out;
-    });
-    const data = audioData(channels, this.sampleRate);
+    const data = assembler?.finish() ?? audioData([new Float32Array(0)], this.sampleRate);
     if (data.length === 0) throw new Error('No microphone audio was captured. Check the selected input device.');
     const blob = encodeWavBlob(data, { bitDepth: 16, channels: data.channels.length >= 2 ? 2 : 1 });
-    return { data, blob, duration: data.length / data.sampleRate, latencySeconds: this.latencySeconds };
+    return {
+      data,
+      blob,
+      duration: data.length / data.sampleRate,
+      latencySeconds: this.latencySeconds,
+      captureStartContextTime: assembler?.captureStartContextTime ?? null,
+    };
   }
 }
