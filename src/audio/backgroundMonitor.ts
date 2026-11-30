@@ -28,6 +28,12 @@ export interface BackgroundMonitorOptions {
   contextFactory?: () => AudioContext;
   /** Optional PlaybackEngine factory (for tests). */
   engineFactory?: () => PlaybackEngine;
+  /**
+   * AudioContext to run monitoring on. Pass the microphone recorder's context
+   * so capture and background playback share one clock; the take can then be
+   * placed on the timeline from measured timestamps alone.
+   */
+  context?: AudioContext;
 }
 
 export interface BackgroundMonitorStartResult {
@@ -39,6 +45,14 @@ export interface BackgroundMonitorStartResult {
   originalTrackVolumes: Record<string, number>;
   /** Effective monitor gain currently applied during recording. */
   appliedMonitorGain: number;
+  /**
+   * AudioContext time at which the background timeline reached `timelineStart`.
+   * Null when nothing was scheduled. Together with the recorder's capture-start
+   * timestamp this defines the exact timeline offset of the take.
+   */
+  playbackOriginContextTime?: number | null;
+  /** Timeline position (seconds) the monitoring started from. */
+  timelineStart?: number;
 }
 
 /**
@@ -71,14 +85,21 @@ export class BackgroundPlaybackMonitor {
   private active = false;
   private monitorLevel = DEFAULT_RECORDING_DUCK_LEVEL;
   private originalVolumes: Record<string, number> = {};
+  private ownsContext = true;
   private readonly contextFactory: () => AudioContext;
   private readonly engineFactory: () => PlaybackEngine;
   private readonly prepareClipFn: (track: Track, clip: Clip) => Promise<AudioData>;
 
   constructor(options: Pick<BackgroundMonitorOptions, 'contextFactory' | 'engineFactory' | 'prepareClip'> = {}) {
     this.contextFactory = options.contextFactory ?? (() => new AudioContext());
-    this.engineFactory = options.engineFactory ?? (() => new PlaybackEngine(this.contextFactory));
+    // Resolve the context lazily so a context handed to start() is picked up.
+    this.engineFactory = options.engineFactory ?? (() => new PlaybackEngine(() => this.decodeCtx ?? this.contextFactory()));
     this.prepareClipFn = options.prepareClip ?? ((track, clip) => prepareClipData(track, clip));
+  }
+
+  /** AudioContext backing monitoring (useful to verify capture/playback share a clock). */
+  getContext(): AudioContext | null {
+    return this.decodeCtx;
   }
 
   /** Returns the current live monitoring level (0..1, default 0.38 = 38%). */
@@ -109,7 +130,7 @@ export class BackgroundPlaybackMonitor {
    */
   async start(
     project: Project,
-    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId'> = {},
+    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId' | 'context'> = {},
   ): Promise<BackgroundMonitorStartResult> {
     this.stop();
 
@@ -133,11 +154,26 @@ export class BackgroundPlaybackMonitor {
         duration: 0,
         originalTrackVolumes,
         appliedMonitorGain: duckLevel,
+        playbackOriginContextTime: null,
+        timelineStart: startAt,
       };
     }
 
-    if (!this.decodeCtx || this.decodeCtx.state === 'closed') {
+    if (options.context && options.context.state !== 'closed') {
+      // Share the microphone's clock: one AudioContext, one timeline origin.
+      if (this.decodeCtx !== options.context) {
+        this.decodeCtx = options.context;
+        this.ownsContext = false;
+        // A new clock invalidates the previous engine's graph.
+        if (this.engine) {
+          const previous = this.engine;
+          this.engine = null;
+          void previous.dispose().catch(() => undefined);
+        }
+      }
+    } else if (!this.decodeCtx || this.decodeCtx.state === 'closed') {
       this.decodeCtx = this.contextFactory();
+      this.ownsContext = true;
     }
 
     const scheduled: ScheduledClip[] = [];
@@ -174,6 +210,8 @@ export class BackgroundPlaybackMonitor {
         duration: maxEnd,
         originalTrackVolumes,
         appliedMonitorGain: duckLevel,
+        playbackOriginContextTime: null,
+        timelineStart: startAt,
       };
     }
 
@@ -196,6 +234,8 @@ export class BackgroundPlaybackMonitor {
       duration: maxEnd,
       originalTrackVolumes,
       appliedMonitorGain: duckLevel,
+      playbackOriginContextTime: this.engine.getOriginContextTime(),
+      timelineStart: this.engine.getOriginTimeline(),
     };
   }
 
@@ -228,13 +268,17 @@ export class BackgroundPlaybackMonitor {
   async dispose(): Promise<void> {
     this.stop();
     const eng = this.engine;
+    const owned = this.ownsContext;
     this.engine = null;
     if (eng) {
-      await eng.dispose().catch(() => undefined);
+      // A borrowed AudioContext (shared with the microphone recorder) belongs
+      // to the recorder; dispose() would close it underneath the recording.
+      if (owned) await eng.dispose().catch(() => undefined);
+      else eng.stop();
     }
     const ctx = this.decodeCtx;
     this.decodeCtx = null;
-    if (ctx && ctx.state !== 'closed') {
+    if (ctx && owned && ctx.state !== 'closed') {
       await ctx.close().catch(() => undefined);
     }
   }
