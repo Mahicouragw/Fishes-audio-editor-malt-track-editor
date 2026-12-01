@@ -26,6 +26,7 @@ import {
   type Section,
   type StyleName,
 } from '../audio/arranger';
+import type { SongId } from '../audio/songs';
 import {
   KEYS,
   KEYBOARD_SCALES,
@@ -88,6 +89,7 @@ export function InstrumentStudio({
   // Arranger mode state
   const [arrangerMode, setArrangerMode] = useState(false);
   const [style, setStyle] = useState<StyleName>('worship');
+  const [song, setSong] = useState<SongId | null>(null);
   const [section, setSection] = useState<Section>('mainA');
   const [tempo, setTempo] = useState(78);
   const [timeSig, setTimeSig] = useState('4/4');
@@ -169,13 +171,14 @@ export function InstrumentStudio({
     accompanimentEngine.setSplitPoint(splitPoint);
     accompanimentEngine.setMetronome(metronome);
     accompanimentEngine.setVolumes(partVolumes);
+    accompanimentEngine.setSong(song);
     accompanimentEngine.setErrorHandler((err) => {
       setErrorMsg(err.message);
     });
     return () => {
       accompanimentEngine.setErrorHandler(null);
     };
-  }, [style, tempo, transpose, accompVolume, splitPoint, metronome, partVolumes]);
+  }, [style, tempo, transpose, accompVolume, splitPoint, metronome, partVolumes, song]);
 
   // Preload visible keyboard octave samples cleanly when instrument or octave changes
   useEffect(() => {
@@ -937,6 +940,17 @@ export function InstrumentStudio({
             metronome={metronome}
             partVolumes={partVolumes}
             currentChordName={currentChord?.name}
+            song={song}
+            onSongChange={(id) => {
+              setSong(id);
+              // A song drives its own chords, so it always starts from its bar 0.
+              if (id) {
+                accompanimentEngine.stop();
+                accompanimentEngine.setSong(id);
+                accompanimentEngine.start();
+                setAccompPlaying(true);
+              }
+            }}
             onStyleChange={(s) => setStyle(s)}
             onSection={(sec) => {
               setSection(sec);

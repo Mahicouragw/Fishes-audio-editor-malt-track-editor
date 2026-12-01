@@ -78,6 +78,11 @@ const REQUIRED_IDS = [
   'brass-section',
   'choir',
   'woodblock',
+  // Christmas bells & festive percussion
+  'tubular-bells',
+  'glockenspiel',
+  'sleigh-bells',
+  'shaker',
 ];
 
 const ACOUSTIC_PIANO_IDS = new Set(['grand-piano', 'upright-piano', 'soft-piano']);
@@ -92,14 +97,14 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
       expect(inst!.licensedSource.length).toBeGreaterThan(10);
       expect(inst!.description.length).toBeGreaterThan(5);
     }
-    expect(KEYBOARD_INSTRUMENTS.length).toBe(10);
+    expect(KEYBOARD_INSTRUMENTS.length).toBe(12);
     expect(STRINGS_INSTRUMENTS.length).toBe(10);
     expect(INDIAN_INSTRUMENTS.length).toBe(4);
     expect(GUITAR_INSTRUMENTS.length).toBe(7);
     expect(BASS_INSTRUMENTS.length).toBe(6);
-    expect(DRUM_INSTRUMENTS.length).toBe(8);
+    expect(DRUM_INSTRUMENTS.length).toBe(10);
     expect(OTHER_INSTRUMENTS.length).toBe(4);
-    expect(ALL_INSTRUMENTS.length).toBe(49);
+    expect(ALL_INSTRUMENTS.length).toBe(53);
 
     // All 7 musical style presets resolve to real instruments
     expect(INSTRUMENT_STYLE_PRESETS.map((p) => p.id)).toEqual([

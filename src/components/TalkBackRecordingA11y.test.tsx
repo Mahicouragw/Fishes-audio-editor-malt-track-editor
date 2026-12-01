@@ -159,21 +159,22 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
     const bgSlider = screen.getByRole('slider', { name: /^Background monitor volume$/i });
     expect(bgSlider).toHaveAttribute('aria-valuetext', '38 percent');
 
-    // 4. Start recording
+    // 4. Start recording with the single silent Record button
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Start recording$/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
     });
     await waitFor(() => expect(monitorStartSpy).toHaveBeenCalledTimes(1));
 
-    // Start announces ONCE cleanly — never includes "38 percent" or ducking spam
-    expect(announcements).toEqual(['Recording started. Background music is playing.']);
-    expect(announcements.join(' ')).not.toMatch(/38 percent|ducked|0\.1|0\.2|0\.5|0\.7/i);
+    // The recording flow is completely silent: no announcement at start.
+    expect(announcements).toEqual([]);
+    // The timer/status block is hidden from the screen reader entirely.
+    expect(timer?.getAttribute('aria-hidden')).toBe('true');
 
     // Let timer + input level meter run for ~350ms (4+ UI tick cycles)
     await new Promise((r) => setTimeout(r, 350));
 
-    // Still ZERO extra live announcements during active singing!
-    expect(announcements).toEqual(['Recording started. Background music is playing.']);
+    // Still ZERO live announcements during active singing!
+    expect(announcements).toEqual([]);
     // Still ZERO progressbars during recording!
     expect(screen.queryByRole('progressbar')).toBeNull();
     // Only the ONE global live region exists in the entire DOM
@@ -182,42 +183,30 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
     // Adjusting background monitor slider works smoothly without spamming live announcements
     fireEvent.change(bgSlider, { target: { value: '0.44' } });
     expect(bgSlider).toHaveAttribute('aria-valuetext', '44 percent');
-    expect(announcements).toEqual(['Recording started. Background music is playing.']);
+    expect(announcements).toEqual([]);
 
-    // 5. Pause -> single announcement + pauses background playback
+    // 5. Pause -> pauses background playback, still silent
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Pause recording$/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pause take' }));
     });
     expect(monitorPauseSpy).toHaveBeenCalledTimes(1);
-    expect(announcements).toEqual([
-      'Recording started. Background music is playing.',
-      'Recording paused.',
-    ]);
+    expect(announcements).toEqual([]);
 
-    // 6. Resume -> single announcement + resumes background playback
+    // 6. Resume -> resumes background playback, still silent
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Resume recording$/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Resume take' }));
     });
     expect(monitorResumeSpy).toHaveBeenCalledTimes(1);
-    expect(announcements).toEqual([
-      'Recording started. Background music is playing.',
-      'Recording paused.',
-      'Recording resumed.',
-    ]);
+    expect(announcements).toEqual([]);
 
-    // 7. Stop & Save -> stops background playback, announces stopping then saved ONCE each
+    // 7. Stop & Save -> the SAME Record button stops, saves and returns to idle.
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Stop and save recording$/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
     });
-    await waitFor(() => expect(announcements).toContain('Recording saved.'));
+    await waitFor(() => expect(latestStore.project.recordings).toHaveLength(1));
     expect(monitorStopSpy).toHaveBeenCalled();
-    expect(announcements).toEqual([
-      'Recording started. Background music is playing.',
-      'Recording paused.',
-      'Recording resumed.',
-      'Recording stopped. Saving your take.',
-      'Recording saved.',
-    ]);
+    // Saving a take announces nothing at all.
+    expect(announcements).toEqual([]);
 
     // Original backing track volume untouched at 0.90!
     expect(latestStore.project.tracks.find((t) => t.id === backingTrackId)?.volume).toBeCloseTo(0.9, 5);

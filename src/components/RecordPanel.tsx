@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PcmRecorder } from '../audio/recorder';
 import {
   BackgroundPlaybackMonitor,
@@ -9,6 +9,16 @@ import { computeRecordingAlignment, trimAudioHead } from '../audio/recordingSync
 import type { ProjectStore } from '../store/projectStore';
 import { formatTime } from '../types';
 
+/**
+ * Voice recording panel.
+ *
+ * There is exactly ONE primary control: a persistent button whose visible text
+ * and accessible name are always `Record`. Pressing it starts a take; pressing
+ * the same button again stops, saves and returns to idle. Pausing and
+ * discarding are optional secondary controls that only exist while a take is
+ * running. Nothing in this flow moves focus, updates a live region, or speaks:
+ * a singer using TalkBack must never be interrupted mid-performance.
+ */
 export function RecordPanel({
   store,
   position,
@@ -35,13 +45,11 @@ export function RecordPanel({
   const [startPosition, setStartPosition] = useState(0);
   const [replaceTake, setReplaceTake] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const recorderRef = useRef<PcmRecorder | null>(null);
   const monitorRef = useRef<BackgroundPlaybackMonitor | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stopButtonRef = useRef<HTMLButtonElement>(null);
-  const startButtonRef = useRef<HTMLButtonElement>(null);
-  const focusMovedRef = useRef(false);
-  const hadActiveTakeRef = useRef(false);
+  const busyRef = useRef(false);
   // Everything the take needs to be placed must be frozen when recording starts.
   const intendedStartRef = useRef(0);
   const targetTrackRef = useRef('');
@@ -74,37 +82,16 @@ export function RecordPanel({
     if (!positionTouched && !recording) setStartPosition(Number(position.toFixed(3)));
   }, [position, positionTouched, recording]);
 
-  /**
-   * Move accessibility focus to the (stable, timer-free) Stop button once the
-   * recording UI is on screen. Guarded by a ref so timer/level/volume updates
-   * can never steal focus again; nothing else is focused during recording.
-   */
-  useLayoutEffect(() => {
-    if (!recording) return;
-    hadActiveTakeRef.current = true;
-    if (focusMovedRef.current) return;
-    focusMovedRef.current = true;
-    stopButtonRef.current?.focus({ preventScroll: true });
-  }, [recording]);
-
-  // When recording ends the Stop button disappears; give focus back to Start
-  // instead of leaving TalkBack on the document body.
-  useLayoutEffect(() => {
-    if (recording || saving) return;
-    if (!hadActiveTakeRef.current) return;
-    hadActiveTakeRef.current = false;
-    focusMovedRef.current = false;
-    const active = typeof document === 'undefined' ? null : document.activeElement;
-    if (!active || active === document.body) startButtonRef.current?.focus({ preventScroll: true });
-  }, [recording, saving]);
-
   const handleBgMonitorChange = (value: number) => {
     setBgMonitorLevel(value);
     monitorRef.current?.setMonitorLevel(value);
   };
 
   const start = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setError('');
+    setSavedNotice('');
     onPrepareRecording?.();
     const recorder = new PcmRecorder();
     recorderRef.current = recorder;
@@ -113,13 +100,7 @@ export function RecordPanel({
     targetTrackRef.current = targetTrackId;
     playbackOriginRef.current = null;
     playbackTimelineStartRef.current = null;
-    focusMovedRef.current = false;
-    if (countIn > 0) {
-      setStatus(`Count-in ${countIn}s`);
-      store.announce(`Count-in ${countIn} seconds.`);
-    } else {
-      setStatus('Starting microphone');
-    }
+    setStatus(countIn > 0 ? `Count-in ${countIn}s` : 'Starting microphone');
     try {
       await recorder.start({
         deviceId: deviceId || undefined,
@@ -129,10 +110,10 @@ export function RecordPanel({
         onCountIn: (remaining) => setStatus(`Count-in ${remaining.toFixed(1)}s`),
       });
 
-      // Automatically play existing recorded tracks in background, ducked to ~38% (user-adjustable)
-      // without ever mutating original track volumes in the project.
-      // The monitor runs on the recorder's AudioContext so capture and playback
-      // share one clock and can be aligned from measured timestamps.
+      // Existing tracks play in the background, ducked to ~38% (user-adjustable)
+      // without ever mutating original track volumes in the project. The monitor
+      // runs on the recorder's AudioContext so capture and playback share one
+      // clock and the take can be placed from measured timestamps.
       let playingTracks = 0;
       if (playBackground && availableBackingCount > 0) {
         const monResult = await getMonitor().start(store.project, {
@@ -151,12 +132,6 @@ export function RecordPanel({
       setRecording(true);
       setPaused(false);
       setStatus(playingTracks > 0 ? 'Recording with background playback' : 'Recording');
-      // Announce ONCE at recording start (never repeat ducking percentage or timer ticks)
-      store.announce(
-        playingTracks > 0
-          ? 'Recording started. Background music is playing.'
-          : 'Recording started.',
-      );
       timerRef.current = setInterval(() => {
         // Visual-only updates: no live regions, no accessible name changes.
         setElapsed(recorder.elapsed);
@@ -168,12 +143,15 @@ export function RecordPanel({
       setError((e as Error).message);
       setStatus('');
       recorderRef.current = null;
+    } finally {
+      busyRef.current = false;
     }
   };
 
   const stop = async (save: boolean) => {
     const recorder = recorderRef.current;
-    if (!recorder) return;
+    if (!recorder || busyRef.current) return;
+    busyRef.current = true;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -184,9 +162,6 @@ export function RecordPanel({
     setBgActiveTracks(0);
     setSaving(true);
     setStatus(save ? 'Saving take' : 'Discarding take');
-    if (save) {
-      store.announce('Recording stopped. Saving your take.');
-    }
     try {
       const result = await recorder.stop();
       setRecording(false);
@@ -214,6 +189,8 @@ export function RecordPanel({
         const data = trimAudioHead(result.data, alignment.trimStartSeconds);
         const at = alignment.clipStart;
         if (replaceTake) {
+          // Only previous takes on the target track are replaced: imported
+          // karaoke clips are never in `recordings`, so they are never touched.
           for (const take of store.project.recordings) {
             if (take.trackId === target && Math.abs(take.start - at) < 0.2) {
               store.deleteClip(take.id);
@@ -221,36 +198,48 @@ export function RecordPanel({
           }
         }
         const savedDuration = data.length / data.sampleRate;
-        await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true });
-        store.announce('Recording saved.');
-        setStatus(`Saved ${formatTime(savedDuration)} at ${formatTime(at)}`);
+        // `silent`: the recording flow never announces, so a save cannot
+        // interrupt a singer still wearing headphones.
+        await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true, silent: true });
+        setStatus('');
+        setSavedNotice(`Saved ${formatTime(savedDuration)} at ${formatTime(at)}`);
       } else {
-        setStatus('Take discarded');
-        store.announce('Recording stopped. Take discarded.');
+        setStatus('');
+        setSavedNotice('Take discarded');
       }
     } catch (e) {
       setError((e as Error).message);
+      setStatus('');
     } finally {
       recorderRef.current = null;
       setSaving(false);
+      busyRef.current = false;
     }
+  };
+
+  /** One persistent control: start a take, or stop and save the running take. */
+  const handleRecordActivation = () => {
+    if (busyRef.current) return;
+    if (recording && recorderRef.current) {
+      void stop(true);
+      return;
+    }
+    void start();
   };
 
   const togglePause = () => {
     const r = recorderRef.current;
-    if (!r) return;
+    if (!r || busyRef.current) return;
     if (paused) {
       r.resume();
       void monitorRef.current?.resume().catch(() => undefined);
       setPaused(false);
       setStatus(bgActiveTracks > 0 ? 'Recording with background playback' : 'Recording');
-      store.announce('Recording resumed.');
     } else {
       r.pause();
       monitorRef.current?.pause();
       setPaused(true);
       setStatus('Paused');
-      store.announce('Recording paused.');
     }
   };
 
@@ -357,26 +346,35 @@ export function RecordPanel({
       </label>
 
       {/* Decorative visual input level meter — hidden from screen readers so 80ms updates never interrupt singing */}
-      <div className="level-meter" aria-hidden="true">
+      <div className="level-meter" aria-hidden="true" aria-live="off">
         <div className="level-fill" style={{ width: `${Math.min(100, level * 400)}%` }} />
       </div>
 
-      {/* Visual-only recording timer & status — NEVER an aria-live region (discrete events announce via store.announce) */}
-      <div className="timer" aria-live="off">
-        <span aria-hidden="true">{formatTime(elapsed)}</span>
+      {/* Visual-only recording timer & status — never a live region and never
+          readable by a screen reader during a take. */}
+      <div className="timer" aria-hidden="true" aria-live="off">
+        <span>{formatTime(elapsed)}</span>
         {status ? <span> · {status}</span> : null}
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
+      {/* Post-take confirmation is visual only; the takes list below is the
+          durable, navigable source of truth. */}
+      {savedNotice && <div className="hint" aria-live="off">{savedNotice}</div>}
 
       <div className="row">
-        {!recording ? (
-          <button ref={startButtonRef} type="button" className="btn btn-primary" aria-label="Start recording" onClick={start} disabled={saving}>Start recording</button>
-        ) : (
+        <button
+          type="button"
+          className="btn btn-primary record-toggle"
+          aria-disabled={saving || undefined}
+          onClick={handleRecordActivation}
+        >
+          Record
+        </button>
+        {recording && (
           <>
-            <button type="button" className="btn" aria-label={paused ? 'Resume recording' : 'Pause recording'} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
-            <button ref={stopButtonRef} type="button" className="btn btn-primary" aria-label="Stop and save recording" onClick={() => stop(true)} disabled={saving}>Stop and save</button>
-            <button type="button" className="btn btn-danger" aria-label="Discard take" onClick={() => stop(false)} disabled={saving}>Discard take</button>
+            <button type="button" className="btn" aria-label={paused ? 'Resume take' : 'Pause take'} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
+            <button type="button" className="btn btn-danger" onClick={() => void stop(false)}>Discard</button>
           </>
         )}
       </div>

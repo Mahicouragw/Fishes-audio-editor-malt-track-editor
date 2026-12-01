@@ -379,6 +379,30 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     description: 'Recorded hardware synthesizer lead sample bank',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
+  {
+    id: 'tubular-bells',
+    name: 'Tubular Bells',
+    category: 'keyboard',
+    midiProgram: 14,
+    sampleSet: 'tubular_bells',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.0,
+    description: 'Struck orchestral tubular bells — warm Christmas chime',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'glockenspiel',
+    name: 'Glockenspiel',
+    category: 'keyboard',
+    midiProgram: 9,
+    sampleSet: 'glockenspiel',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 1.9,
+    description: 'Bright metallic bell keyboard — classic festive bell tone',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
 ];
 
 export const STRINGS_INSTRUMENTS: InstrumentDef[] = [
@@ -843,6 +867,44 @@ export const DRUM_INSTRUMENTS: InstrumentDef[] = [
     drumCycle: PERCUSSION_SAMPLES,
     description: 'Recorded tambourine, djembe, congas, maraca, cabasa, cowbell, woodblock, guiro & triangle',
     licensedSource: 'Philharmonia Orchestra (CC BY-SA 3.0), AVL Drumkits 1.1 (CC BY-SA) & LinnDrum LM-2 (Public Domain) via oramics/sampled',
+  },
+  {
+    id: 'sleigh-bells',
+    name: 'Sleigh Bells',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'philharmonia_sleigh_bells',
+    isPercussive: true,
+    gainTrim: 0.75,
+    drumMap: {
+      60: 'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
+      61: 'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__long_mezzo-forte_shaken.mp3',
+    },
+    drumCycle: [
+      'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
+      'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__long_forte_shaken.mp3',
+    ],
+    description: 'Recorded orchestral sleigh/jingle bells — shaken festive jingle',
+    licensedSource: 'Philharmonia Orchestra Percussion (CC BY-SA 3.0) via oramics/sampled',
+  },
+  {
+    id: 'shaker',
+    name: 'Shaker',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'philharmonia_shakers',
+    isPercussive: true,
+    gainTrim: 0.8,
+    drumMap: {
+      60: 'ORCHESTRA/percussion/samples/lemon%20shaker/lemon-shaker__long_mezzo-forte_shaken.mp3',
+      61: 'ORCHESTRA/percussion/samples/banana%20shaker/banana-shaker__long_forte_shaken.mp3',
+    },
+    drumCycle: [
+      'ORCHESTRA/percussion/samples/lemon%20shaker/lemon-shaker__long_mezzo-forte_shaken.mp3',
+      'ORCHESTRA/percussion/samples/banana%20shaker/banana-shaker__long_forte_shaken.mp3',
+    ],
+    description: 'Recorded hand shakers — soft sustained festive shaker',
+    licensedSource: 'Philharmonia Orchestra Percussion (CC BY-SA 3.0) via oramics/sampled',
   },
 ];
 
