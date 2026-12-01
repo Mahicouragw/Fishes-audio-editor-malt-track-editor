@@ -67,7 +67,13 @@ export function SilencePanel({ store }: { store: ProjectStore }) {
         const t = p.tracks.find((x) => x.id === target.id);
         if (!t) return p;
         const c = t.clips.find((x) => x.id === clip.id);
-        if (c) { c.assetId = asset.id; c.duration = outcome.data!.length / outcome.data!.sampleRate; }
+        if (c) {
+          c.assetId = asset.id;
+          c.duration = outcome.data!.length / outcome.data!.sampleRate;
+          // Trimming silence can shorten the audio: never leave the clip asking
+          // for source samples past the end of the new asset.
+          c.sourceStart = 0;
+        }
         p.media.push({ assetId: asset.id, name: asset.name, mime: asset.mime, size: asset.size, kind: 'processed', createdAt: Date.now() });
         return p;
       });

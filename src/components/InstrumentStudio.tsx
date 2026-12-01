@@ -99,6 +99,7 @@ export function InstrumentStudio({
   const [partVolumes, setPartVolumes] = useState<PartVolumes>({ ...DEFAULT_VOLUMES });
   const [currentChord, setCurrentChord] = useState<DetectedChord | null>(null);
   const [accompPlaying, setAccompPlaying] = useState(false);
+  const [addingCarol, setAddingCarol] = useState(false);
 
   // Recording & background monitor (auto-ducked to 38%, non-destructive)
   const [playBacking, setPlayBacking] = useState(true);
@@ -374,6 +375,29 @@ export function InstrumentStudio({
       setAccompPlaying(true);
     }
   }, []);
+
+  /**
+   * Renders the complete public-domain Jingle Bells carol with real recorded
+   * samples onto its own track, at the playhead position (always a whole bar
+   * boundary since the carol is rendered from beat 0). The track is not
+   * selected, so the recording target and Voice numbering are untouched.
+   */
+  const handleAddJingleBells = useCallback(async () => {
+    if (addingCarol) return;
+    setAddingCarol(true);
+    setErrorMsg('');
+    try {
+      const tempoForCarol = style === 'jingle-bells' ? tempo : 108;
+      const audio = await accompanimentEngine.renderCarolsToAudioData(44100, tempoForCarol);
+      const { trackId } = await store.importWithNewTrack(audio, 'Jingle Bells carol.wav');
+      store.announce(`Added the Jingle Bells carol on track ${store.project.tracks.find((t) => t.id === trackId)?.name ?? 'Jingle Bells carol'}`);
+      setStatusMsg('Jingle Bells backing added — press Record to sing over it.');
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setAddingCarol(false);
+    }
+  }, [addingCarol, reportError, store, style, tempo]);
 
   // Start synchronized recording with automatic 38% ducked background playback
   const handleStartRecording = useCallback(async () => {
@@ -953,6 +977,8 @@ export function InstrumentStudio({
             onPartVolume={(part, v) =>
               setPartVolumes((prev) => ({ ...prev, [part]: v }))
             }
+            onAddJingleBells={handleAddJingleBells}
+            addingCarol={addingCarol}
           />
         </section>
       )}

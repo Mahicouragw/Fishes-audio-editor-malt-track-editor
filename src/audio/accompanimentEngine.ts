@@ -14,7 +14,7 @@
 import type { AudioData } from '../types';
 import { clamp } from '../types';
 import type { DetectedChord, PatternStep, PartVolumes, Section, StyleName } from './arranger';
-import { getPattern, chordTones } from './arranger';
+import { buildJingleBellsEvents, getPattern, chordTones, JINGLE_BELLS_BEATS } from './arranger';
 import { audioData } from './dsp';
 import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
@@ -72,6 +72,7 @@ export class AccompanimentEngine {
     brass: 0.7,
     organ: 0.6,
     percussion: 0.8,
+    bells: 0.8,
   };
   private step = 0;
   private bar = 0;
@@ -156,11 +157,26 @@ export class AccompanimentEngine {
     this.transpose = semi;
   }
 
+  private isChristmas(): boolean {
+    return this.style === 'christmas' || this.style === 'jingle-bells';
+  }
+
   private preloadChordSamples(chord: DetectedChord): void {
     const tones = chordTones(chord);
     if (this.style === 'indian-classical') {
       void this.engine.preloadNotes('tabla', Object.values(TABLA_BOL_MIDI)).catch(() => undefined);
       void this.engine.preloadNotes('tanpura', tones.tanpura).catch(() => undefined);
+      return;
+    }
+    if (this.isChristmas()) {
+      // Bells, sleigh bells and shaker are the defining voices: warm them up
+      // first so the first bar is never missing the chime.
+      void this.engine.preloadNotes('sleigh-bells', [61, 64, 67, 70, 73, 76]).catch(() => undefined);
+      void this.engine.preloadNotes('shaker', [63, 65, 67, 69]).catch(() => undefined);
+      void this.engine.preloadNotes('christmas-bells', tones.bells).catch(() => undefined);
+      void this.engine.preloadNotes('christmas-strings', tones.strings).catch(() => undefined);
+      void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
+      void this.engine.preloadNotes('electric-bass', [tones.bass]).catch(() => undefined);
       return;
     }
     void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
@@ -314,6 +330,37 @@ export class AccompanimentEngine {
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
 
+    if (stepData.bells && this.volumes.bells > 0.001) {
+      const velocity = clamp(0.7 * master * this.volumes.bells, 0, 1);
+      const bellDuration = Math.max(stepSec * (stepData.bellsHoldSteps ?? 4), 0.9);
+      for (const idx of stepData.bells) {
+        const midi = tones.bells[idx % tones.bells.length];
+        events.push({
+          instrumentId: 'christmas-bells',
+          midi,
+          velocity,
+          startTime,
+          duration: bellDuration,
+          releaseSec: 0.3,
+        });
+      }
+    }
+
+    if (stepData.sleighBells && this.volumes.bells > 0.001) {
+      const velocity = clamp(0.5 * master * this.volumes.bells * stepData.sleighBells, 0, 1);
+      events.push({
+        instrumentId: 'sleigh-bells',
+        midi: 64,
+        velocity,
+        startTime,
+      });
+    }
+
+    if (stepData.shaker && this.volumes.percussion > 0.001) {
+      const velocity = clamp(0.4 * master * this.volumes.percussion * stepData.shaker, 0, 1);
+      events.push({ instrumentId: 'shaker', midi: 63, velocity, startTime });
+    }
+
     if (stepData.drums && this.volumes.drums > 0.001) {
       const velocity = clamp(0.85 * master * this.volumes.drums, 0, 1);
       for (const d of stepData.drums) {
@@ -410,7 +457,7 @@ export class AccompanimentEngine {
       for (const idx of stepData.strings) {
         const midi = tones.strings[idx % tones.strings.length];
         events.push({
-          instrumentId: 'string-ensemble',
+          instrumentId: this.isChristmas() ? 'christmas-strings' : 'string-ensemble',
           midi,
           velocity,
           startTime,
@@ -519,6 +566,27 @@ export class AccompanimentEngine {
     }
 
     return this.engine.renderEventsToAudioData(events, safeDuration, sampleRate);
+  }
+
+  /**
+   * Renders the public-domain Jingle Bells carol (bell melody, sleigh bells,
+   * shaker, warm strings, soft piano, bass) with the exact same recorded
+   * samples used live. Beats are converted with this engine's current tempo, so
+   * the carol always matches the style's tempo and stays on one musical grid.
+   */
+  async renderCarolsToAudioData(sampleRate = 44100, tempo = this.tempo): Promise<AudioData> {
+    const safeRate = Math.max(8000, Math.round(sampleRate));
+    const secondsPerBeat = 60 / Math.max(40, Math.min(200, tempo));
+    const duration = JINGLE_BELLS_BEATS * secondsPerBeat;
+    const events = buildJingleBellsEvents(tempo).map((ev) => ({
+      instrumentId: ev.instrumentId,
+      midi: ev.midi,
+      velocity: ev.velocity,
+      startTime: ev.beat * secondsPerBeat,
+      duration: ev.beats * secondsPerBeat,
+      releaseSec: 0.28,
+    }));
+    return this.engine.renderEventsToAudioData(events, duration, safeRate);
   }
 }
 

@@ -26,8 +26,14 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
         setBusy(`Decoding ${file.name}`);
         setProgress(i / files.length);
         const data = await decodeAudioFile(file, (p) => setProgress((i + p) / files.length));
-        const target = trackId ?? store.project.selectedTrackId ?? store.project.tracks[0]?.id;
-        await store.importAudioData(data, file.name, target);
+        if (trackId) {
+          // Explicit destination track chosen by the user.
+          await store.importAudioData(data, file.name, trackId, 0);
+        } else {
+          // Home imports land on their own track and never change the Voice
+          // numbering or the recording target.
+          await store.importWithNewTrack(data, file.name);
+        }
       }
       store.announce(`Imported ${files.length} file(s)`);
       onOpenStudio();
@@ -52,7 +58,7 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
       // extracted audio and never silently discards the video.
       await store.storeVideoOriginal(file);
       const data = await extractAudioFromVideo(file, (p, m) => { setProgress(p); setBusy(m); });
-      await store.importAudioData(data, `${file.name} (audio)`, store.project.selectedTrackId ?? store.project.tracks[0]?.id);
+      await store.importWithNewTrack(data, `${file.name} (audio)`);
       store.announce(`Extracted audio from ${file.name}; the original video is kept in this project's media`);
       onOpenStudio();
     } catch (e) {
@@ -76,9 +82,9 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
         setBusy(`Decoding ${file.name}`);
         setProgress(i / files.length);
         const data = await decodeAudioFile(file, (p) => setProgress((i + p) / files.length));
-        await store.importAudioData(data, file.name);
+        await store.importWithNewTrack(data, file.name);
       }
-      store.announce(`Imported ${files.length} files for merging`);
+      store.announce(`Imported ${files.length} file(s) for merging`);
       onOpenStudio('merge');
     } catch (e) {
       setError((e as Error).message);
@@ -152,7 +158,6 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
           <button type="button" className="btn" aria-label="Open karaoke recording" onClick={() => onOpenStudio('record')}>Open Karaoke</button>
         </section>
 
-        <section className="home-card">
         <section className="home-card" style={{ borderColor: 'var(--accent)', borderWidth: 2 }}>
           <h2>🎹 Create Instrument Track</h2>
           <p>Real sampled instruments — Grand Piano, Guitar, Bass, Drums. Play keyboard while hearing vocals/background, record as separate track. Authentic open-licensed samples (FluidR3_GM, MusyngKite, FatBoy, Pearl Master Studio, AVL Drumkits, TR-505, Philharmonia).</p>
@@ -160,6 +165,7 @@ export function HomePage({ store, onOpenStudio, onOpenInstruments }: { store: Pr
           <p className="hint">Instruments → Keyboard → Grand Piano → Play while background plays → Record → Saved as separate track, all tracks play together.</p>
         </section>
 
+        <section className="home-card">
           <h2><Clock size={20} aria-hidden="true" /> Recent Projects</h2>
           {recents.length ? (
             <ul className="region-list" aria-label="Recent projects">

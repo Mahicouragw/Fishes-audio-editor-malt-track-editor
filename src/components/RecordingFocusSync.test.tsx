@@ -37,10 +37,10 @@ function Harness({
   );
 }
 
-const fakeContext = { state: 'running', sampleRate: 44100 } as unknown as AudioContext;
+const fakeContext = { state: 'running', sampleRate: 44100, currentTime: 5.0 } as unknown as AudioContext;
 
 function mockRecorder(options: {
-  captureStartContextTime: number;
+  captureStartContextTime: number | null;
   latencySeconds?: number;
   lengthFrames?: number;
 }): { order: string[] } {
@@ -51,26 +51,34 @@ function mockRecorder(options: {
   vi.spyOn(PcmRecorder.prototype, 'start').mockImplementation(async () => {
     order.push('start');
   });
+  vi.spyOn(PcmRecorder.prototype, 'begin').mockImplementation(() => {
+    order.push('begin');
+  });
   vi.spyOn(PcmRecorder.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(PcmRecorder.prototype, 'resume').mockImplementation(() => {});
+  vi.spyOn(PcmRecorder.prototype, 'armLeadTime', 'get').mockReturnValue(0.08);
   vi.spyOn(PcmRecorder.prototype, 'audioContext', 'get').mockReturnValue(fakeContext);
   vi.spyOn(PcmRecorder.prototype, 'elapsed', 'get').mockImplementation(() => {
     level += 1;
     return level % 7;
   });
-  vi.spyOn(PcmRecorder.prototype, 'level', 'get').mockImplementation(() => (level % 5) / 10);
+  const levelSpy = vi.spyOn(PcmRecorder.prototype, 'level', 'get');
+  levelSpy.mockImplementation(() => (level % 5) / 10);
   vi.spyOn(PcmRecorder.prototype, 'stop').mockImplementation(async () => {
     order.push('stop');
+    const frames = options.lengthFrames ?? 44100;
     return {
-      data: audioData([new Float32Array(options.lengthFrames ?? 44100).fill(0.2)], 44100),
+      data: audioData([new Float32Array(frames).fill(0.2)], 44100),
       blob: new Blob([]),
-      duration: (options.lengthFrames ?? 44100) / 44100,
+      duration: frames / 44100,
       latencySeconds: options.latencySeconds ?? 0,
       captureStartContextTime: options.captureStartContextTime,
     };
   });
 
   vi.spyOn(BackgroundPlaybackMonitor.prototype, 'getContext').mockReturnValue(fakeContext);
+  vi.spyOn(BackgroundPlaybackMonitor.prototype, 'prepare').mockResolvedValue(1);
+  vi.spyOn(BackgroundPlaybackMonitor.prototype, 'clearPrepared').mockImplementation(() => {});
   vi.spyOn(BackgroundPlaybackMonitor.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(BackgroundPlaybackMonitor.prototype, 'resume').mockResolvedValue(undefined);
   vi.spyOn(BackgroundPlaybackMonitor.prototype, 'stop').mockImplementation(() => {});
@@ -85,10 +93,12 @@ afterEach(() => {
 
 async function setup(options: {
   position: number;
-  seedBacking: boolean;
+  /** Track names/backing clips: index 0 becomes Voice 1, etc. */
+  tracks?: Array<{ name: string; hasAudio: boolean }>;
+  recordOntoTrack?: number;
   monitorOriginContextTime?: number;
   monitorTimelineStart?: number;
-  captureStartContextTime: number;
+  captureStartContextTime: number | null;
   latencySeconds?: number;
   lengthFrames?: number;
   onPrepareRecording?: () => void;
@@ -97,29 +107,16 @@ async function setup(options: {
   const { order } = mockRecorder(options);
   const announcements: string[] = [];
   let latestStore!: ProjectStore;
-  const monitorStartSpy = vi.spyOn(BackgroundPlaybackMonitor.prototype, 'start').mockResolvedValue(
-    options.seedBacking
-      ? {
-          started: true,
-          trackCount: 1,
-          clipCount: 1,
-          duration: 8,
-          originalTrackVolumes: { backing: 0.7 },
-          appliedMonitorGain: 0.38,
-          playbackOriginContextTime: options.monitorOriginContextTime ?? 20,
-          timelineStart: options.monitorTimelineStart ?? options.position,
-        }
-      : {
-          started: false,
-          trackCount: 0,
-          clipCount: 0,
-          duration: 0,
-          originalTrackVolumes: {},
-          appliedMonitorGain: 0.38,
-          playbackOriginContextTime: null,
-          timelineStart: options.position,
-        },
-  );
+  const monitorStartSpy = vi.spyOn(BackgroundPlaybackMonitor.prototype, 'start').mockResolvedValue({
+    started: options.tracks?.some((t) => t.hasAudio && t.name !== `DEST`) ?? false,
+    trackCount: options.tracks?.filter((t) => t.hasAudio).length ?? 0,
+    clipCount: options.tracks?.filter((t) => t.hasAudio).length ?? 0,
+    duration: 30,
+    originalTrackVolumes: {},
+    appliedMonitorGain: 0.38,
+    playbackOriginContextTime: options.monitorOriginContextTime ?? 20,
+    timelineStart: options.monitorTimelineStart ?? options.position,
+  });
 
   render(
     <Harness
@@ -132,157 +129,352 @@ async function setup(options: {
   const getStore = () => latestStore;
   await waitFor(() => expect(getStore()?.loading).toBe(false));
 
-  if (options.seedBacking) {
-    const backingId = getStore().project.tracks[0].id;
+  // Build the requested track layout.
+  const layout = options.tracks ?? [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }];
+  const ids: string[] = [];
+  const existing = [...getStore().project.tracks];
+  // Delete the default tracks, then create the requested layout in order.
+  await act(async () => {
+    for (const track of existing) getStore().deleteTrack(track.id);
+  });
+  for (const spec of layout) {
+    let id = '';
     await act(async () => {
-      await getStore().addClip(backingId, audioData([new Float32Array(4410).fill(0.1)], 44100), 'Backing');
-      getStore().selectTrack(getStore().project.tracks[1].id);
+      id = getStore().addTrack(spec.name, { silent: true });
     });
-  } else {
-    act(() => getStore().selectTrack(getStore().project.tracks[1].id));
+    ids.push(id);
+    if (spec.hasAudio) {
+      await act(async () => {
+        await getStore().addClip(id, audioData([new Float32Array(44100).fill(0.1)], 44100), spec.name, 0);
+      });
+    }
   }
-
-  return { announcements, order, getStore, monitorStartSpy };
+  const recordIndex = options.recordOntoTrack ?? layout.length - 1;
+  return { announcements, order, getStore, monitorStartSpy, ids, recordTrackId: ids[recordIndex] };
 }
 
-describe('recording accessibility focus', () => {
-  it('moves focus to the Stop button exactly once, keeps it there, and never re-announces', async () => {
+/** The single Record button, by its one stable accessible name. */
+const recordButton = () => screen.getByRole('button', { name: 'Record' });
+
+describe('single silent Record button', () => {
+  it('keeps one stable Record button and never announces or moves focus while a take runs', async () => {
     const s = await setup({
       position: 10,
-      seedBacking: true,
-      monitorOriginContextTime: 20.15,
+      tracks: [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }],
       captureStartContextTime: 20.4,
     });
     s.announcements.length = 0;
 
-    const startButton = screen.getByRole('button', { name: /^Start recording$/i });
-    startButton.focus();
-    expect(document.activeElement).toBe(startButton);
+    const button = recordButton();
+    expect(button.textContent?.trim()).toBe('Record');
+    expect(button.getAttribute('aria-live')).toBeNull();
+    button.focus();
+    expect(document.activeElement).toBe(button);
 
     await act(async () => {
-      fireEvent.click(startButton);
+      fireEvent.click(button);
     });
+    await waitFor(() => expect(s.order).toContain('begin'));
 
-    const stopButton = await screen.findByRole('button', { name: /^Stop and save recording$/i });
-    await waitFor(() => expect(document.activeElement).toBe(stopButton));
+    // The SAME node survives: one Record button, still named Record.
+    const sameButton = recordButton();
+    expect(sameButton).toBe(button);
+    expect(sameButton.textContent?.trim()).toBe('Record');
+    expect(document.activeElement).toBe(button);
 
-    // One announcement for the start transition only.
-    expect(s.announcements).toEqual(['Recording started. Background music is playing.']);
-
-    // The accessible name is stable and contains no timer.
-    expect(stopButton.getAttribute('aria-label')).toBe('Stop and save recording');
-    expect(stopButton.textContent).toBe('Stop and save');
-
-    // Timer + meter + ducking slider update for several cycles.
+    // Let the timer/level meters tick several times.
     await new Promise((r) => setTimeout(r, 300));
-    expect(document.activeElement).toBe(stopButton);
-    expect(stopButton.getAttribute('aria-label')).toBe('Stop and save recording');
-    expect(s.announcements).toHaveLength(1);
+    expect(recordButton()).toBe(button);
+    expect(document.activeElement).toBe(button);
 
-    const slider = screen.getByRole('slider', { name: /^Background monitor volume$/i });
-    fireEvent.change(slider, { target: { value: '0.5' } });
-    expect(document.activeElement).toBe(stopButton);
-    expect(s.announcements).toHaveLength(1);
-
-    // Pause/resume are user actions: focus is not moved automatically either.
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Pause recording$/i }));
-    });
-    expect(document.activeElement).toBe(stopButton);
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Resume recording$/i }));
-    });
-    expect(document.activeElement).toBe(stopButton);
+    // ZERO announcements for starting, running or stopping a take — a screen
+    // reader must never speak over a performance.
+    expect(s.announcements).toEqual([]);
 
     await act(async () => {
-      fireEvent.click(stopButton);
+      fireEvent.click(button);
     });
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
 
-    // Focus goes back to a real control (Start), not the document body.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Start recording$/i })));
+    // Still the same control, same name, same focus; still silent.
+    expect(recordButton()).toBe(button);
+    expect(button.textContent?.trim()).toBe('Record');
+    expect(document.activeElement).toBe(button);
+    expect(s.announcements).toEqual([]);
+  });
+
+  it('has no live recording timer, meter or recording status in the accessibility tree', async () => {
+    const s = await setup({
+      position: 0,
+      tracks: [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }],
+      captureStartContextTime: 3,
+    });
+    const { container } = { container: document.body };
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.order).toContain('begin'));
+    expect(container.querySelector('.level-meter')?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('.timer')?.getAttribute('aria-live')).toBe('off');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    // No second live region was introduced by the recorder.
+    expect(container.querySelectorAll('[aria-live="polite"]').length).toBe(1);
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
   });
 });
 
-describe('recording timeline placement', () => {
-  it('places the take using measured capture/playback timestamps', async () => {
-    const prepareOrder: string[] = [];
+describe('karaoke sync across every track layout', () => {
+  it('places a Voice 2 take exactly where the karaoke track is playing (scenario A)', async () => {
     const s = await setup({
-      position: 10,
-      seedBacking: true,
-      monitorOriginContextTime: 20.15,
-      captureStartContextTime: 20.4, // capture began 0.25 s after the music origin
+      position: 0,
+      tracks: [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }],
+      recordOntoTrack: 1,
+      captureStartContextTime: 20.08,
+      monitorOriginContextTime: 20.0,
       lengthFrames: 44100,
-      onPrepareRecording: () => prepareOrder.push('prepare'),
     });
-    const targetId = s.getStore().project.tracks[1].id;
-
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Start recording$/i }));
+      fireEvent.click(recordButton());
     });
-    const stopButton = await screen.findByRole('button', { name: /^Stop and save recording$/i });
     await act(async () => {
-      fireEvent.click(stopButton);
+      fireEvent.click(recordButton());
     });
-
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
-    const track = s.getStore().project.tracks.find((t) => t.id === targetId)!;
-    expect(track.clips).toHaveLength(1);
-    expect(track.clips[0].start).toBeCloseTo(10.25, 3);
-    // Full take kept: no head trim was necessary.
-    expect(track.clips[0].duration).toBeCloseTo(1, 3);
-
-    // The transport is stopped before the microphone opens (no duplicate playback).
-    expect(prepareOrder).toEqual(['prepare']);
-    expect(s.order[0]).toBe('start');
-    // Background monitoring shares the recorder's AudioContext, so timestamps match.
-    expect(s.monitorStartSpy).toHaveBeenCalledTimes(1);
-    expect(s.monitorStartSpy.mock.calls[0][1]).toMatchObject({ startAt: 10, context: fakeContext });
+    const take = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!.clips[0];
+    expect(take.start).toBeCloseTo(0.08, 3);
+    expect(take.duration).toBeCloseTo(1, 3);
   });
 
-  it('applies no latency compensation when nothing is playing in the background', async () => {
+  it('places a Voice 3 take correctly when Voice 2 holds the karaoke audio (scenario B)', async () => {
+    const s = await setup({
+      position: 12.5,
+      tracks: [
+        { name: 'Voice 1', hasAudio: false },
+        { name: 'Karaoke', hasAudio: true },
+        { name: 'Voice 3', hasAudio: false },
+      ],
+      recordOntoTrack: 2,
+      captureStartContextTime: 20.04,
+      monitorOriginContextTime: 20.0,
+      lengthFrames: 44100,
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
+    const project = s.getStore().project;
+    // Nothing was written onto the karaoke track.
+    expect(project.tracks[1].clips).toHaveLength(1);
+    expect(project.tracks[1].name).toBe('Karaoke');
+    const take = project.tracks[2].clips[0];
+    expect(take.start).toBeCloseTo(12.54, 3);
+    expect(s.monitorStartSpy.mock.calls[0][1]).toMatchObject({
+      startAt: 12.5,
+      context: fakeContext,
+      startAtContextTime: 5.08,
+    });
+  });
+
+  it('gives a Voice 1 take and a Voice 3 take identical timing against the same karaoke bed (scenario C)', async () => {
+    const s = await setup({
+      position: 7,
+      tracks: [
+        { name: 'Voice 1', hasAudio: false },
+        { name: 'Karaoke', hasAudio: true },
+        { name: 'Voice 3', hasAudio: false },
+      ],
+      recordOntoTrack: 0,
+      captureStartContextTime: 20.02,
+      monitorOriginContextTime: 20.0,
+      lengthFrames: 22050,
+    });
+    const [voice1Id, , voice3Id] = s.ids;
+
+    // Take 1 on Voice 1.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Recording target track' }), {
+      target: { value: voice1Id },
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
+    expect(s.getStore().project.tracks.find((t) => t.id === voice1Id)!.clips).toHaveLength(1);
+
+    // Record again on Voice 3; same position, same measured capture offset,
+    // different target track. (Replacing is per-track, so both takes stay.)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Recording target track' }), {
+      target: { value: voice3Id },
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.getStore().project.recordings.length).toBe(2));
+    const project = s.getStore().project;
+    const take1 = project.tracks.find((t) => t.id === voice1Id)!.clips[0];
+    const take3 = project.tracks.find((t) => t.id === voice3Id)!.clips[0];
+    expect(take1.start).toBeCloseTo(7.02, 3);
+    expect(take3.start).toBeCloseTo(take1.start, 6);
+    expect(take3.duration).toBeCloseTo(take1.duration, 6);
+  });
+
+  it('keeps timing identical for several imports of different lengths and positions', async () => {
+    const s = await setup({
+      position: 4,
+      tracks: [
+        { name: 'Intro Short', hasAudio: true },
+        { name: 'Karaoke Full', hasAudio: true },
+        { name: 'Voice 2', hasAudio: false },
+      ],
+      recordOntoTrack: 2,
+      captureStartContextTime: 30.03,
+      monitorOriginContextTime: 30.0,
+      lengthFrames: 44100,
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
+    expect(s.getStore().project.tracks[2].clips[0].start).toBeCloseTo(4.03, 3);
+  });
+});
+
+describe('measured alignment, never guessed', () => {
+  it('applies no latency compensation when nothing plays in the background', async () => {
     const s = await setup({
       position: 10,
-      seedBacking: false,
+      tracks: [{ name: 'Voice 1', hasAudio: false }, { name: 'Voice 2', hasAudio: false }],
+      recordOntoTrack: 1,
       captureStartContextTime: 20.4,
       latencySeconds: 0.5, // must be ignored entirely
-    });
-    const targetId = s.getStore().project.tracks[1].id;
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Start recording$/i }));
+      lengthFrames: 44100,
     });
     await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: /^Stop and save recording$/i }));
+      fireEvent.click(recordButton());
     });
-
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
-    const track = s.getStore().project.tracks.find((t) => t.id === targetId)!;
-    expect(track.clips[0].start).toBeCloseTo(10, 3);
-    expect(track.clips[0].duration).toBeCloseTo(1, 3);
+    const take = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!.clips[0];
+    expect(take.start).toBeCloseTo(10, 3);
+    expect(take.duration).toBeCloseTo(1, 3);
   });
 
   it('trims microphone pre-roll and keeps the clip at the chosen position', async () => {
     const s = await setup({
       position: 10,
-      seedBacking: true,
+      tracks: [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }],
+      recordOntoTrack: 1,
       monitorOriginContextTime: 20.5,
-      captureStartContextTime: 20.0, // mic was running 0.5 s before the music origin
+      captureStartContextTime: 20.0, // mic was armed 0.5 s before the music
       lengthFrames: 44100,
     });
-    const targetId = s.getStore().project.tracks[1].id;
-
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Start recording$/i }));
+      fireEvent.click(recordButton());
     });
     await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: /^Stop and save recording$/i }));
+      fireEvent.click(recordButton());
     });
-
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
-    const track = s.getStore().project.tracks.find((t) => t.id === targetId)!;
-    expect(track.clips[0].start).toBeCloseTo(10, 3);
-    // 0.5 s of pre-roll removed, the remaining 0.5 s of performance kept.
-    expect(track.clips[0].duration).toBeCloseTo(0.5, 3);
+    const take = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!.clips[0];
+    expect(take.start).toBeCloseTo(10, 3);
+    // 0.5 s of pre-roll removed; the performance itself is untouched.
+    expect(take.duration).toBeCloseTo(0.5, 3);
+  });
+
+});
+
+describe('recording target safety', () => {
+  it('saves onto the chosen track even when the project selection changes mid-take', async () => {
+    const s = await setup({
+      position: 2,
+      tracks: [
+        { name: 'Karaoke', hasAudio: true },
+        { name: 'Voice 1', hasAudio: false },
+        { name: 'Voice 2', hasAudio: false },
+      ],
+      recordOntoTrack: 2,
+      captureStartContextTime: 20.01,
+      monitorOriginContextTime: 20.0,
+      lengthFrames: 8820,
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    // Something else selects the karaoke track while recording.
+    act(() => s.getStore().selectTrack(s.getStore().project.tracks[0].id));
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
+    const project = s.getStore().project;
+    expect(project.tracks[0].clips).toHaveLength(1); // karaoke untouched
+    expect(project.tracks[2].clips).toHaveLength(1); // take on Voice 2
+    expect(project.tracks[1].clips).toHaveLength(0);
+  });
+
+  it('never deletes imported karaoke audio when replacing a take', async () => {
+    const s = await setup({
+      position: 0,
+      tracks: [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }],
+      recordOntoTrack: 1,
+      captureStartContextTime: 20.01,
+      monitorOriginContextTime: 20.0,
+      lengthFrames: 4410,
+    });
+    // Two takes at the same position: the second replaces the first only.
+    s.announcements.length = 0;
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        fireEvent.click(recordButton());
+      });
+      await act(async () => {
+        fireEvent.click(recordButton());
+      });
+      await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
+    }
+    const project = s.getStore().project;
+    expect(project.tracks[0].clips).toHaveLength(1); // karaoke survives
+    expect(project.tracks[1].clips).toHaveLength(1); // one current take
+    expect(s.announcements).toEqual([]);
+  });
+
+  it('renaming the target track does not break recording target selection', async () => {
+    const s = await setup({
+      position: 1,
+      tracks: [{ name: 'Karaoke', hasAudio: true }, { name: 'Voice 2', hasAudio: false }],
+      recordOntoTrack: 1,
+      captureStartContextTime: 20.02,
+      monitorOriginContextTime: 20.0,
+      lengthFrames: 4410,
+    });
+    act(() => s.getStore().renameTrack(s.recordTrackId, 'Lead Vocal'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Recording target track' }), {
+      target: { value: s.recordTrackId },
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await act(async () => {
+      fireEvent.click(recordButton());
+    });
+    await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
+    const track = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!;
+    expect(track.clips).toHaveLength(1);
+    expect(track.name).toBe('Lead Vocal');
   });
 });

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import {
   ALL_INSTRUMENTS,
   BASS_INSTRUMENTS,
+  CHRISTMAS_INSTRUMENTS,
   DRUM_INSTRUMENTS,
   GUITAR_INSTRUMENTS,
   INDIAN_INSTRUMENTS,
@@ -99,9 +100,10 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
     expect(BASS_INSTRUMENTS.length).toBe(6);
     expect(DRUM_INSTRUMENTS.length).toBe(8);
     expect(OTHER_INSTRUMENTS.length).toBe(4);
-    expect(ALL_INSTRUMENTS.length).toBe(49);
+    expect(CHRISTMAS_INSTRUMENTS.length).toBe(6);
+    expect(ALL_INSTRUMENTS.length).toBe(55);
 
-    // All 7 musical style presets resolve to real instruments
+    // All musical style presets resolve to real instruments (Christmas added)
     expect(INSTRUMENT_STYLE_PRESETS.map((p) => p.id)).toEqual([
       'classical',
       'cinematic',
@@ -110,6 +112,8 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
       'soft',
       'orchestral',
       'indian-classical',
+      'christmas',
+      'jingle-bells',
     ]);
     for (const preset of INSTRUMENT_STYLE_PRESETS) {
       expect(getInstrument(preset.instrumentId)).toBeDefined();

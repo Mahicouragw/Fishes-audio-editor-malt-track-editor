@@ -61,19 +61,26 @@ export function isVoiceTrackName(name: string): boolean {
 }
 
 /**
- * Next number in the Voice sequence. Uses the highest existing Voice number so
- * deleting a track never renames anything and never hands out a duplicate:
- * `Voice 1, Voice 2` → 3; `Voice 1, Voice 3` → 4; nothing voice-named → 1.
+ * Next free number in the Voice sequence.
+ *
+ * Voice numbering is independent of imported audio and instrument tracks: they
+ * never consume a number. Renaming a voice track away from `Voice N` frees its
+ * number again, and deleting a voice track does too, so `Voice 1, Voice 2,
+ * Voice 3, Voice 4` is always handed out in that order — the *next available*
+ * slot, not the highest used number plus one:
+ *   `Voice 1, Voice 2` → 3   `Voice 1, Voice 3` → 2   `Karaoke` → 1
  */
 export function nextVoiceTrackNumber(tracks: Array<Pick<Track, 'name'>>): number {
-  let highest = 0;
+  const used = new Set<number>();
   for (const track of tracks) {
     const match = track.name?.trim().match(VOICE_TRACK_NAME);
     if (!match) continue;
     const value = Number(match[1]);
-    if (Number.isFinite(value) && value > highest) highest = value;
+    if (Number.isFinite(value) && value > 0) used.add(value);
   }
-  return highest + 1;
+  let next = 1;
+  while (used.has(next)) next++;
+  return next;
 }
 
 export function nextVoiceTrackName(tracks: Array<Pick<Track, 'name'>>): string {
@@ -81,6 +88,17 @@ export function nextVoiceTrackName(tracks: Array<Pick<Track, 'name'>>): string {
 }
 
 /** Appends " (2)", " (3)"… until the name is not already used by a track. */
+/**
+ * A file imported onto a track gives that track the file's own name, which is
+ * what makes a project readable: the karaoke track says `karaoke.mp3` and the
+ * voice tracks stay `Voice 1 … N`. Only a file name of `Voice 3` would be
+ * rewritten (to `Voice 3 (2)`-style uniqueness) so numbering stays honest.
+ */
+export function importedTrackName(fileName: string): string {
+  const base = fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '').trim();
+  return base || fileName.trim() || 'Imported audio';
+}
+
 export function uniqueTrackName(tracks: Array<Pick<Track, 'name'>>, desired: string): string {
   const base = desired.trim() || 'Track';
   const taken = new Set(tracks.map((track) => track.name.trim().toLowerCase()));
@@ -326,7 +344,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const canRedo = future.current.length > 0;
 
   // Track helpers
-  const addTrack = useCallback((name?: string, opts?: { silent?: boolean }): string => {
+  const addTrack = useCallback((name?: string, opts?: { silent?: boolean; select?: boolean }): string => {
     let newTrackId = '';
     updateProject((p) => {
       // Voice numbering counts ONLY voice tracks. Imported audio and instrument
@@ -338,8 +356,10 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       p.tracks.push(track);
       return p;
     });
-    // Auto-select the new track so karaoke / recording lands where the user expects
-    if (newTrackId) updateView({ selectedTrackId: newTrackId });
+    // Auto-select the new track so karaoke / recording lands where the user expects.
+    // Callers that add a track only as a destination (imports, instrument takes)
+    // pass `select: false` so the user's current recording target is untouched.
+    if (newTrackId && opts?.select !== false) updateView({ selectedTrackId: newTrackId });
     if (!opts?.silent) announce('Track added');
     return newTrackId;
   }, [announce, updateProject, updateView]);
@@ -380,12 +400,20 @@ export function useProjectStore(options: UseProjectOptions = {}) {
 
   const deleteTrack = useCallback((trackId: string) => {
     updateProject((p) => {
+      const removed = p.tracks.find((t) => t.id === trackId);
       p.tracks = p.tracks.filter((t) => t.id !== trackId);
       if (p.selectedTrackId === trackId) p.selectedTrackId = p.tracks[0]?.id ?? null;
       const removedClipIds = new Set(p.harmonies.filter((h) => h.sourceTrackId === trackId || h.targetTrackId === trackId).map((h) => h.clipId).filter(Boolean));
       p.harmonies = p.harmonies.filter((h) => h.sourceTrackId !== trackId && h.targetTrackId !== trackId);
       for (const track of p.tracks) {
         track.clips = track.clips.filter((c) => !removedClipIds.has(c.id));
+      }
+      // Never leave a take pointing at a track that no longer exists: the
+      // recordings list drives the takes panel and the retake logic, so a
+      // stale entry could delete an unrelated clip on a later retake.
+      if (removed) {
+        const goneClipIds = new Set(removed.clips.map((c) => c.id));
+        p.recordings = p.recordings.filter((r) => r.trackId !== trackId && !goneClipIds.has(r.id));
       }
       return p;
     });
@@ -520,14 +548,15 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     data: AudioData,
     name: string,
     start?: number,
-    opts: { recording?: boolean } = {},
+    opts: { recording?: boolean; silent?: boolean } = {},
   ): Promise<string> => {
     const asset = await storeAudioData(data, name, opts.recording ? 'recording' : 'audio');
     cacheAudioData(asset.id, data);
     let clipId = '';
     updateProject((p) => {
-      const track = p.tracks.find((t) => t.id === trackId);
-      if (!track) return p;
+      const found = p.tracks.find((t) => t.id === trackId);
+      if (!found) return p;
+      const track = found;
       const duration = data.length / data.sampleRate;
       const at = start ?? p.tracks.flatMap((t) => t.clips.map((c) => c.start + c.duration)).reduce((m, v) => Math.max(m, v), 0);
       const clip = makeClip(asset.id, name, at, duration);
@@ -553,9 +582,48 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       }
       return p;
     });
-    announce(`Added ${name}`);
+    // Silent for caller-driven events that already have one discrete message.
+    if (!opts.silent) announce(`Added ${name}`);
     return asset.id;
   }, [announce, updateProject]);
+
+  /**
+   * Saves a microphone take onto a specific track, so a recording can never land
+   * on a track that merely happened to be selected when it finished.
+   *
+   * `replaceTake` removes *only* earlier recordings of this same track starting
+   * at the same position. Imported audio (a karaoke file, an instrument take)
+   * is never treated as a previous take, and no other track is ever touched.
+   */
+  const addRecording = useCallback(async (
+    trackId: string,
+    data: AudioData,
+    name: string,
+    start: number,
+    opts: { replaceTake?: boolean; silent?: boolean } = {},
+  ): Promise<{ assetId: string; replacedTakeIds: string[] }> => {
+    const replacedTakeIds: string[] = [];
+    if (opts.replaceTake) {
+      for (const take of projectRef.current.recordings) {
+        if (take.trackId === trackId && Math.abs(take.start - start) < 0.2) replacedTakeIds.push(take.id);
+      }
+      if (replacedTakeIds.length) {
+        updateProject((p) => {
+          const ids = new Set(replacedTakeIds);
+          for (const track of p.tracks) track.clips = track.clips.filter((c) => !ids.has(c.id));
+          p.harmonies = p.harmonies.filter((h) => !h.clipId || !ids.has(h.clipId));
+          p.recordings = p.recordings.filter((r) => !ids.has(r.id));
+          if (p.selectedClipId && ids.has(p.selectedClipId)) p.selectedClipId = null;
+          return p;
+        }, false);
+      }
+    }
+    const assetId = await addClip(trackId, data, name, start, {
+      recording: true,
+      silent: opts.silent ?? true,
+    });
+    return { assetId, replacedTakeIds };
+  }, [addClip, updateProject]);
 
   const updateClip = useCallback((clipId: string, patch: Partial<Clip>) => {
     updateProject((p) => {
@@ -613,7 +681,21 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [updateProject]);
 
   // Harmony — real shifted-signal layers managed independently
-  const addHarmony = useCallback(async (sourceTrackId: string, targetTrackId: string, semitones: number, data: AudioData) => {
+  /**
+   * Adds a real pitch-shifted harmony layer.
+   *
+   * The layer is placed at the *source clip's* timeline position, with the same
+   * source offset, so the harmony is sample-aligned with the dry lead vocal.
+   * Only the shifted layer carries the intentional delay applied by the DSP;
+   * the original take, its clip start, and its length are never modified.
+   */
+  const addHarmony = useCallback(async (
+    sourceTrackId: string,
+    targetTrackId: string,
+    semitones: number,
+    data: AudioData,
+    placement?: { start?: number; sourceStart?: number; duration?: number },
+  ) => {
     const asset = await storeAudioData(data, `Harmony ${semitones >= 0 ? '+' : ''}${semitones}`, 'processed');
     cacheAudioData(asset.id, data);
     let harmonyId = '';
@@ -621,8 +703,24 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       const target = p.tracks.find((t) => t.id === targetTrackId);
       if (!target) return p;
       const source = p.tracks.find((t) => t.id === sourceTrackId);
-      const sourceClip = source?.clips[0];
-      const clip = makeClip(asset.id, `Harmony ${semitones >= 0 ? '+' : ''}${semitones}`, sourceClip?.start ?? 0, data.length / data.sampleRate);
+      // Prefer the exact clip that was harmonised; fall back to the track's
+      // longest clip (the real take) rather than blindly clips[0].
+      const requested = placement?.start !== undefined
+        ? source?.clips.find((c) => Math.abs(c.start - placement.start!) < 0.001)
+        : undefined;
+      const sourceClip = requested
+        ?? (source && source.clips.length > 1
+          ? [...source.clips].sort((a, b) => b.duration - a.duration)[0]
+          : source?.clips[0]);
+      const clip = makeClip(
+        asset.id,
+        `Harmony ${semitones >= 0 ? '+' : ''}${semitones}`,
+        placement?.start ?? sourceClip?.start ?? 0,
+        placement?.duration ?? data.length / data.sampleRate,
+      );
+      if (placement?.sourceStart !== undefined) {
+        clip.sourceStart = sourceClip?.sourceStart ?? 0;
+      }
       target.clips.push(clip);
       p.media.push({ assetId: asset.id, name: clip.name, mime: asset.mime, size: asset.size, kind: 'processed', createdAt: Date.now() });
       const harmony: HarmonyLayer = {
@@ -686,11 +784,29 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [announce, updateProject, projectRef]);
 
   // Import helpers
-  const importAudioData = useCallback(async (data: AudioData, name: string, trackId?: string, start?: number, opts: { recording?: boolean } = {}): Promise<string> => {
+  const importAudioData = useCallback(async (data: AudioData, name: string, trackId?: string, start?: number, opts: { recording?: boolean; silent?: boolean } = {}): Promise<string> => {
     const targetId = trackId ?? projectRef.current.tracks[0]?.id;
     if (!targetId) throw new Error('No track available to import into');
     return addClip(targetId, data, name, start, opts);
   }, [addClip]);
+
+  /**
+   * Imports audio onto a brand-new track (never onto an existing recording).
+   *
+   * The new track is named after the file itself, and it is *not* selected, so
+   * importing a karaoke file can never change which Voice track the next take
+   * records to. Voice numbering ignores it entirely.
+   */
+  const importWithNewTrack = useCallback(async (
+    data: AudioData,
+    fileName: string,
+    opts: { start?: number } = {},
+  ): Promise<{ trackId: string; assetId: string }> => {
+    const trackName = importedTrackName(fileName);
+    const trackId = addTrack(trackName, { silent: true, select: false });
+    const assetId = await importAudioData(data, fileName, trackId, opts.start ?? 0, { silent: true });
+    return { trackId, assetId };
+  }, [addTrack, importAudioData]);
 
   const setSelection = useCallback((selection: { start: number; end: number } | null) => {
     updateView({ selection });
@@ -813,6 +929,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     renameAutomationPreset,
     deleteAutomationPreset,
     addClip,
+    addRecording,
     updateClip,
     deleteClip,
     splitClip,
@@ -822,6 +939,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     removeHarmony,
     duplicateHarmony,
     importAudioData,
+    importWithNewTrack,
     storeVideoOriginal,
     setSelection,
     setZoom,

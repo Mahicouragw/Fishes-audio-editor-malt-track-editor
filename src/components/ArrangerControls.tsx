@@ -27,9 +27,12 @@ interface Props {
   onMetronome: (on: boolean) => void;
   onPartVolume: (part: keyof PartVolumes, v: number) => void;
   onTapTempo?: () => void;
+  /** Render the public-domain Jingle Bells carol onto its own track. */
+  onAddJingleBells?: () => void;
+  addingCarol?: boolean;
 }
 
-export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
+export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo, onAddJingleBells, addingCarol }: Props) {
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
   const handleTap = () => {
@@ -64,6 +67,23 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
           </select>
         </label>
       </div>
+
+      {onAddJingleBells && (
+        <div className="row wrap" role="group" aria-label="Songs and carols">
+          <button
+            type="button"
+            className="btn"
+            aria-label="Add Jingle Bells carol as a backing track"
+            onClick={onAddJingleBells}
+            disabled={addingCarol}
+          >
+            {addingCarol ? 'Rendering Jingle Bells…' : '🎄 Add Jingle Bells backing'}
+          </button>
+          <span className="hint">
+            Public-domain carol: bell melody, sleigh bells, shaker, warm strings &amp; soft piano.
+          </span>
+        </div>
+      )}
 
       <div className="style-sections" role="group" aria-label="Intro, Main, Fill, Break, Ending">
         <div className="section-group" role="group" aria-label="Intro">

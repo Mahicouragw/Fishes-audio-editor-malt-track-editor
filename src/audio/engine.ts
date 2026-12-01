@@ -137,6 +137,29 @@ export class PlaybackEngine {
   async play(clips: ScheduledClip[], from: number, duration: number, callbacks: EngineCallbacks = {}): Promise<void> {
     const context = this.ensureContext();
     if (context.state === 'suspended') await context.resume();
+    // A small scheduling cushion is enough: sources are placed on exact
+    // AudioContext timestamps, so the cushion never becomes a timeline shift.
+    return this.playAt(clips, from, duration, callbacks, context.currentTime + 0.045);
+  }
+
+  /**
+   * Plays from an explicit AudioContext origin instead of "now + cushion".
+   *
+   * Recording uses this: the microphone is already capturing on the same
+   * AudioContext, so the backing track is scheduled at a single future
+   * timestamp that both the capture and the song timeline agree on. The origin
+   * returned by `getOriginContextTime()` is exactly the timestamp the first
+   * backing sample is rendered at — never the moment this method was called.
+   */
+  async playAt(
+    clips: ScheduledClip[],
+    from: number,
+    duration: number,
+    callbacks: EngineCallbacks = {},
+    originContextTime?: number,
+  ): Promise<void> {
+    const context = this.ensureContext();
+    if (context.state === 'suspended') await context.resume();
     this.clearSources();
     this.clearTimer();
     this.clips = clips;
@@ -150,7 +173,9 @@ export class PlaybackEngine {
       callbacks.onEnded?.();
       return;
     }
-    const now = context.currentTime + 0.045;
+    const now = originContextTime !== undefined && Number.isFinite(originContextTime)
+      ? Math.max(context.currentTime, originContextTime)
+      : context.currentTime + 0.045;
     this.originContextTime = now;
     this.originTimeline = startAt;
     const currentToken = this.token;

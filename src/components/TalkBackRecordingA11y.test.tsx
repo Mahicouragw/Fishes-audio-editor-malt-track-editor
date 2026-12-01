@@ -73,31 +73,21 @@ afterEach(() => {
 });
 
 describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Recording', () => {
-  it('Voice Recording: silences continuous timer, level-meter, and ducking chatter while announcing discrete start/pause/resume/stop/save events once', async () => {
-    // Mock PcmRecorder so recording ticks simulate rising elapsed time & fluctuating microphone level
+  it('Voice Recording: one silent Record button starts and stops the take without a single TalkBack interruption', async () => {
     let mockElapsed = 0;
-    let mockLevel = 0.05;
-    let paused = false;
+    let mockLevel = 0.12;
     let tickHandle: ReturnType<typeof setInterval> | null = null;
 
     vi.spyOn(PcmRecorder, 'listInputDevices').mockResolvedValue([]);
     vi.spyOn(PcmRecorder.prototype, 'start').mockImplementation(async () => {
       mockElapsed = 0;
       mockLevel = 0.12;
-      paused = false;
       tickHandle = setInterval(() => {
-        if (!paused) {
-          mockElapsed += 0.1;
-          mockLevel = 0.08 + ((Math.round(mockElapsed * 10) % 5) * 0.07);
-        }
+        mockElapsed += 0.1;
+        mockLevel = 0.08 + ((Math.round(mockElapsed * 10) % 5) * 0.07);
       }, 40);
     });
-    vi.spyOn(PcmRecorder.prototype, 'pause').mockImplementation(() => {
-      paused = true;
-    });
-    vi.spyOn(PcmRecorder.prototype, 'resume').mockImplementation(() => {
-      paused = false;
-    });
+    vi.spyOn(PcmRecorder.prototype, 'begin').mockImplementation(() => {});
     vi.spyOn(PcmRecorder.prototype, 'stop').mockImplementation(async () => {
       if (tickHandle) clearInterval(tickHandle);
       return {
@@ -105,10 +95,10 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
         blob: new Blob([]),
         duration: 0.05,
         latencySeconds: 0,
+        captureStartContextTime: 3.1,
       };
     });
     vi.spyOn(PcmRecorder.prototype, 'elapsed', 'get').mockImplementation(() => mockElapsed);
-    vi.spyOn(PcmRecorder.prototype, 'level', 'get').mockImplementation(() => mockLevel);
 
     const monitorStartSpy = vi.spyOn(BackgroundPlaybackMonitor.prototype, 'start').mockResolvedValue({
       started: true,
@@ -117,9 +107,9 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
       duration: 5,
       originalTrackVolumes: { backing: 0.9 },
       appliedMonitorGain: 0.38,
+      playbackOriginContextTime: 3.0,
+      timelineStart: 0,
     });
-    const monitorPauseSpy = vi.spyOn(BackgroundPlaybackMonitor.prototype, 'pause').mockImplementation(() => {});
-    const monitorResumeSpy = vi.spyOn(BackgroundPlaybackMonitor.prototype, 'resume').mockResolvedValue(undefined);
     const monitorStopSpy = vi.spyOn(BackgroundPlaybackMonitor.prototype, 'stop').mockImplementation(() => {});
 
     let latestStore!: ProjectStore;
@@ -133,7 +123,7 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
     );
     await waitFor(() => expect(latestStore?.loading).toBe(false));
 
-    // Seed an existing background track so auto-background playback triggers
+    // Seed an existing background track so background playback triggers
     const backingTrackId = latestStore.project.tracks[0].id;
     const vocalTrackId = latestStore.project.tracks[1].id;
     await act(async () => {
@@ -141,86 +131,59 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
       await latestStore.addClip(backingTrackId, audioData([new Float32Array(4410).fill(0.12)], 44100), 'Backing Track');
       latestStore.selectTrack(vocalTrackId);
     });
-
-    // Clear initial setup announcements (track selection / clip import)
     announcements.length = 0;
 
-    // 1. Level meter must NEVER be a live progressbar (must be decorative aria-hidden="true")
+    // 1. There is exactly ONE recording control, always named "Record".
+    expect(screen.getAllByRole('button', { name: 'Record' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /start recording|stop and save|stop recording/i })).toBeNull();
+
+    // 2. Visual feedback is decorative only.
     expect(screen.queryByRole('progressbar')).toBeNull();
-    const levelMeter = container.querySelector('.level-meter');
-    expect(levelMeter).not.toBeNull();
-    expect(levelMeter?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('.level-meter')?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('.timer')?.getAttribute('aria-live')).toBe('off');
 
-    // 2. Timer must NEVER use aria-live="polite"
-    const timer = container.querySelector('.timer');
-    expect(timer?.getAttribute('aria-live')).toBe('off');
-
-    // 3. Background monitor volume slider stays accessible when intentionally navigated to
+    // 3. Background monitor volume stays reachable when the user chooses to navigate there.
     const bgSlider = screen.getByRole('slider', { name: /^Background monitor volume$/i });
     expect(bgSlider).toHaveAttribute('aria-valuetext', '38 percent');
 
-    // 4. Start recording
+    // 4. First press starts recording — silently.
+    const record = screen.getByRole('button', { name: 'Record' });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Start recording$/i }));
+      fireEvent.click(record);
     });
     await waitFor(() => expect(monitorStartSpy).toHaveBeenCalledTimes(1));
+    expect(announcements).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Record' })).toBe(record);
 
-    // Start announces ONCE cleanly — never includes "38 percent" or ducking spam
-    expect(announcements).toEqual(['Recording started. Background music is playing.']);
-    expect(announcements.join(' ')).not.toMatch(/38 percent|ducked|0\.1|0\.2|0\.5|0\.7/i);
-
-    // Let timer + input level meter run for ~350ms (4+ UI tick cycles)
+    // 5. Sing for a while: timer + level meter tick, still complete silence,
+    //    still one live region, still no progressbar, focus unchanged.
+    record.focus();
     await new Promise((r) => setTimeout(r, 350));
-
-    // Still ZERO extra live announcements during active singing!
-    expect(announcements).toEqual(['Recording started. Background music is playing.']);
-    // Still ZERO progressbars during recording!
+    expect(announcements).toEqual([]);
     expect(screen.queryByRole('progressbar')).toBeNull();
-    // Only the ONE global live region exists in the entire DOM
     expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+    expect(document.activeElement).toBe(record);
+    expect(record.textContent?.trim()).toBe('Record');
 
-    // Adjusting background monitor slider works smoothly without spamming live announcements
+    // Adjusting the backing monitor volume mid-take does not speak either.
     fireEvent.change(bgSlider, { target: { value: '0.44' } });
     expect(bgSlider).toHaveAttribute('aria-valuetext', '44 percent');
-    expect(announcements).toEqual(['Recording started. Background music is playing.']);
+    expect(announcements).toEqual([]);
 
-    // 5. Pause -> single announcement + pauses background playback
+    // 6. Second press of the SAME button stops and saves — still silently.
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Pause recording$/i }));
+      fireEvent.click(record);
     });
-    expect(monitorPauseSpy).toHaveBeenCalledTimes(1);
-    expect(announcements).toEqual([
-      'Recording started. Background music is playing.',
-      'Recording paused.',
-    ]);
-
-    // 6. Resume -> single announcement + resumes background playback
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Resume recording$/i }));
-    });
-    expect(monitorResumeSpy).toHaveBeenCalledTimes(1);
-    expect(announcements).toEqual([
-      'Recording started. Background music is playing.',
-      'Recording paused.',
-      'Recording resumed.',
-    ]);
-
-    // 7. Stop & Save -> stops background playback, announces stopping then saved ONCE each
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^Stop and save recording$/i }));
-    });
-    await waitFor(() => expect(announcements).toContain('Recording saved.'));
+    await waitFor(() => expect(latestStore.project.recordings.length).toBe(1));
     expect(monitorStopSpy).toHaveBeenCalled();
-    expect(announcements).toEqual([
-      'Recording started. Background music is playing.',
-      'Recording paused.',
-      'Recording resumed.',
-      'Recording stopped. Saving your take.',
-      'Recording saved.',
-    ]);
+    expect(announcements).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Record' })).toBe(record);
 
     // Original backing track volume untouched at 0.90!
     expect(latestStore.project.tracks.find((t) => t.id === backingTrackId)?.volume).toBeCloseTo(0.9, 5);
+    // The take landed on Voice 2, not on the karaoke/backing track.
+    expect(latestStore.project.tracks.find((t) => t.id === vocalTrackId)?.clips).toHaveLength(1);
+    expect(latestStore.project.tracks.find((t) => t.id === backingTrackId)?.clips).toHaveLength(1);
   });
 
   it('Instrument Recording: keeps Stop button static, hides ticking duration from TalkBack, and silences chord/sample-loading/ducking chatter', async () => {
