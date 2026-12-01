@@ -1,0 +1,39 @@
+name: Diagnose tests
+on:
+  push:
+    branches: [main, arena/*]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run tests and report failures on the PR
+        run: |
+          set +e
+          npm test > test.log 2>&1
+          status=$?
+          if [ $status -ne 0 ]; then
+            pr=$(gh pr list --head "$GITHUB_REF_NAME" --json number --jq '.[0].number')
+            if [ -n "$pr" ]; then
+              {
+                echo "Automated test run failed on \`$GITHUB_SHA\`."
+                echo ''
+                echo '```'
+                grep -E "FAIL|×|AssertionError|Error:|Expected|Received|❯ src" test.log | head -120
+                echo '```'
+              } > comment.md
+              gh pr comment "$pr" --body-file comment.md
+            fi
+            tail -80 test.log
+            exit $status
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
