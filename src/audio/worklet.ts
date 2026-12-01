@@ -12,7 +12,10 @@ class PcmRecorderProcessor extends AudioWorkletProcessor {
     const input = inputs[0];
     if (this.active && input && input.length && input[0] && input[0].length) {
       const channels = input.map((channel) => new Float32Array(channel));
-      this.port.postMessage({ type: 'pcm', channels }, channels.map((c) => c.buffer));
+      // currentTime is the AudioContext time of this render quantum's first
+      // frame. The main thread needs it to align the take against the
+      // background playback on the shared AudioContext clock.
+      this.port.postMessage({ type: 'pcm', channels, time: currentTime }, channels.map((c) => c.buffer));
     }
     return true;
   }

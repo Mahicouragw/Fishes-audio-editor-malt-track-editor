@@ -49,6 +49,49 @@ export function makeTrack(name: string): Track {
   };
 }
 
+/**
+ * Tracks created by "Create New Track → Voice Recording" (and the two tracks
+ * every new project starts with) are named `Voice N`. Only these tracks take
+ * part in voice numbering — imported audio and instrument tracks never do.
+ */
+const VOICE_TRACK_NAME = /^voice\s+(\d+)$/i;
+
+export function isVoiceTrackName(name: string): boolean {
+  return VOICE_TRACK_NAME.test(name.trim());
+}
+
+/**
+ * Next number in the Voice sequence. Uses the highest existing Voice number so
+ * deleting a track never renames anything and never hands out a duplicate:
+ * `Voice 1, Voice 2` → 3; `Voice 1, Voice 3` → 4; nothing voice-named → 1.
+ */
+export function nextVoiceTrackNumber(tracks: Array<Pick<Track, 'name'>>): number {
+  let highest = 0;
+  for (const track of tracks) {
+    const match = track.name?.trim().match(VOICE_TRACK_NAME);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (Number.isFinite(value) && value > highest) highest = value;
+  }
+  return highest + 1;
+}
+
+export function nextVoiceTrackName(tracks: Array<Pick<Track, 'name'>>): string {
+  return `Voice ${nextVoiceTrackNumber(tracks)}`;
+}
+
+/** Appends " (2)", " (3)"… until the name is not already used by a track. */
+export function uniqueTrackName(tracks: Array<Pick<Track, 'name'>>, desired: string): string {
+  const base = desired.trim() || 'Track';
+  const taken = new Set(tracks.map((track) => track.name.trim().toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let suffix = 2; suffix < 1000; suffix++) {
+    const candidate = `${base} (${suffix})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${base} (${Date.now()})`;
+}
+
 export function makeClip(assetId: string, name: string, start: number, duration: number): Clip {
   return {
     id: makeId('clip'),
@@ -286,8 +329,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const addTrack = useCallback((name?: string, opts?: { silent?: boolean }): string => {
     let newTrackId = '';
     updateProject((p) => {
-      const count = p.tracks.length + 1;
-      const track = makeTrack(name ?? `Voice ${count}`);
+      // Voice numbering counts ONLY voice tracks. Imported audio and instrument
+      // tracks must never consume a Voice number (previously
+      // `p.tracks.length + 1`, which turned Voice 2 into Voice 4 after imports).
+      const desired = name ?? nextVoiceTrackName(p.tracks);
+      const track = makeTrack(uniqueTrackName(p.tracks, desired));
       newTrackId = track.id;
       p.tracks.push(track);
       return p;
