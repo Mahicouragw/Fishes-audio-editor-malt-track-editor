@@ -186,7 +186,8 @@ export type StyleName =
   | 'piano-ballad'
   | 'soft-rock'
   | 'ambient'
-  | 'indian-classical';
+  | 'indian-classical'
+  | 'christmas';
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
   { id: 'worship', name: 'Worship', description: 'Warm sustained piano chords, gentle drums & strings pad', tempo: 78, timeSig: '4/4' },
@@ -195,6 +196,7 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'cinematic', name: 'Cinematic', description: 'Wide strings, brass swells, deep piano & drums', tempo: 76, timeSig: '4/4' },
   { id: 'ambient', name: 'Ambient', description: 'Continuous warm synth pad & soft piano chords', tempo: 66, timeSig: '4/4' },
   { id: 'indian-classical', name: 'Indian Classical', description: 'Rhythmic 16-beat Tabla (Teental) & Tanpura drone', tempo: 88, timeSig: '4/4' },
+  { id: 'christmas', name: 'Christmas', description: 'Christmas bells, jingle/sleigh bells, soft shaker, warm strings & gentle festive percussion', tempo: 96, timeSig: '4/4' },
   { id: 'slow-worship', name: 'Slow Worship', description: 'Intimate sustained piano chords & lush string swell', tempo: 64, timeSig: '4/4' },
   { id: 'contemporary-worship', name: 'Contemporary Worship', description: 'Modern pad, guitars, full piano & steady kit', tempo: 84, timeSig: '4/4' },
   { id: 'gospel', name: 'Gospel', description: 'Full chordal piano comping, powerful bass & groove', tempo: 92, timeSig: '4/4' },
@@ -249,6 +251,13 @@ export interface PatternStep {
   stringsHoldSteps?: number;
   brass?: number[];
   brassHoldSteps?: number;
+  /** Christmas bells (tubular bells) — chord-tone indices, pitched an octave above the piano voicing. */
+  bells?: number[];
+  bellsHoldSteps?: number;
+  /** Jingle/sleigh bells accent on this step. */
+  sleighBells?: boolean;
+  /** Soft shaker on this step. */
+  shaker?: boolean;
 }
 
 export type Pattern = PatternStep[]; // 16 steps
@@ -414,6 +423,70 @@ function indianClassicalPatterns(): Record<Section, Pattern> {
   return mapSections(mainA, mainB, fill, intro, ending);
 }
 
+/**
+ * Christmas: warm and balanced festive arrangement, not beeps or loops.
+ *
+ * - Christmas bells (tubular bells) mark the chord changes;
+ * - jingle/sleigh bells and a soft shaker carry the festive pulse on the tempo grid;
+ * - warm strings sustain the harmony underneath;
+ * - a gentle kick/ride keeps time without a rock backbeat;
+ * - the piano is soft and optional (mix it out with the piano part volume).
+ */
+function christmasPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'],
+    bells: [0, 1, 2], bellsHoldSteps: 8,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    sleighBells: true, shaker: true,
+  };
+  mainA[2] = { shaker: true };
+  mainA[4] = { bells: [2, 3], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+  mainA[6] = { shaker: true };
+  mainA[8] = {
+    drums: ['kick'],
+    bells: [0, 1, 2], bellsHoldSteps: 8,
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    strings: [1, 2, 3], stringsHoldSteps: 8,
+    sleighBells: true, shaker: true,
+  };
+  mainA[10] = { shaker: true };
+  mainA[12] = { drums: ['ride'], bells: [1, 3], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+  mainA[14] = { shaker: true };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // A lighter second variation: bells answer on the off-beats, strings hold longer.
+  mainB[2] = { bells: [3], bellsHoldSteps: 4, shaker: true };
+  mainB[6] = { bells: [1], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+  mainB[10] = { bells: [3], bellsHoldSteps: 4, shaker: true };
+  mainB[14] = { bells: [2], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], strings: [0, 1, 2], stringsHoldSteps: 8, bells: [0, 1, 2], bellsHoldSteps: 8, shaker: true };
+  fill[4] = { sleighBells: true, shaker: true };
+  fill[8] = { drums: ['kick', 'crash'], bells: [0, 1, 2, 3], bellsHoldSteps: 8, sleighBells: true, shaker: true };
+  fill[12] = { sleighBells: true, shaker: true };
+  fill[14] = { drums: ['kick'] };
+
+  // Clean intro: a string swell with a single bell peal and a soft jingle.
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, bells: [0, 1, 2], bellsHoldSteps: 16, shaker: true };
+  intro[8] = { bells: [2, 3], bellsHoldSteps: 8, sleighBells: true, shaker: true };
+
+  // Clean ending: one sustained tonic-ish voicing with bells and sleigh bells.
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['crash'],
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    sleighBells: true,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
 // General rich musical fallback for rock, country, gospel, jazz, cinematic, etc.
 function richBandPatterns(): Record<Section, Pattern> {
   const mainA = emptyPattern();
@@ -451,6 +524,8 @@ for (const style of STYLES) {
     STYLE_PATTERNS[style.id] = popPatterns();
   } else if (style.id === 'indian-classical') {
     STYLE_PATTERNS[style.id] = indianClassicalPatterns();
+  } else if (style.id === 'christmas') {
+    STYLE_PATTERNS[style.id] = christmasPatterns();
   } else {
     STYLE_PATTERNS[style.id] = richBandPatterns();
   }
@@ -477,6 +552,12 @@ export interface PartVolumes {
   brass: number;
   organ: number;
   percussion: number;
+  /** Christmas bells (tubular bells). */
+  bells: number;
+  /** Jingle/sleigh bells. */
+  sleighBells: number;
+  /** Soft shaker. */
+  shaker: number;
 }
 
 export const DEFAULT_VOLUMES: PartVolumes = {
@@ -488,6 +569,9 @@ export const DEFAULT_VOLUMES: PartVolumes = {
   brass: 0.7,
   organ: 0.6,
   percussion: 0.8,
+  bells: 0.8,
+  sleighBells: 0.7,
+  shaker: 0.55,
 };
 
 export function transposeChord(chord: DetectedChord, semitones: number): DetectedChord {

@@ -121,7 +121,7 @@ describe('RecordPanel (honest permission errors)', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    await user.click(screen.getByRole('button', { name: 'Start recording' }));
+    await user.click(screen.getByRole('button', { name: 'Record' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/permission was denied|microphone/i);
     // No take may have been created
     unmount();

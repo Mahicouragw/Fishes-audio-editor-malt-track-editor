@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { STYLES, SECTIONS } from '../audio/arranger';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
+import { SONGS, type SongId } from '../audio/songs';
 
 interface Props {
   style: StyleName;
@@ -15,6 +16,9 @@ interface Props {
   metronome: boolean;
   partVolumes: PartVolumes;
   currentChordName?: string;
+  /** Selected song arrangement ("None" falls back to the style patterns). */
+  song?: SongId | null;
+  onSongChange?: (song: SongId | null) => void;
   onStyleChange: (s: StyleName) => void;
   onSection: (sec: Section) => void;
   onTempo: (bpm: number) => void;
@@ -29,7 +33,7 @@ interface Props {
   onTapTempo?: () => void;
 }
 
-export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
+export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
   const handleTap = () => {
@@ -53,6 +57,17 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
           <span>Style</span>
           <select aria-label="Accompaniment style" value={style} onChange={e => onStyleChange(e.target.value as StyleName)}>
             {STYLES.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm {s.timeSig})</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span>Song</span>
+          <select
+            aria-label="Song arrangement"
+            value={song ?? ''}
+            onChange={e => onSongChange?.((e.target.value || null) as SongId | null)}
+          >
+            <option value="">No song — use the style patterns</option>
+            {SONGS.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm)</option>)}
           </select>
         </label>
         <label className="field">

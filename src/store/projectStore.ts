@@ -520,7 +520,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     data: AudioData,
     name: string,
     start?: number,
-    opts: { recording?: boolean } = {},
+    opts: { recording?: boolean; silent?: boolean } = {},
   ): Promise<string> => {
     const asset = await storeAudioData(data, name, opts.recording ? 'recording' : 'audio');
     cacheAudioData(asset.id, data);
@@ -553,7 +553,9 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       }
       return p;
     });
-    announce(`Added ${name}`);
+    // The recording flow must never speak mid-take or while saving a take; it
+    // passes `silent`. Every other caller keeps its announcement.
+    if (!opts.silent) announce(`Added ${name}`);
     return asset.id;
   }, [announce, updateProject]);
 
@@ -613,7 +615,14 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [updateProject]);
 
   // Harmony — real shifted-signal layers managed independently
-  const addHarmony = useCallback(async (sourceTrackId: string, targetTrackId: string, semitones: number, data: AudioData) => {
+  const addHarmony = useCallback(async (
+    sourceTrackId: string,
+    targetTrackId: string,
+    semitones: number,
+    data: AudioData,
+    /** The source clip the harmony belongs to — defaults to the track's first clip. */
+    sourceClipId?: string,
+  ) => {
     const asset = await storeAudioData(data, `Harmony ${semitones >= 0 ? '+' : ''}${semitones}`, 'processed');
     cacheAudioData(asset.id, data);
     let harmonyId = '';
@@ -621,7 +630,9 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       const target = p.tracks.find((t) => t.id === targetTrackId);
       if (!target) return p;
       const source = p.tracks.find((t) => t.id === sourceTrackId);
-      const sourceClip = source?.clips[0];
+      // The layer must sit exactly on the clip it was derived from: the dry lead
+      // keeps its position, and the harmony never lands on a different clip.
+      const sourceClip = source?.clips.find((c) => c.id === sourceClipId) ?? source?.clips[0];
       const clip = makeClip(asset.id, `Harmony ${semitones >= 0 ? '+' : ''}${semitones}`, sourceClip?.start ?? 0, data.length / data.sampleRate);
       target.clips.push(clip);
       p.media.push({ assetId: asset.id, name: clip.name, mime: asset.mime, size: asset.size, kind: 'processed', createdAt: Date.now() });
@@ -656,9 +667,14 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     updateProject((p) => {
       const layer = p.harmonies.find((h) => h.id === harmonyId);
       if (!layer) return p;
+      // Cache entries are keyed by ASSET id, not clip id — evicting by clip id
+      // silently kept the rendered harmony audio in memory forever.
+      const assetId = layer.clipId
+        ? p.tracks.flatMap((t) => t.clips).find((c) => c.id === layer.clipId)?.assetId
+        : undefined;
       for (const track of p.tracks) track.clips = track.clips.filter((c) => c.id !== layer.clipId);
       p.harmonies = p.harmonies.filter((h) => h.id !== harmonyId);
-      if (layer.clipId) evictAudioData(layer.clipId);
+      if (assetId) evictAudioData(assetId);
       return p;
     });
     announce('Harmony layer removed');
@@ -686,7 +702,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [announce, updateProject, projectRef]);
 
   // Import helpers
-  const importAudioData = useCallback(async (data: AudioData, name: string, trackId?: string, start?: number, opts: { recording?: boolean } = {}): Promise<string> => {
+  const importAudioData = useCallback(async (data: AudioData, name: string, trackId?: string, start?: number, opts: { recording?: boolean; silent?: boolean } = {}): Promise<string> => {
     const targetId = trackId ?? projectRef.current.tracks[0]?.id;
     if (!targetId) throw new Error('No track available to import into');
     return addClip(targetId, data, name, start, opts);

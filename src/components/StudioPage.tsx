@@ -16,6 +16,7 @@ import { audioDataToAudioBuffer, decodeAudioFile, extractAudioFromVideo, validat
 import { decodeWav } from '../audio/wav';
 import { encodeWavBlob } from '../audio/wav';
 import { prepareClipData, effectivePitchSemis, harmonyClipFactor } from '../audio/mixdown';
+import { sliceAudio } from '../audio/dsp';
 import { runDspJob } from '../audio/dspRunner';
 import { useDsp } from '../audio/useDsp';
 import type { SeparationResult } from '../audio/separation';
@@ -552,19 +553,35 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     setError('');
     const source = project.tracks.find((t) => t.id === sourceId);
     if (!source || !source.clips.length) { setError('Source track has no audio'); return; }
+    // Derive the harmony from the clip the user actually selected on the source
+    // track (falling back to its first clip). Pitching the whole asset and
+    // dropping it at clips[0] shifted the layer off any other/trimmed clip.
+    const sourceClip = (project.selectedClipId
+      ? source.clips.find((c) => c.id === project.selectedClipId)
+      : undefined) ?? source.clips[0];
     try {
-      let data = await loadAudioData(source.clips[0].assetId);
+      let data = await loadAudioData(sourceClip.assetId);
       if (vocalsOnly) {
         if (!source.vocal.vocalAssetId) throw new Error('No isolated vocals on the source track — run vocal separation first, or turn off “vocals only”');
         data = await loadAudioData(source.vocal.vocalAssetId);
       }
+      // Trimmed clips must keep their own source range: the harmony is processed
+      // audio only, it can never move the dry lead or the clip position.
+      const available = data.length / data.sampleRate;
+      if (sourceClip.sourceStart > 0 || sourceClip.duration < available - 1e-6) {
+        data = sliceAudio(
+          data,
+          sourceClip.sourceStart,
+          Math.min(available, sourceClip.sourceStart + sourceClip.duration),
+        );
+      }
       const outcome = await dsp.run({ kind: 'pitch', data, semitones });
       if (!outcome.data) throw new Error('Harmony rendering produced no audio');
-      await store.addHarmony(sourceId, targetId, semitones, outcome.data);
+      await store.addHarmony(sourceId, targetId, semitones, outcome.data, sourceClip.id);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [dsp, project.tracks, store]);
+  }, [dsp, project.selectedClipId, project.tracks, store]);
 
   const findClip = useCallback((clipId: string): { track: Track; clip: Clip } | null => {
     for (const track of project.tracks) {
