@@ -267,3 +267,60 @@ describe('PcmFrameAssembler under a real capture schedule', () => {
     expect(out.channels[0][20]).toBe(2);
   });
 });
+
+/**
+ * Regression for the reported bug: "I sing exactly on the beat, but when I play
+ * the take with the original track the voice comes in late."
+ *
+ * The device below models an Android phone whose audio clock and microphone are
+ * in perfect agreement — capture really does begin with the backing track — but
+ * which reports 120 ms of `outputLatency`. Without using that value the take is
+ * saved 120 ms late, which is the delay the user heard.
+ */
+describe('device output latency (the reported "voice is late" bug)', () => {
+  it('removes exactly the device output latency instead of saving a late take', async () => {
+    const { context } = makeFakeContext({ withWorklet: true });
+    (context as unknown as { outputLatency: number }).outputLatency = 0.12;
+    const { nodes } = installFakeWorklet();
+    vi.spyOn(navigator.mediaDevices, 'getUserMedia').mockResolvedValue({
+      getAudioTracks: () => [{ getSettings: () => ({ channelCount: 1 }), stop: vi.fn() }],
+      getTracks: () => [{ stop: vi.fn() }],
+    } as unknown as MediaStream);
+
+    const recorder = new PcmRecorder();
+    await recorder.start({ context, deferCapture: true });
+    const armAt = context.currentTime + recorder.armLeadTime;
+    recorder.begin();
+
+    // Capture and playback genuinely start together: the take itself is correct.
+    nodes[0].port!.onmessage?.({
+      data: { type: 'pcm', channels: [new Float32Array(44100 * 6).fill(0.2)], time: armAt },
+    });
+    const result = await recorder.stop();
+
+    const alignment = computeRecordingAlignment({
+      timelineStart: 0,
+      captureStartContextTime: result.captureStartContextTime ?? null,
+      playbackOriginContextTime: armAt,
+      playbackTimelineStart: 0,
+      outputLatencySeconds: (context as unknown as { outputLatency?: number }).outputLatency,
+    });
+
+    // The clip is not moved late; the inaudible 120 ms head room is dropped so
+    // the first sung syllable sits on the beat the singer actually heard.
+    expect(alignment.clipStart).toBe(0);
+    expect(alignment.trimStartSeconds).toBeCloseTo(0.12, 6);
+    expect(alignment.latencyCompensationSeconds).toBeCloseTo(0.12, 6);
+
+    // Trimming keeps the whole performance: only the pre-audible span goes.
+    const trimmed = computeRecordingAlignment({
+      timelineStart: 0,
+      captureStartContextTime: result.captureStartContextTime ?? null,
+      playbackOriginContextTime: armAt,
+      playbackTimelineStart: 0,
+      outputLatencySeconds: 0,
+    });
+    expect(trimmed.trimStartSeconds).toBe(0);
+    expect(alignment.clipStart).toBe(trimmed.clipStart);
+  });
+});

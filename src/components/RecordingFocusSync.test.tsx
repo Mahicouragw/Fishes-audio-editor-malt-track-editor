@@ -156,6 +156,15 @@ async function setup(options: {
 /** The single Record button, by its one stable accessible name. */
 const recordButton = () => screen.getByRole('button', { name: 'Record' });
 
+/** Clicks Record once the button is interactive (never during preparation). */
+async function clickRecord() {
+  const button = recordButton();
+  await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), { timeout: 10_000 });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+}
+
 describe('single silent Record button', () => {
   it('keeps one stable Record button and never announces or moves focus while a take runs', async () => {
     const s = await setup({
@@ -210,18 +219,14 @@ describe('single silent Record button', () => {
       captureStartContextTime: 3,
     });
     const { container } = { container: document.body };
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
     await waitFor(() => expect(s.order).toContain('begin'));
     expect(container.querySelector('.level-meter')?.getAttribute('aria-hidden')).toBe('true');
     expect(container.querySelector('.timer')?.getAttribute('aria-live')).toBe('off');
     expect(screen.queryByRole('progressbar')).toBeNull();
     // No second live region was introduced by the recorder.
     expect(container.querySelectorAll('[aria-live="polite"]').length).toBe(1);
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
   });
 });
 
@@ -235,12 +240,8 @@ describe('karaoke sync across every track layout', () => {
       monitorOriginContextTime: 20.0,
       lengthFrames: 44100,
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     const take = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!.clips[0];
     expect(take.start).toBeCloseTo(0.08, 3);
@@ -260,12 +261,8 @@ describe('karaoke sync across every track layout', () => {
       monitorOriginContextTime: 20.0,
       lengthFrames: 44100,
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     const project = s.getStore().project;
     // Nothing was written onto the karaoke track.
@@ -299,12 +296,8 @@ describe('karaoke sync across every track layout', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Recording target track' }), {
       target: { value: voice1Id },
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     expect(s.getStore().project.tracks.find((t) => t.id === voice1Id)!.clips).toHaveLength(1);
 
@@ -313,12 +306,8 @@ describe('karaoke sync across every track layout', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Recording target track' }), {
       target: { value: voice3Id },
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(2));
     const project = s.getStore().project;
     const take1 = project.tracks.find((t) => t.id === voice1Id)!.clips[0];
@@ -341,12 +330,8 @@ describe('karaoke sync across every track layout', () => {
       monitorOriginContextTime: 30.0,
       lengthFrames: 44100,
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     expect(s.getStore().project.tracks[2].clips[0].start).toBeCloseTo(4.03, 3);
   });
@@ -362,12 +347,8 @@ describe('measured alignment, never guessed', () => {
       latencySeconds: 0.5, // must be ignored entirely
       lengthFrames: 44100,
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     const take = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!.clips[0];
     expect(take.start).toBeCloseTo(10, 3);
@@ -383,12 +364,8 @@ describe('measured alignment, never guessed', () => {
       captureStartContextTime: 20.0, // mic was armed 0.5 s before the music
       lengthFrames: 44100,
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     const take = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!.clips[0];
     expect(take.start).toBeCloseTo(10, 3);
@@ -412,14 +389,10 @@ describe('recording target safety', () => {
       monitorOriginContextTime: 20.0,
       lengthFrames: 8820,
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
     // Something else selects the karaoke track while recording.
     act(() => s.getStore().selectTrack(s.getStore().project.tracks[0].id));
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     const project = s.getStore().project;
     expect(project.tracks[0].clips).toHaveLength(1); // karaoke untouched
@@ -439,12 +412,8 @@ describe('recording target safety', () => {
     // Two takes at the same position: the second replaces the first only.
     s.announcements.length = 0;
     for (let i = 0; i < 2; i++) {
-      await act(async () => {
-        fireEvent.click(recordButton());
-      });
-      await act(async () => {
-        fireEvent.click(recordButton());
-      });
+      await clickRecord();
+      await clickRecord();
       await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     }
     const project = s.getStore().project;
@@ -466,12 +435,8 @@ describe('recording target safety', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Recording target track' }), {
       target: { value: s.recordTrackId },
     });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
-    await act(async () => {
-      fireEvent.click(recordButton());
-    });
+    await clickRecord();
+    await clickRecord();
     await waitFor(() => expect(s.getStore().project.recordings.length).toBe(1));
     const track = s.getStore().project.tracks.find((t) => t.id === s.recordTrackId)!;
     expect(track.clips).toHaveLength(1);

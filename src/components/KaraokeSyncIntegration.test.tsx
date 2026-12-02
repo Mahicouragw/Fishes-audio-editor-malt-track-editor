@@ -130,9 +130,14 @@ describe('karaoke import then record', () => {
       captureStartContextTime: 3.08,
     });
 
-    // Play the project, then start recording.
-    fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-    await waitFor(() => expect(monitorStart).toHaveBeenCalledTimes(1));
+    // Play the project, then start recording. The button is briefly disabled
+    // while the microphone graph is being prepared, so wait for it.
+    const record = screen.getByRole('button', { name: 'Record' });
+    await waitFor(() => expect(record.hasAttribute('disabled')).toBe(false), { timeout: 10_000 });
+    await act(async () => {
+      fireEvent.click(record);
+    });
+    await waitFor(() => expect(monitorStart).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     // The transport never started a competing playback copy.
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
   });

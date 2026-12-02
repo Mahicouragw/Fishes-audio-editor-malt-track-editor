@@ -104,11 +104,31 @@ affected passage.
 5. Adjust the **bells** part volume slider; the bell and sleigh-bell layer must
    follow it while strings and piano keep their own levels.
 
+## Fix for "I sing on the beat but the recorded voice is late"
+
+This was a real bug, separate from clip placement, and it is now handled:
+
+- The backing song is scheduled on the AudioContext clock, but actually reaches
+  the speaker `outputLatency` later (40-200 ms on Android). A microphone frame
+  stamped at the same clock value already holds the room sound at that instant.
+  Without accounting for it, every take is saved exactly that much late.
+- The recorder now reports that value, plus an optional real acoustic
+  round-trip measurement (speaker -> air -> microphone -> browser) taken before
+  the take, and the alignment removes it from the saved take's position.
+- The calibration field is now a correction in the same direction (it moves the
+  take earlier), so it can genuinely fix a device without the bug.
+- The panel prints the applied alignment ("aligned for N ms device latency")
+  after each save, so you can see what was corrected.
+
+If your browser does not expose `outputLatency`, the panel says so and asks you
+to use Chrome on Android or to enter a measured calibration value.
+
 ## Known limitations (honest statement)
 
-- Microphone capture latency differs per device. The app places takes from
-  measured AudioContext timestamps only; if a specific device still captures
-  consistently early/late, use the "Input latency calibration" field with a
-  value you measured yourself. Default is 0 ms (no guessing).
+- Microphone capture latency differs per device. Takes are placed from measured
+  AudioContext timestamps plus the browser-reported output latency, with an
+  optional real round-trip measurement. If a device still records slightly
+  early or late, set the "Input latency calibration" field to the difference you
+  measured (positive = move the voice earlier). Default 0 ms.
 - Android Chrome may suspend AudioContexts in the background; a take that is
   interrupted by switching apps is stopped rather than silently shifted.

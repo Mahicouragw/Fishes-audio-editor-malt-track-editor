@@ -146,12 +146,14 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
     const bgSlider = screen.getByRole('slider', { name: /^Background monitor volume$/i });
     expect(bgSlider).toHaveAttribute('aria-valuetext', '38 percent');
 
-    // 4. First press starts recording — silently.
+    // 4. First press starts recording — silently. Wait for the start to be
+    //    prepared (the button is briefly disabled) so this is never a no-op.
     const record = screen.getByRole('button', { name: 'Record' });
+    await waitFor(() => expect(record.hasAttribute('disabled')).toBe(false), { timeout: 10_000 });
     await act(async () => {
       fireEvent.click(record);
     });
-    await waitFor(() => expect(monitorStartSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(monitorStartSpy).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     expect(announcements).toEqual([]);
     expect(screen.getByRole('button', { name: 'Record' })).toBe(record);
 

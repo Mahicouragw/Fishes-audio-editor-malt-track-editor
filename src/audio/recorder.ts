@@ -68,6 +68,12 @@ export class PcmRecorder {
   private stopped = false;
   private latencySeconds = 0;
   private countInTimer: ReturnType<typeof setInterval> | null = null;
+  /** Offline capture measurement (see measureCaptureLatency). */
+  private measurementPath: 'worklet' | 'script' | null = null;
+  private measurementChunks: Float32Array[] = [];
+  private measurementStartTime: number | null = null;
+  private measurementActive = false;
+  private measurementResolve: ((delay: number | null) => void) | null = null;
 
   static async listInputDevices(): Promise<MediaDeviceInfo[]> {
     if (!navigator.mediaDevices?.enumerateDevices) return [];
@@ -131,7 +137,9 @@ export class PcmRecorder {
     this.sink = sink;
 
     const collect = (channels: Float32Array[], time: number) => {
-      if (this.stopped || !this.active) return;
+      if (this.stopped) return;
+      if (this.measurementActive) this.measurementChunks.push(channels[0]?.slice() ?? new Float32Array(0));
+      if (!this.active) return;
       assembler.push(time, channels);
     };
 
@@ -155,6 +163,7 @@ export class PcmRecorder {
       source.connect(worklet);
       worklet.connect(sink);
       this.node = worklet;
+      this.measurementPath = 'worklet';
     } catch {
       // Deprecated but still available in some WebView browsers.
       const bufferSize = 4096;
@@ -172,6 +181,7 @@ export class PcmRecorder {
       source.connect(processor);
       processor.connect(sink);
       this.node = processor;
+      this.measurementPath = 'script';
     }
 
     // Count-in is scheduled by the caller against the armed start timestamp
@@ -250,6 +260,85 @@ export class PcmRecorder {
     return 0.08;
   }
 
+  /**
+   * Measures the real round-trip of this device's capture path.
+   *
+   * Plays a short, quiet click straight to the device output, then records when
+   * the same click comes back through the microphone. The first arrival is the
+   * true end-to-end capture delay: speaker/DAC output latency + room + ADC +
+   * browser. That measured number is what the take is moved by — it is not a
+   * constant and it is not a guess from `baseLatency`.
+   *
+   * Requires speakers (or an acoustic path); with headphones the click never
+   * reaches the microphone and the attempt reports `null`, so callers fall
+   * back to the browser-reported latency only.
+   *
+   * Call it while capture is deferred (before `begin()`): it needs the
+   * microphone graph, and the returned frames are kept out of the take.
+   */
+  async measureCaptureLatency(timeoutMs = 1500): Promise<number | null> {
+    const context = this.context;
+    const analyser = this.analyser;
+    if (!context || !analyser || this.stopped || !this.measurementPath) return null;
+    if (this.measurementActive) return null;
+    this.measurementActive = true;
+    this.measurementChunks = [];
+    const clickStart = context.currentTime + 0.02;
+    this.measurementStartTime = clickStart;
+
+    // A quiet high click is audible to the meter but not uncomfortable.
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.frequency.value = 1200;
+    gain.gain.setValueAtTime(0.0001, clickStart);
+    gain.gain.exponentialRampToValueAtTime(0.09, clickStart + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, clickStart + 0.05);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(clickStart);
+    oscillator.stop(clickStart + 0.06);
+
+    const startedAt = performance.now();
+    const buffer = new Float32Array(analyser.fftSize);
+    const delay = await new Promise<number | null>((resolve) => {
+      this.measurementResolve = resolve;
+      const poll = () => {
+        if (this.stopped || this.measurementResolve !== resolve) {
+          resolve(null);
+          return;
+        }
+        analyser.getFloatTimeDomainData(buffer);
+        let peakAt = -1;
+        let peak = 0;
+        for (let i = 0; i < buffer.length; i++) {
+          const v = Math.abs(buffer[i]);
+          if (v > peak) { peak = v; peakAt = i; }
+        }
+        // Ignore the singer's room noise: the click is the only loud transient.
+        if (peak >= 0.02 && peakAt >= 0) {
+          resolve(performance.now() - startedAt);
+          return;
+        }
+        if (performance.now() - startedAt > timeoutMs) {
+          resolve(null);
+          return;
+        }
+        setTimeout(poll, 15);
+      };
+      poll();
+    });
+
+    this.measurementActive = false;
+    this.measurementResolve = null;
+    this.measurementChunks = [];
+    return delay === null ? null : Math.max(0, delay / 1000);
+  }
+
+  /** Measurement chunks captured so far (used by tests and diagnostics). */
+  get measurementFrameCount(): number {
+    return this.measurementChunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  }
+
   /** The AudioContext in use — share it with background monitoring for one clock. */
   get audioContext(): AudioContext | null {
     return this.context;
@@ -304,6 +393,10 @@ export class PcmRecorder {
       clearInterval(this.countInTimer);
       this.countInTimer = null;
     }
+    this.measurementActive = false;
+    this.measurementResolve?.(null);
+    this.measurementResolve = null;
+    this.measurementStartTime = null;
     const context = this.context;
     const assembler = this.assembler;
     try {

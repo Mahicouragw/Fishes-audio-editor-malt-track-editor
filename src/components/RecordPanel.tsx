@@ -55,6 +55,9 @@ export function RecordPanel({
   const [targetTrackId, setTargetTrackId] = useState('');
   const [busy, setBusy] = useState(false);
   const [armState, setArmState] = useState<'idle' | 'arming' | 'count-in' | 'recording'>('idle');
+  /** Last measured capture round-trip for this device, in seconds (null = unknown). */
+  const [measuredCaptureLatency, setMeasuredCaptureLatency] = useState<number | null>(null);
+  const measuredLatencyRef = useRef<number | null>(null);
   const recorderRef = useRef<PcmRecorder | null>(null);
   /** AudioContext created for one take; closed again when the take ends. */
   const takeContextRef = useRef<AudioContext | null>(null);
@@ -159,6 +162,18 @@ export function RecordPanel({
       const recordingContext = recorder.audioContext;
       takeContextRef.current = recordingContext;
 
+      // 1b. Measure this device's real capture round-trip (speaker -> air ->
+      //     microphone -> browser) before the recording window opens. The click
+      //     used for it is never part of the take, and the measured value is what
+      //     moves the vocal onto the beat instead of a guessed constant.
+      try {
+        const measured = await recorder.measureCaptureLatency(600);
+        measuredLatencyRef.current = measured;
+        setMeasuredCaptureLatency(measured);
+      } catch {
+        measuredLatencyRef.current = null;
+      }
+
       // 2. Decode the backing audio on the recording clock *before* the
       //    window opens: decoding here can take a second on a phone, and doing
       //    it inside the timed start is exactly what pushed the music late.
@@ -261,6 +276,20 @@ export function RecordPanel({
         playbackOriginContextTime: sharedClock ? playbackOriginRef.current : null,
         playbackTimelineStart: playbackTimelineStartRef.current ?? intendedStartRef.current,
         calibrationOffsetSeconds: calibrationMs / 1000,
+        // The same AudioContext the backing track was scheduled on. `outputLatency`
+        // is how long after the audio clock leaves this device actually plays
+        // sound; without it the vocal is exactly that much late on the timeline.
+        outputLatencySeconds: sharedClock && recorder.audioContext
+          ? reportedOutputLatency(recorder.audioContext)
+          : 0,
+        // Only the part of the capture delay that the browser-reported output
+        // latency does not already account for, when it was measured.
+        captureLatencySeconds: measuredLatencyRef.current !== null && sharedClock
+          ? Math.max(
+            0,
+            measuredLatencyRef.current - reportedOutputLatency(recorder.audioContext),
+          )
+          : 0,
       });
       const data = trimAudioHead(result.data, alignment.trimStartSeconds);
       const at = alignment.clipStart;
@@ -270,7 +299,14 @@ export function RecordPanel({
         replaceTake,
         silent: true,
       });
-      setStatus(`Saved ${formatTime(data.length / data.sampleRate)} at ${formatTime(at)}`);
+      // Visual-only summary (aria-live="off"): shows the measured alignment so
+      // a user can confirm the take landed where the music was.
+      const latencyMs = Math.round(alignment.latencyCompensationSeconds * 1000);
+      setStatus(
+        `Saved ${formatTime(data.length / data.sampleRate)} at ${formatTime(at)}`
+        + (latencyMs > 0 ? ` · aligned for ${latencyMs} ms device latency` : '')
+        + (alignment.usedMeasuredTiming ? '' : ' · playhead only'),
+      );
     } catch (e) {
       setError((e as Error).message);
       setStatus('');
@@ -299,6 +335,15 @@ export function RecordPanel({
       // Already closed by the browser (tab backgrounded / device change).
     }
   };
+
+  /**
+   * `outputLatency` is how long after the audio clock sound actually leaves this
+   * device. It is the one browser-reported number that explains a late vocal, so
+   * it is worth telling the user when a browser does not expose it.
+   */
+  const outputLatencyUnknown = typeof window !== 'undefined'
+    && 'AudioContext' in window
+    && !(('outputLatency' in AudioContext.prototype));
 
   const handleRecordClick = () => {
     if (stateRef.current === 'recording') void stopAndSave();
@@ -429,8 +474,11 @@ export function RecordPanel({
         />
       </label>
       <p className="hint">
-        Capture and backing playback are armed together on one audio-clock timestamp, so 0 ms applies no
-        fixed compensation. Only raise this if you have measured your own device&apos;s microphone delay.
+        Each take is aligned from measured audio-clock timestamps plus the latency this device reports
+        ({measuredCaptureLatency !== null
+          ? `${Math.round(measuredCaptureLatency * 1000)} ms measured round-trip`
+          : 'no round-trip measurement yet'}). Use the field above only for an extra correction you
+        measured yourself.
       </p>
       <label className="field checkbox">
         <input type="checkbox" checked={monitoring} aria-label="Headphone monitoring" onChange={(e) => { setMonitoring(e.target.checked); recorderRef.current?.setMonitoring(e.target.checked); }} />
@@ -448,6 +496,13 @@ export function RecordPanel({
         {status ? <span aria-hidden="true"> · {status}</span> : null}
       </div>
 
+      {outputLatencyUnknown && !recording && (
+        <p className="hint">
+          This browser does not report speaker latency, so a small timing difference can remain.
+          If your voice still sounds late after recording, measure the difference once and put it in
+          the calibration field above, or use Chrome on Android where it is reported automatically.
+        </p>
+      )}
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="row">
@@ -497,4 +552,15 @@ export function RecordPanel({
       )}
     </section>
   );
+}
+
+/**
+ * `outputLatency` is how long after the audio clock sound actually leaves this
+ * device. It is the one browser-reported number that explains a vocal arriving
+ * late with respect to the backing track the singer was following.
+ */
+function reportedOutputLatency(context: AudioContext | null): number {
+  if (!context) return 0;
+  const value = (context as AudioContext & { outputLatency?: number }).outputLatency;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
