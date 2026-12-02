@@ -66,6 +66,7 @@ export function RecordPanel({
   }, []);
 
   const [measuredCaptureLatency, setMeasuredCaptureLatency] = useState<number | null>(null);
+  const [latencyUnreported, setLatencyUnreported] = useState(false);
   const measuredLatencyRef = useRef<number | null>(null);
 
   /**
@@ -240,6 +241,14 @@ export function RecordPanel({
         }
         const savedDuration = data.length / data.sampleRate;
         const latencyMs = Math.round(alignment.latencyCompensationSeconds * 1000);
+        // Tell the truth when this browser cannot report speaker latency and the
+        // take therefore has no device correction: the singer can then use the
+        // calibration field with a value they measured themselves.
+        setLatencyUnreported(
+          sharedClock
+          && reportedOutputLatency(recorder.audioContext) === 0
+          && measuredLatencyRef.current === null,
+        );
         // `silent`: the recording flow never announces, so a save cannot
         // interrupt a singer still wearing headphones.
         await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true, silent: true });
@@ -362,6 +371,14 @@ export function RecordPanel({
       {/* Post-take confirmation is visual only; the takes list below is the
           durable, navigable source of truth. */}
       {savedNotice && <div className="hint" aria-live="off">{savedNotice}</div>}
+      {/* Honest limitation, visual only (no live region during or after a take). */}
+      {latencyUnreported && (
+        <p className="hint" aria-live="off">
+          This browser does not report speaker latency and the round-trip measurement did not
+          complete, so this take was placed from the audio clock alone. On Chrome for Android it is
+          reported automatically; otherwise enter a value you measured in the calibration field above.
+        </p>
+      )}
 
       <div className="row">
         <button

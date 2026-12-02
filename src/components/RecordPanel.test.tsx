@@ -424,3 +424,55 @@ describe('recording target safety', () => {
     expect(s.store().project.tracks.find((t) => t.id === added)!.name).toBe('Voice 3');
   });
 });
+
+describe('explicit recording target', () => {
+  it('records onto the chosen track even when another track becomes selected mid-take', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'karaoke.wav', 0, 8]],
+      targetIndex: 1,
+      captureStartContextTime: 30,
+      playbackOriginContextTime: 30.2,
+      takeSeconds: 1,
+    });
+    const chosen = s.store().project.tracks[1];
+    const other = s.store().project.tracks[0];
+
+    // Record onto the explicitly chosen track…
+    const select = screen.getByRole('combobox', { name: /Recording target track/i });
+    fireEvent.change(select, { target: { value: chosen.id } });
+
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => s.monitorStartSpy.mock.calls.length === 1);
+    // …while the take is running the user/session selects a different track.
+    act(() => { s.store().selectTrack(other.id); });
+    await act(async () => { fireEvent.click(recordButton()); });
+
+    await waitFor(() => expect(s.store().project.recordings.length).toBeGreaterThan(0));
+    expect(s.store().project.recordings.every((r) => r.trackId === chosen.id)).toBe(true);
+  });
+
+  it('says so honestly when the browser exposes no speaker latency and no round trip was measured', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'karaoke.wav', 0, 8]],
+      targetIndex: 1,
+      captureStartContextTime: 40,
+      playbackOriginContextTime: 40.1,
+      takeSeconds: 1,
+    });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record' })).not.toBeDisabled());
+    await act(async () => { fireEvent.click(recordButton()); });
+
+    await waitFor(() => expect(s.store().project.recordings.length).toBe(1));
+    // fakeContext has neither outputLatency nor a completed measurement.
+    await waitFor(() => {
+      expect(screen.getByText(/does not report speaker latency/i)).toBeTruthy();
+    });
+    // The notice is visual only: never a live region that would talk over the user.
+    const notice = screen.getByText(/does not report speaker latency/i);
+    expect(notice.closest('[aria-live]')?.getAttribute('aria-live')).not.toBe('assertive');
+    expect(notice.getAttribute('aria-live')).toBe('off');
+  });
+});
