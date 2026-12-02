@@ -24,7 +24,8 @@ export interface RecordedChordEvent {
   time: number;
   chord: DetectedChord | null;
   section: Section;
-  style: StyleName;
+  /** Built-in style id, or `custom:<id>` for a user-authored style. */
+  style: string;
 }
 
 const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
@@ -60,7 +61,7 @@ export class AccompanimentEngine {
   private isPlaying = false;
   private currentChord: DetectedChord | null = null;
   private pendingChord: DetectedChord | null = null;
-  private style: StyleName = 'worship';
+  private style: string = 'worship';
   private section: Section = 'mainA';
   private nextSection: Section | null = null;
   private tempo = 80;
@@ -93,7 +94,8 @@ export class AccompanimentEngine {
     this.onError = handler;
   }
 
-  setStyle(style: StyleName) {
+  /** Accepts a built-in style id or a `custom:<id>` style the user built. */
+  setStyle(style: string) {
     this.style = style;
   }
 
@@ -589,7 +591,7 @@ export class AccompanimentEngine {
    */
   async renderToAudioData(
     totalDuration: number,
-    chords: Array<{ time: number; chord: DetectedChord; section?: Section; style?: StyleName }>,
+    chords: Array<{ time: number; chord: DetectedChord; section?: Section; style?: string }>,
     sampleRate = 44100,
   ): Promise<AudioData> {
     const safeDuration = Math.max(0, Number.isFinite(totalDuration) ? totalDuration : 0);
@@ -615,7 +617,7 @@ export class AccompanimentEngine {
 
     let chordCursor = 0;
     let activeChord: DetectedChord | null = sortedChords[0].time <= 0 ? sortedChords[0].chord : null;
-    let activeStyle: StyleName = sortedChords[0].style ?? this.style;
+    let activeStyle: string = sortedChords[0].style ?? this.style;
     let activeSection: Section = sortedChords[0].section ?? this.section;
 
     for (let s = 0; s < totalSteps; s++) {

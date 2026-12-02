@@ -187,6 +187,9 @@ export type StyleName =
   | 'soft-rock'
   | 'ambient'
   | 'indian-classical'
+  | 'indian-keherwa'
+  | 'indian-jhaptal'
+  | 'indian-rupak'
   | 'christmas';
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
@@ -196,6 +199,9 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'cinematic', name: 'Cinematic', description: 'Wide strings, brass swells, deep piano & drums', tempo: 76, timeSig: '4/4' },
   { id: 'ambient', name: 'Ambient', description: 'Continuous warm synth pad & soft piano chords', tempo: 66, timeSig: '4/4' },
   { id: 'indian-classical', name: 'Indian Classical', description: 'Rhythmic 16-beat Tabla (Teental) & Tanpura drone', tempo: 88, timeSig: '4/4' },
+  { id: 'indian-keherwa', name: 'Indian Keherwa', description: '8-beat Keherwa cycle (Dha Ge Na Ti) with Tanpura — the everyday bhajan/film taal', tempo: 92, timeSig: '4/4' },
+  { id: 'indian-jhaptal', name: 'Indian Jhaptal', description: '10-beat Jhaptal cycle (2+3+2+3) — flowing khayal & thumri accompaniment', tempo: 80, timeSig: '4/4' },
+  { id: 'indian-rupak', name: 'Indian Rupak', description: '7-beat Rupak taal with a quiet opening — spacious and contemplative', tempo: 74, timeSig: '4/4' },
   { id: 'christmas', name: 'Christmas', description: 'Christmas bells, jingle/sleigh bells, soft shaker, warm strings & gentle festive percussion', tempo: 96, timeSig: '4/4' },
   { id: 'slow-worship', name: 'Slow Worship', description: 'Intimate sustained piano chords & lush string swell', tempo: 64, timeSig: '4/4' },
   { id: 'contemporary-worship', name: 'Contemporary Worship', description: 'Modern pad, guitars, full piano & steady kit', tempo: 84, timeSig: '4/4' },
@@ -335,8 +341,11 @@ function pianoBalladPatterns(): Record<Section, Pattern> {
   fill[0] = { bass: 0, bassHoldSteps: 8, piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
   fill[8] = { bass: 1, bassHoldSteps: 8, piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
 
-  const intro = mainA.map((step) => ({ ...step }));
-  intro[0] = { ...intro[0], strings: [0, 1, 2], stringsHoldSteps: 16 };
+  // A sparse, rubato-feeling intro: only the sustained pad and one rolled
+  // chord, so the first bar breathes before the arpeggio starts.
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+  intro[8] = { piano: [1, 2, 3], pianoHoldSteps: 8, strings: [1, 2, 3], stringsHoldSteps: 8 };
 
   const ending = emptyPattern();
   ending[0] = { bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
@@ -487,6 +496,549 @@ function christmasPatterns(): Record<Section, Pattern> {
   return mapSections(mainA, mainB, fill, intro, ending);
 }
 
+/**
+ * Slow worship: far sparser than Worship. One wide chord per bar, a single low
+ * root, no drum backbeat at all — a held pad with space between the changes.
+ */
+function slowWorshipPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 12, bass: 0, bassHoldSteps: 16 };
+  mainA[8] = { piano: [2, 3], pianoHoldSteps: 8 };
+  mainA[12] = { strings: [1, 2, 3], stringsHoldSteps: 8 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[6] = { piano: [1, 2], pianoHoldSteps: 4 };
+  mainB[14] = { piano: [0, 2], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Classical: broken-chord (Alberti-style) piano figuration instead of block
+ * chords — harmonic tones on the beat, chord tones in between, legato strings.
+ */
+function classicalPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Alberti figure: 1-3-5-3 repeated at eighth-note resolution.
+  mainA[0] = { piano: [0], pianoHoldSteps: 2, strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 8 };
+  mainA[2] = { piano: [1], pianoHoldSteps: 2 };
+  mainA[4] = { piano: [2], pianoHoldSteps: 2 };
+  mainA[6] = { piano: [1], pianoHoldSteps: 2 };
+  mainA[8] = { piano: [0], pianoHoldSteps: 2, bass: 2, bassHoldSteps: 8 };
+  mainA[10] = { piano: [2], pianoHoldSteps: 2 };
+  mainA[12] = { piano: [3], pianoHoldSteps: 2 };
+  mainA[14] = { piano: [2], pianoHoldSteps: 2 };
+
+  const mainB = emptyPattern();
+  // Second variation moves the figure up an octave voicing.
+  mainB[0] = { piano: [1], pianoHoldSteps: 2, strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 8 };
+  mainB[2] = { piano: [2], pianoHoldSteps: 2 };
+  mainB[4] = { piano: [3], pianoHoldSteps: 2 };
+  mainB[6] = { piano: [2], pianoHoldSteps: 2 };
+  mainB[8] = { piano: [1], pianoHoldSteps: 2, bass: 2, bassHoldSteps: 8 };
+  mainB[10] = { piano: [0], pianoHoldSteps: 2 };
+  mainB[12] = { piano: [2], pianoHoldSteps: 2 };
+  mainB[14] = { piano: [0], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { piano: [0, 1, 2], pianoHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 8 };
+  fill[8] = { piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0], pianoHoldSteps: 2, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[4] = { piano: [1], pianoHoldSteps: 2 };
+  intro[8] = { piano: [2], pianoHoldSteps: 2 };
+  intro[12] = { piano: [3], pianoHoldSteps: 2 };
+
+  const ending = emptyPattern();
+  ending[0] = { piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Ambient: almost no rhythm. A long synth-pad string bed, one bell-like piano
+ * colour per half bar, and no percussion — the space is the arrangement.
+ */
+function ambientPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, tanpura: [0] };
+  mainA[8] = { piano: [2], pianoHoldSteps: 8, tanpura: [1] };
+
+  const mainB = emptyPattern();
+  mainB[0] = { strings: [1, 2, 3], stringsHoldSteps: 16 };
+  mainB[4] = { piano: [1], pianoHoldSteps: 8 };
+  mainB[12] = { piano: [3], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0], stringsHoldSteps: 16 };
+  intro[8] = { strings: [0, 1], stringsHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Contemporary worship: driven by a sustained synth pad and eighth-note
+ * electric guitar delay figures over a four-on-the-floor kick — brighter and
+ * more modern than Pop's acoustic strum.
+ */
+function contemporaryWorshipPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'],
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    guitar: [0, 2], guitarHoldSteps: 2,
+    bass: 0, bassHoldSteps: 4,
+  };
+  mainA[4] = { drums: ['kick', 'snare'], guitar: [1, 3], guitarHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], guitar: [0, 2], guitarHoldSteps: 2, bass: 2, bassHoldSteps: 4 };
+  mainA[12] = { drums: ['kick', 'snare'], guitar: [1, 3], guitarHoldSteps: 2, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  mainA[2] = { drums: ['kick'], guitar: [0], guitarHoldSteps: 2 };
+  mainA[10] = { drums: ['kick'], guitar: [2], guitarHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[6] = { drums: ['kick'], guitar: [3], guitarHoldSteps: 2, piano: [2, 3], pianoHoldSteps: 2 };
+  mainB[14] = { drums: ['kick', 'snare'], guitar: [0, 1], guitarHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], strings: [0, 1, 2], stringsHoldSteps: 16, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare', 'crash'], piano: [0, 1, 2], pianoHoldSteps: 4 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, guitar: [0], guitarHoldSteps: 8 };
+  intro[8] = { drums: ['kick'], guitar: [0, 2], guitarHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], strings: [0, 1, 2], stringsHoldSteps: 16, guitar: [0, 1, 2], guitarHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Rock: driving eighth-note kick on 1 & 3, backbeat snare on 2 & 4, constant
+ * eighth hi-hats and palm-muted guitars. This is a different rhythm from pop —
+ * the kick is on the beat, never syncopated, and the guitars chug.
+ */
+function rockPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[2] = { drums: ['hihat'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[4] = { drums: ['snare', 'hihat'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[6] = { drums: ['hihat'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[8] = { drums: ['kick', 'hihat'], bass: 1, bassHoldSteps: 4, guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[10] = { drums: ['hihat'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[12] = { drums: ['snare', 'hihat'], piano: [0, 1, 2], pianoHoldSteps: 4 };
+  mainA[14] = { drums: ['kick', 'hihat'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Second half of the bar pushes with a doubled kick and an open ride.
+  mainB[11] = { drums: ['kick', 'ride'] };
+  mainB[15] = { drums: ['snare'], piano: [0, 1, 2, 3], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[14] = { drums: ['snare', 'crash'] };
+  fill[13] = { drums: ['kick'] };
+  fill[15] = { drums: ['snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { drums: ['crash'], guitar: [0, 1, 2], guitarHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, guitar: [0, 1, 2], guitarHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Jazz: swing feel written on the sixteenth grid (long-short pairs), ride
+ * cymbal pattern with the classic "spang-a-lang", walking bass, and short
+ * off-beat piano comping stabs instead of held pads.
+ */
+function jazzPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Walking bass: root, third, fifth, sixth of the bar — one note per beat.
+  mainA[0] = { drums: ['ride'], bass: 0, bassHoldSteps: 3, piano: [0, 1, 2], pianoHoldSteps: 2 };
+  // "spang" on 2 and 4, pedal hi-hat keeps the swing pulse.
+  mainA[4] = { drums: ['ride', 'hihat'], bass: 1, bassHoldSteps: 3 };
+  mainA[6] = { piano: [2, 3], pianoHoldSteps: 2 };
+  mainA[8] = { drums: ['ride'], bass: 2, bassHoldSteps: 3, piano: [1, 2], pianoHoldSteps: 2 };
+  mainA[12] = { drums: ['ride', 'hihat'], bass: 3, bassHoldSteps: 3 };
+  mainA[14] = { piano: [0, 1, 3], pianoHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[3] = { drums: ['ride'], piano: [2, 3], pianoHoldSteps: 2 };
+  mainB[10] = { drums: ['snare'], bass: 1, bassHoldSteps: 3 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['ride'], bass: 0, bassHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], piano: [0, 2], pianoHoldSteps: 2 };
+  fill[14] = { drums: ['snare', 'kick'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2, 3], pianoHoldSteps: 8, bass: 0, bassHoldSteps: 8 };
+  intro[8] = { drums: ['ride'], piano: [2, 3], pianoHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Country: the "boom-chick" — bass on 1 and 3, acoustic strum on 2 and 4, and a
+ * train-like snare shuffle in between. Steel guitar answers on the off-beats.
+ */
+function countryPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, guitar: [0, 1], guitarHoldSteps: 2 };
+  mainA[2] = { drums: ['hihat'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[4] = { drums: ['snare'], bass: 1, bassHoldSteps: 4, guitar: [0, 1], guitarHoldSteps: 2 };
+  mainA[6] = { drums: ['hihat'], piano: [0, 2], pianoHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, guitar: [0, 1], guitarHoldSteps: 2 };
+  mainA[10] = { drums: ['hihat'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[12] = { drums: ['snare'], bass: 2, bassHoldSteps: 4, guitar: [0, 1], guitarHoldSteps: 2 };
+  mainA[14] = { drums: ['hihat'], piano: [1, 3], pianoHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[7] = { bass: 1, bassHoldSteps: 2, drums: ['kick'] };
+  mainB[15] = { bass: 1, bassHoldSteps: 2, drums: ['snare'] };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], guitar: [0, 1], guitarHoldSteps: 2 };
+  fill[14] = { drums: ['snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { guitar: [0, 1, 2], guitarHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, guitar: [0, 1, 2], guitarHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Gospel: heavy swung 16th piano comping with a Hammond-style organ pad,
+ * a fat kick/snare pocket and bass that follows the comping syncopation.
+ */
+function gospelPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 3, piano: [0, 1, 2], pianoHoldSteps: 3, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  mainA[3] = { piano: [1, 3], pianoHoldSteps: 2 };
+  mainA[4] = { drums: ['snare'], bass: 0, bassHoldSteps: 3 };
+  mainA[6] = { piano: [0, 2], pianoHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], bass: 1, bassHoldSteps: 3, piano: [0, 1, 2], pianoHoldSteps: 3 };
+  mainA[11] = { piano: [1, 3], pianoHoldSteps: 2 };
+  mainA[12] = { drums: ['snare'], bass: 2, bassHoldSteps: 3 };
+  mainA[14] = { piano: [0, 1, 2], pianoHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[5] = { drums: ['kick'], piano: [2, 3], pianoHoldSteps: 2 };
+  mainB[13] = { drums: ['snare'], piano: [1, 2], pianoHoldSteps: 2 };
+  mainB[15] = { drums: ['kick'], bass: 1, bassHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], piano: [0, 1, 2, 3], pianoHoldSteps: 4 };
+  fill[14] = { drums: ['snare', 'crash'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2, 3], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Cinematic: no drum groove by default. Timpani-like low hits mark the changes,
+ * wide strings swell across two bars, and brass enters on the second half.
+ */
+function cinematicPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'],
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    bass: 0, bassHoldSteps: 16,
+    piano: [0], pianoHoldSteps: 16,
+  };
+  mainA[8] = { brass: [0, 1], brassHoldSteps: 8, piano: [1, 2], pianoHoldSteps: 8 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[0] = { ...mainB[0], brass: [0, 1, 2], brassHoldSteps: 16 };
+  mainB[8] = { drums: ['kick'], strings: [1, 2, 3], stringsHoldSteps: 8, piano: [2, 3], pianoHoldSteps: 8 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick', 'crash'], strings: [0, 1, 2], stringsHoldSteps: 8 };
+  fill[8] = { drums: ['kick'], brass: [0, 1], brassHoldSteps: 8, strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16 };
+  intro[8] = { strings: [1, 2, 3], stringsHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['crash', 'kick'],
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    brass: [0, 1, 2], brassHoldSteps: 16,
+    bass: 0, bassHoldSteps: 16,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Acoustic: fingerpicked guitar arpeggio in eighth notes over a light kick,
+ * brushes instead of a snare backbeat, and a soft piano answer.
+ */
+function acousticPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Arpeggio: low, mid, high, mid — the classic fingerstyle pattern.
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, guitar: [0], guitarHoldSteps: 2 };
+  mainA[2] = { guitar: [1], guitarHoldSteps: 2 };
+  mainA[4] = { drums: ['hihat'], guitar: [2], guitarHoldSteps: 2 };
+  mainA[6] = { guitar: [1], guitarHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], bass: 2, bassHoldSteps: 4, guitar: [0], guitarHoldSteps: 2 };
+  mainA[10] = { guitar: [2], guitarHoldSteps: 2 };
+  mainA[12] = { drums: ['hihat'], guitar: [1], guitarHoldSteps: 2 };
+  mainA[14] = { piano: [0, 2], pianoHoldSteps: 2, guitar: [2], guitarHoldSteps: 2 };
+  mainA[1] = { guitar: [1], guitarHoldSteps: 1 };
+  mainA[5] = { guitar: [0], guitarHoldSteps: 1 };
+  mainA[9] = { guitar: [1], guitarHoldSteps: 1 };
+  mainA[13] = { guitar: [0], guitarHoldSteps: 1 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[6] = { guitar: [1], guitarHoldSteps: 2, piano: [1], pianoHoldSteps: 2 };
+  mainB[14] = { guitar: [2], guitarHoldSteps: 2, piano: [2, 3], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+  fill[8] = { drums: ['hihat'], guitar: [2, 3], guitarHoldSteps: 4 };
+  fill[12] = { drums: ['kick'], guitar: [0, 1, 2], guitarHoldSteps: 4 };
+
+  const intro = emptyPattern();
+  intro[0] = { guitar: [0, 1, 2], guitarHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { guitar: [0, 1, 2], guitarHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Soft rock: clean guitars instead of distorted chugs, a laid-back kick/snare
+ * with a ghost note, steady eighth bass and a warm pad. Slower and airier than
+ * Rock, never the same pattern.
+ */
+function softRockPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, guitar: [0, 1, 2], guitarHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  mainA[3] = { drums: ['kick'] }; // ghost note
+  mainA[4] = { drums: ['snare'], piano: [0, 1, 2], pianoHoldSteps: 4 };
+  mainA[6] = { drums: ['hihat'] };
+  mainA[8] = { drums: ['kick'], bass: 1, bassHoldSteps: 4, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+  mainA[10] = { drums: ['hihat'], piano: [2, 3], pianoHoldSteps: 2 };
+  mainA[12] = { drums: ['snare'], piano: [0, 1, 2], pianoHoldSteps: 4 };
+  mainA[14] = { drums: ['kick', 'hihat'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[7] = { drums: ['kick'], bass: 2, bassHoldSteps: 2 };
+  mainB[15] = { drums: ['snare'], piano: [1, 2], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[14] = { drums: ['kick'] };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, guitar: [0, 1, 2], guitarHoldSteps: 8 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, guitar: [0, 1, 2], guitarHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Ballad: a slow 3-beat-feel within 4/4. Wide string swell under a sparse
+ * piano, one soft kick per bar and a snare only on beat 3.
+ */
+function balladPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 8, bass: 0, bassHoldSteps: 8 };
+  mainA[4] = { piano: [2, 3], pianoHoldSteps: 4 };
+  mainA[8] = { drums: ['kick'], bass: 2, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  mainA[10] = { drums: ['snare'] };
+  mainA[12] = { piano: [1, 3], pianoHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[6] = { piano: [2], pianoHoldSteps: 2 };
+  mainB[14] = { piano: [1, 2], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
+  fill[8] = { piano: [0, 1, 2], pianoHoldSteps: 8 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Indian Keherwa: the 8-matra cycle used for bhajans, ghazals and most film
+ * songs — Dha Ge Na Ti / Na Ka Dhi Na, with the Tanpura Sa-Pa drone.
+ */
+function indianKeherwaPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Keherwa on the 16-step grid: each matra is two steps, so beats land on
+  // even steps and the syncopation lives on the odd ones.
+  mainA[0] = { tabla: ['dha'], tanpura: [0, 1, 2] };
+  mainA[2] = { tabla: ['ge'] };
+  mainA[4] = { tabla: ['na'] };
+  mainA[6] = { tabla: ['tin'] };
+  mainA[8] = { tabla: ['na'], tanpura: [0, 1] };
+  mainA[10] = { tabla: ['ke'] };
+  mainA[12] = { tabla: ['dhin'] };
+  mainA[14] = { tabla: ['na'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[2] = { tabla: ['ge', 'na'] };
+  mainB[10] = { tabla: ['ke', 'te'] };
+  mainB[14] = { tabla: ['na', 'tin'] };
+
+  const fill = emptyPattern();
+  fill[0] = { tabla: ['dha'], tanpura: [0, 1, 2] };
+  fill[4] = { tabla: ['te'] };
+  fill[6] = { tabla: ['te'] };
+  fill[8] = { tabla: ['na'] };
+  fill[12] = { tabla: ['te', 'ke'] };
+  fill[14] = { tabla: ['dha'] };
+
+  const intro = emptyPattern();
+  intro[0] = { tabla: ['dha'], tanpura: [0, 1, 2] };
+  intro[8] = { tabla: ['tin'] };
+
+  const ending = emptyPattern();
+  ending[0] = { tabla: ['dha'], tanpura: [0, 1, 2] };
+  ending[4] = { tabla: ['ge'] };
+  ending[8] = { tabla: ['dha', 'na'] };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Indian Jhaptal: 10 matras in 2+3+2+3 (Dhi Na | Dhi Dhi Na | Ti Na | Dhi Dhi
+ * Na). Each matra is 1.6 steps of a 16-step bar, so the cycle is laid out
+ * across one bar on a 16-step approximation that stays locked to the tempo.
+ */
+function indianJhaptalPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { tabla: ['dhin'], tanpura: [0, 1, 2] };
+  mainA[2] = { tabla: ['na'] };
+  mainA[3] = { tabla: ['dhin'] };
+  mainA[5] = { tabla: ['dhin'] };
+  mainA[6] = { tabla: ['na'] };
+  mainA[8] = { tabla: ['tin'], tanpura: [0, 1] };
+  mainA[9] = { tabla: ['na'] };
+  mainA[11] = { tabla: ['dhin'] };
+  mainA[13] = { tabla: ['dhin'] };
+  mainA[14] = { tabla: ['na'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[2] = { tabla: ['na', 'te'] };
+  mainB[9] = { tabla: ['na', 'ke'] };
+  mainB[15] = { tabla: ['dhin'] };
+
+  const fill = emptyPattern();
+  fill[0] = { tabla: ['dhin'], tanpura: [0, 1, 2] };
+  fill[4] = { tabla: ['te'] };
+  fill[8] = { tabla: ['tin'] };
+  fill[12] = { tabla: ['te', 'ke'] };
+  fill[14] = { tabla: ['na'] };
+
+  const intro = emptyPattern();
+  intro[0] = { tabla: ['dhin'], tanpura: [0, 1, 2] };
+  intro[8] = { tabla: ['tin'] };
+
+  const ending = emptyPattern();
+  ending[0] = { tabla: ['dhin'], tanpura: [0, 1, 2] };
+  ending[8] = { tabla: ['dha'] };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Indian Rupak: 7 matras (3+2+2) with the distinctive KHALI opening — the
+ * first matra is a quiet, resonant Tin instead of a full Dha, which is what
+ * makes Rupak instantly recognisable.
+ */
+function indianRupakPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { tabla: ['tin'], tanpura: [0, 1, 2] }; // khali (empty) first beat
+  mainA[3] = { tabla: ['dhin'] };
+  mainA[5] = { tabla: ['na'] };
+  mainA[7] = { tabla: ['dhin'] };
+  mainA[9] = { tabla: ['na'], tanpura: [0, 1] };
+  mainA[11] = { tabla: ['dhin'] };
+  mainA[13] = { tabla: ['na'] };
+  mainA[15] = { tabla: ['te'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[5] = { tabla: ['na', 'ge'] };
+  mainB[13] = { tabla: ['na', 'ke'] };
+
+  const fill = emptyPattern();
+  fill[0] = { tabla: ['tin'], tanpura: [0, 1, 2] };
+  fill[4] = { tabla: ['te'] };
+  fill[8] = { tabla: ['na'] };
+  fill[12] = { tabla: ['te', 'ke'] };
+
+  const intro = emptyPattern();
+  intro[0] = { tabla: ['tin'], tanpura: [0, 1, 2] };
+  intro[8] = { tabla: ['dhin'] };
+
+  const ending = emptyPattern();
+  ending[0] = { tabla: ['tin'], tanpura: [0, 1, 2] };
+  ending[8] = { tabla: ['dha'] };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
 // General rich musical fallback for rock, country, gospel, jazz, cinematic, etc.
 function richBandPatterns(): Record<Section, Pattern> {
   const mainA = emptyPattern();
@@ -514,25 +1066,140 @@ function richBandPatterns(): Record<Section, Pattern> {
   return mapSections(mainA, mainB, fill, intro, ending);
 }
 
-// Initialize all styles
+/**
+ * One generator per style. Every style is its OWN rhythm: a 4/4 rock backbeat,
+ * a swung jazz ride, a country boom-chick, gospel comping, a cinematic
+ * timpani swell, an acoustic fingerpick, a soft-rock ghost note, a ballad
+ * 3-feel, and four distinct Indian tabla taals. Sharing one "rich band" pattern
+ * across rock, country, gospel and jazz is what made every style sound the same.
+ */
+const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
+  worship: worshipPatterns,
+  'slow-worship': slowWorshipPatterns,
+  'piano-ballad': pianoBalladPatterns,
+  classical: classicalPatterns,
+  ambient: ambientPatterns,
+  ballad: balladPatterns,
+  pop: popPatterns,
+  'contemporary-worship': contemporaryWorshipPatterns,
+  rock: rockPatterns,
+  jazz: jazzPatterns,
+  country: countryPatterns,
+  gospel: gospelPatterns,
+  cinematic: cinematicPatterns,
+  acoustic: acousticPatterns,
+  'soft-rock': softRockPatterns,
+  'indian-classical': indianClassicalPatterns,
+  'indian-keherwa': indianKeherwaPatterns,
+  'indian-jhaptal': indianJhaptalPatterns,
+  'indian-rupak': indianRupakPatterns,
+  christmas: christmasPatterns,
+};
+
 for (const style of STYLES) {
-  if (style.id === 'worship' || style.id === 'slow-worship') {
-    STYLE_PATTERNS[style.id] = worshipPatterns();
-  } else if (style.id === 'piano-ballad' || style.id === 'ballad' || style.id === 'classical' || style.id === 'ambient') {
-    STYLE_PATTERNS[style.id] = pianoBalladPatterns();
-  } else if (style.id === 'pop' || style.id === 'contemporary-worship') {
-    STYLE_PATTERNS[style.id] = popPatterns();
-  } else if (style.id === 'indian-classical') {
-    STYLE_PATTERNS[style.id] = indianClassicalPatterns();
-  } else if (style.id === 'christmas') {
-    STYLE_PATTERNS[style.id] = christmasPatterns();
-  } else {
-    STYLE_PATTERNS[style.id] = richBandPatterns();
+  const generator = STYLE_GENERATORS[style.id];
+  STYLE_PATTERNS[style.id] = generator ? generator() : richBandPatterns();
+}
+
+/**
+ * User-authored styles. They live in the project settings (so they are saved,
+ * exported and never lost on an update) and are registered here so the
+ * accompaniment engine can play them with no special-casing: a custom style is
+ * simply a set of 16-step patterns keyed by an id like `custom:<uuid>`.
+ */
+const CUSTOM_PATTERNS = new Map<string, Record<Section, Pattern>>();
+const CUSTOM_META = new Map<string, { name: string; description: string; tempo: number; timeSig: string }>();
+
+export interface CustomStyleLike {
+  id: string;
+  name: string;
+  description: string;
+  tempo: number;
+  timeSig: string;
+  steps: PatternStep[];
+  variationB?: PatternStep[];
+  /** Persisted timestamp; accepted but not needed to build the patterns. */
+  createdAt?: number;
+}
+
+const EMPTY_STEP: PatternStep = {};
+
+/** Pads a user's step list to exactly 16 steps so a short entry cannot shift the groove. */
+function padSteps(steps: PatternStep[] | undefined): Pattern {
+  const base: PatternStep[] = [];
+  for (let i = 0; i < 16; i++) base.push(steps?.[i] ?? EMPTY_STEP);
+  return base;
+}
+
+/**
+ * Builds the five musical sections from a user's main groove and variation.
+ * The intro is the first half-bar held back, the fill is the groove with the
+ * last beat replaced by build-up strokes, and the ending is a single downbeat
+ * so a custom style still starts and stops cleanly.
+ */
+export function buildCustomSections(style: CustomStyleLike): Record<Section, Pattern> {
+  const mainA = padSteps(style.steps);
+  const mainB = style.variationB && style.variationB.length ? padSteps(style.variationB) : mainA;
+
+  const intro = padSteps([]);
+  // First bar of the groove with only beats 1 and 3, so it breathes.
+  for (const idx of [0, 8]) if (mainA[idx]) intro[idx] = mainA[idx];
+
+  const fill = mainA.map((step) => ({ ...step }));
+  // Last beat answered by a snare/crash build-up, unless the user already put
+  // one there — the fill must still be *their* groove, only turned around.
+  const lastFour = mainA.slice(12).flatMap((step) => [...(step.drums ?? []), ...(step.tabla ?? [])]);
+  if (!lastFour.includes('snare')) {
+    fill[12] = { ...fill[12], drums: [...(mainA[12]?.drums ?? []), 'snare'] };
+  }
+  if (!lastFour.includes('crash')) {
+    fill[12] = { ...fill[12], drums: [...(fill[12].drums ?? []), 'crash'] };
+  }
+
+  const ending = padSteps([]);
+  ending[0] = { ...mainA[0], strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Registers (or replaces) a user style. Safe to call with the same list repeatedly. */
+export function registerCustomStyles(styles: CustomStyleLike[] | undefined): void {
+  CUSTOM_PATTERNS.clear();
+  CUSTOM_META.clear();
+  for (const style of styles ?? []) {
+    if (!style?.id || !Array.isArray(style.steps)) continue;
+    CUSTOM_PATTERNS.set(style.id, buildCustomSections(style));
+    CUSTOM_META.set(style.id, {
+      name: style.name,
+      description: style.description,
+      tempo: style.tempo,
+      timeSig: style.timeSig,
+    });
   }
 }
 
-export function getPattern(style: StyleName, section: Section): Pattern {
-  return STYLE_PATTERNS[style]?.[section] || richBandPatterns().mainA;
+export function isCustomStyleId(id: string): boolean {
+  return CUSTOM_PATTERNS.has(id);
+}
+
+/** Custom styles as picker entries, in the same shape as the built-in STYLES. */
+export function getCustomStyleOptions(): Array<{ id: string; name: string; description: string; tempo: number; timeSig: string }> {
+  return [...CUSTOM_META.entries()].map(([id, meta]) => ({ id, ...meta }));
+}
+
+export function getCustomStyleMeta(id: string) {
+  return CUSTOM_META.get(id) ?? null;
+}
+
+/** The list the UI should render: every built-in style, then the user's own. */
+export function allStyleOptions(): Array<{ id: string; name: string; description: string; tempo: number; timeSig: string }> {
+  return [...STYLES, ...getCustomStyleOptions()];
+}
+
+export function getPattern(style: string, section: Section): Pattern {
+  const custom = CUSTOM_PATTERNS.get(style);
+  if (custom) return custom[section] || custom.mainA;
+  return STYLE_PATTERNS[style as StyleName]?.[section] || richBandPatterns().mainA;
 }
 
 export function nextMainAfterFill(currentMain: Section): Section {

@@ -55,6 +55,129 @@ export interface InstrumentDef {
   licensedSource: string;
 }
 
+/**
+ * How a real instrument behaves after a key is struck, which is what makes
+ * a sampled keyboard feel like a real one instead of a "ting".
+ *
+ * - `natural`   a struck/plucked body rings and decays by itself (piano, guitar,
+ *               bells, bass). Holding the key lets the real recording ring out;
+ *               releasing it fades the recording with the instrument's own
+ *               release time, never a generic click-length cut.
+ * - `sustained` a bowed/blown pad keeps sounding while the key is held (violin,
+ *               cello, strings, organ, brass, choir, synth pad). The recording's
+ *               steady middle section is looped while the key is down, so a held
+ *               note never dies after one second.
+ * - `percussive` one-shot percussion (drums, tabla, shaker) is never faded by a
+ *               key release at all; the real hit rings out exactly as recorded.
+ */
+export type SustainMode = 'natural' | 'sustained' | 'percussive';
+
+export interface InstrumentArticulation {
+  mode: SustainMode;
+  /** Fade-out applied when the key is released, in seconds. */
+  releaseSec: number;
+  /**
+   * Loop window inside the recording, as fractions of its duration, used while
+   * a `sustained` note is held. Chosen in the steady middle of a bowed/blown
+   * sample, away from the attack transient and the recorded tail.
+   */
+  loop?: { start: number; end: number };
+}
+
+const SUSTAINED_DEFAULTS: InstrumentArticulation = {
+  mode: 'sustained',
+  releaseSec: 0.55,
+  loop: { start: 0.38, end: 0.92 },
+};
+
+/**
+ * Per-instrument articulation. Anything not listed falls back by category, so a
+ * newly added instrument still behaves musically instead of being cut short.
+ */
+const ARTICULATIONS: Record<string, InstrumentArticulation> = {
+  // Struck keyboard strings: let the recorded piano ring, then a real damper fade.
+  'grand-piano': { mode: 'natural', releaseSec: 0.5 },
+  'upright-piano': { mode: 'natural', releaseSec: 0.45 },
+  'soft-piano': { mode: 'natural', releaseSec: 0.55 },
+  'electric-piano': { mode: 'natural', releaseSec: 0.45 },
+  'stage-piano': { mode: 'natural', releaseSec: 0.45 },
+  'digital-piano': { mode: 'natural', releaseSec: 0.45 },
+  // Organs have no dampers: they stop only when the key does.
+  organ: { mode: 'sustained', releaseSec: 0.16, loop: { start: 0.3, end: 0.9 } },
+  'electric-organ': { mode: 'sustained', releaseSec: 0.16, loop: { start: 0.3, end: 0.9 } },
+  'church-organ': { mode: 'sustained', releaseSec: 0.3, loop: { start: 0.3, end: 0.9 } },
+  // Bells ring freely; a damper is not applied to them.
+  'tubular-bells': { mode: 'natural', releaseSec: 0.35 },
+  glockenspiel: { mode: 'natural', releaseSec: 0.3 },
+  // Bowed strings: real continuous sustain while held.
+  'solo-violin': SUSTAINED_DEFAULTS,
+  'violin-section': SUSTAINED_DEFAULTS,
+  viola: SUSTAINED_DEFAULTS,
+  cello: SUSTAINED_DEFAULTS,
+  'double-bass': SUSTAINED_DEFAULTS,
+  'string-ensemble': SUSTAINED_DEFAULTS,
+  'orchestral-strings': SUSTAINED_DEFAULTS,
+  'warm-strings': SUSTAINED_DEFAULTS,
+  'cinematic-strings': SUSTAINED_DEFAULTS,
+  // Plucked: rings by itself, no bow to sustain it.
+  'pizzicato-strings': { mode: 'natural', releaseSec: 0.22 },
+  'acoustic-guitar': { mode: 'natural', releaseSec: 0.35 },
+  'classical-guitar': { mode: 'natural', releaseSec: 0.35 },
+  'electric-guitar': { mode: 'natural', releaseSec: 0.4 },
+  'clean-electric-guitar': { mode: 'natural', releaseSec: 0.4 },
+  'distorted-electric-guitar': { mode: 'natural', releaseSec: 0.28 },
+  'steel-guitar': { mode: 'natural', releaseSec: 0.4 },
+  '12-string-guitar': { mode: 'natural', releaseSec: 0.45 },
+  // Basses: fingered strings ring, then are damped.
+  'electric-bass': { mode: 'natural', releaseSec: 0.3 },
+  'acoustic-bass': { mode: 'natural', releaseSec: 0.3 },
+  'fingerstyle-bass': { mode: 'natural', releaseSec: 0.3 },
+  'pick-bass': { mode: 'natural', releaseSec: 0.25 },
+  'slap-bass': { mode: 'natural', releaseSec: 0.2 },
+  'synth-bass': { mode: 'sustained', releaseSec: 0.18, loop: { start: 0.3, end: 0.9 } },
+  // Wind & voice sustain for as long as the key is held.
+  flute: { mode: 'sustained', releaseSec: 0.4, loop: { start: 0.35, end: 0.92 } },
+  harmonium: { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.35, end: 0.92 } },
+  'brass-section': { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.4, end: 0.92 } },
+  choir: { mode: 'sustained', releaseSec: 0.6, loop: { start: 0.4, end: 0.92 } },
+  'synth-pad': { mode: 'sustained', releaseSec: 0.9, loop: { start: 0.35, end: 0.92 } },
+  synthesizer: { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.3, end: 0.9 } },
+  // A tanpura drone is plucked and rings; looping its steady body is authentic.
+  tanpura: { mode: 'sustained', releaseSec: 0.8, loop: { start: 0.35, end: 0.9 } },
+  // One-shot percussion: never faded by a key release.
+  tabla: { mode: 'percussive', releaseSec: 0.05 },
+  'acoustic-kit': { mode: 'percussive', releaseSec: 0.05 },
+  'electronic-kit': { mode: 'percussive', releaseSec: 0.05 },
+  kick: { mode: 'percussive', releaseSec: 0.05 },
+  snare: { mode: 'percussive', releaseSec: 0.05 },
+  hihat: { mode: 'percussive', releaseSec: 0.05 },
+  cymbals: { mode: 'percussive', releaseSec: 0.05 },
+  toms: { mode: 'percussive', releaseSec: 0.05 },
+  percussion: { mode: 'percussive', releaseSec: 0.05 },
+  'sleigh-bells': { mode: 'percussive', releaseSec: 0.05 },
+  shaker: { mode: 'percussive', releaseSec: 0.05 },
+  woodblock: { mode: 'percussive', releaseSec: 0.05 },
+};
+
+/**
+ * Articulation for an instrument. Explicit entries win; otherwise the category
+ * decides, so drums are always hit-like and pads always sustain.
+ */
+export function getArticulation(instrumentId: string): InstrumentArticulation {
+  const explicit = ARTICULATIONS[instrumentId];
+  if (explicit) return explicit;
+  const inst = getInstrument(instrumentId);
+  if (!inst) return { mode: 'natural', releaseSec: 0.35 };
+  if (inst.isPercussive || inst.category === 'drums') {
+    return { mode: 'percussive', releaseSec: 0.05 };
+  }
+  if (inst.category === 'strings') return SUSTAINED_DEFAULTS;
+  if (inst.category === 'keyboard') return { mode: 'natural', releaseSec: 0.45 };
+  if (inst.category === 'guitar') return { mode: 'natural', releaseSec: 0.35 };
+  if (inst.category === 'bass') return { mode: 'natural', releaseSec: 0.3 };
+  return { mode: 'natural', releaseSec: 0.35 };
+}
+
 export interface ResolvedSample {
   url: string;
   playbackRate: number;

@@ -99,6 +99,85 @@ export function ArrangerKeyboard({
     onRightNoteOff(midi);
   }, [onRightNoteOff]);
 
+  /**
+   * Glissando / drag-play. Each pointer remembers which key it is sounding so a
+   * finger dragged across the keyboard plays a continuous run instead of staying
+   * silent on the key it first touched (keys capture the pointer).
+   */
+  const pointerKeyRef = useRef<Map<number, number>>(new Map());
+
+  const keyAtPoint = useCallback((x: number, y: number): number | null => {
+    if (typeof document === 'undefined') return null;
+    // Not every environment implements hit testing (older engines, jsdom); a
+    // glissando that cannot resolve a key must simply not retrigger anything.
+    if (typeof document.elementFromPoint !== 'function') return null;
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const host = el?.closest?.('[data-midi]') as HTMLElement | null;
+    if (!host) return null;
+    const midi = Number(host.dataset.midi);
+    if (!Number.isFinite(midi)) return null;
+    if (host.getAttribute('aria-disabled') === 'true' || (host as HTMLButtonElement).disabled) return null;
+    return midi;
+  }, []);
+
+  const pressKey = useCallback((midi: number) => {
+    if (midi < splitPoint) handleLeftDown(midi);
+    else handleRightDown(midi);
+  }, [splitPoint, handleLeftDown, handleRightDown]);
+
+  const releaseKey = useCallback((midi: number) => {
+    if (midi < splitPoint) handleLeftUp(midi);
+    else handleRightUp(midi);
+  }, [splitPoint, handleLeftUp, handleRightUp]);
+
+  /**
+   * Every key currently sounding, grouped by the pointer that started it.
+   * A set (not a single pitch) so two `pointerdown` events that share a
+   * pointerId — as synthetic events and some assistive paths do — form a real
+   * chord instead of the second overwriting the first.
+   */
+  const pointerKeysRef = useRef<Map<number, Set<number>>>(new Map());
+
+  const pointerDown = useCallback((pointerId: number, midi: number) => {
+    const keys = pointerKeysRef.current.get(pointerId) ?? new Set<number>();
+    if (keys.has(midi)) return;
+    keys.add(midi);
+    pointerKeysRef.current.set(pointerId, keys);
+    pointerKeyRef.current.set(pointerId, midi);
+    pressKey(midi);
+  }, [pressKey]);
+
+  const pointerMove = useCallback((pointerId: number, x: number, y: number) => {
+    const current = pointerKeyRef.current.get(pointerId);
+    if (current === undefined) return;
+    const next = keyAtPoint(x, y);
+    if (next === null || next === current) return;
+    if (next < minMidi || next > maxMidi) return;
+    pointerKeyRef.current.set(pointerId, next);
+    releaseKey(current);
+    pressKey(next);
+  }, [keyAtPoint, minMidi, maxMidi, releaseKey, pressKey]);
+
+  /**
+   * Releases only the key that was lifted. Other keys held by the same pointer
+   * (or by another finger) keep sounding, and `fallbackMidi` releases a note
+   * whose pointer-down was never seen.
+   */
+  const pointerUp = useCallback((pointerId: number, fallbackMidi?: number) => {
+    const keys = pointerKeysRef.current.get(pointerId);
+    const last = pointerKeyRef.current.get(pointerId);
+    const target = fallbackMidi ?? last;
+    if (keys && target !== undefined && keys.has(target)) {
+      keys.delete(target);
+      if (keys.size === 0) pointerKeysRef.current.delete(pointerId);
+      else pointerKeyRef.current.set(pointerId, [...keys][keys.size - 1]);
+      releaseKey(target);
+      return;
+    }
+    pointerKeyRef.current.delete(pointerId);
+    if (target !== undefined) releaseKey(target);
+  }, [releaseKey]);
+
   // Release any stuck notes if component unmounts
   useEffect(() => {
     const leftSet = leftHeldRef.current;
@@ -182,24 +261,16 @@ export function ArrangerKeyboard({
                   aria-label={`${wk.isLeft ? 'Left hand' : 'Right hand'} piano key ${wk.noteName}${wk.isRoot ? ' (scale root)' : wk.inScale ? ' (in scale)' : ''}`}
                   aria-pressed={isActive}
                   disabled={disabled}
+                  data-midi={wk.midi}
                   onPointerDown={(e) => {
                     e.preventDefault();
                     e.currentTarget.setPointerCapture?.(e.pointerId);
-                    if (wk.isLeft) handleLeftDown(wk.midi);
-                    else handleRightDown(wk.midi);
+                    pointerDown(e.pointerId, wk.midi);
                   }}
-                  onPointerUp={() => {
-                    if (wk.isLeft) handleLeftUp(wk.midi);
-                    else handleRightUp(wk.midi);
-                  }}
-                  onPointerCancel={() => {
-                    if (wk.isLeft) handleLeftUp(wk.midi);
-                    else handleRightUp(wk.midi);
-                  }}
-                  onLostPointerCapture={() => {
-                    if (wk.isLeft) handleLeftUp(wk.midi);
-                    else handleRightUp(wk.midi);
-                  }}
+                  onPointerMove={(e) => pointerMove(e.pointerId, e.clientX, e.clientY)}
+                  onPointerUp={(e) => pointerUp(e.pointerId, wk.midi)}
+                  onPointerCancel={(e) => pointerUp(e.pointerId, wk.midi)}
+                  onLostPointerCapture={(e) => pointerUp(e.pointerId, wk.midi)}
                   onKeyDown={(e) => {
                     if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
                       e.preventDefault();
@@ -234,26 +305,28 @@ export function ArrangerKeyboard({
                     aria-label={`${nextBlack.isLeft ? 'Left hand' : 'Right hand'} piano key ${nextBlack.noteName}${nextBlack.isRoot ? ' (scale root)' : nextBlack.inScale ? ' (in scale)' : ''}`}
                     aria-pressed={nextBlackActive}
                     disabled={disabled}
+                    data-midi={nextBlack.midi}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                       e.currentTarget.setPointerCapture?.(e.pointerId);
-                      if (nextBlack.isLeft) handleLeftDown(nextBlack.midi);
-                      else handleRightDown(nextBlack.midi);
+                      pointerDown(e.pointerId, nextBlack.midi);
+                    }}
+                    onPointerMove={(e) => {
+                      e.stopPropagation();
+                      pointerMove(e.pointerId, e.clientX, e.clientY);
                     }}
                     onPointerUp={(e) => {
                       e.stopPropagation();
-                      if (nextBlack.isLeft) handleLeftUp(nextBlack.midi);
-                      else handleRightUp(nextBlack.midi);
+                      pointerUp(e.pointerId, nextBlack.midi);
                     }}
                     onPointerCancel={(e) => {
                       e.stopPropagation();
-                      if (nextBlack.isLeft) handleLeftUp(nextBlack.midi);
-                      else handleRightUp(nextBlack.midi);
+                      pointerUp(e.pointerId, nextBlack.midi);
                     }}
-                    onLostPointerCapture={() => {
-                      if (nextBlack.isLeft) handleLeftUp(nextBlack.midi);
-                      else handleRightUp(nextBlack.midi);
+                    onLostPointerCapture={(e) => {
+                      e.stopPropagation();
+                      pointerUp(e.pointerId, nextBlack.midi);
                     }}
                     onKeyDown={(e) => {
                       if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
