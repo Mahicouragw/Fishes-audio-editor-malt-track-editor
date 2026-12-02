@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StudioPage } from './StudioPage';
 import { useProjectStore } from '../store/projectStore';
 
@@ -97,7 +97,13 @@ describe('AutomationPanel & Studio Vocal Automation Accessibility (Android TalkB
 
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Time Range/i }));
     fireEvent.change(screen.getByLabelText(/New custom preset name/i), { target: { value: 'My Bridge Choir' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Save Preset$/i }));
+    // Wrapped in act: saving is async (IndexedDB). A bare fireEvent let the
+    // promise settle after the test (and the jsdom environment) had been torn
+    // down, which made `npm test` exit non-zero in CI with
+    // "ReferenceError: window is not defined" even though every assertion passed.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Save Preset$/i }));
+    });
 
     await waitFor(() => {
       expect(screen.getByText(/Saved Custom Presets \(1\)/i)).toBeTruthy();
@@ -107,7 +113,9 @@ describe('AutomationPanel & Studio Vocal Automation Accessibility (Android TalkB
     fireEvent.click(screen.getByRole('button', { name: /^Rename$/i }));
     const renameInput = screen.getByLabelText(/New name for My Bridge Choir/i);
     fireEvent.change(renameInput, { target: { value: 'Big Arena Choir' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save Name/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Name/i }));
+    });
 
     await waitFor(() => {
       expect(screen.getAllByText('Big Arena Choir').length).toBeGreaterThan(0);
@@ -115,7 +123,9 @@ describe('AutomationPanel & Studio Vocal Automation Accessibility (Android TalkB
 
     // Delete custom preset
     const deleteButtons = screen.getAllByRole('button', { name: /^Delete$/i });
-    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+    await act(async () => {
+      fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+    });
 
     await waitFor(() => {
       expect(screen.queryByText(/Saved Custom Presets/i)).toBeNull();

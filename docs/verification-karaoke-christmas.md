@@ -40,6 +40,10 @@ npm run lint
 npm run build
 ```
 
+- The recording target is an explicit choice ("Record onto track"). It defaults
+  to the selected track and is frozen when a take starts, so an import finishing
+  or another track being selected mid-take can never move the saved voice.
+
 ## Manual verification: karaoke sync
 
 Use a device with a stopwatch-verifiable backing track (a spoken count "one,
@@ -120,8 +124,11 @@ This was a real bug, separate from clip placement, and it is now handled:
 - The panel prints the applied alignment ("aligned for N ms device latency")
   after each save, so you can see what was corrected.
 
-If your browser does not expose `outputLatency`, the panel says so and asks you
-to use Chrome on Android or to enter a measured calibration value.
+If your browser does not expose `outputLatency` and the round-trip measurement
+did not complete, the panel says so after the take and asks you to use Chrome on
+Android or to enter a value you measured in the calibration field (positive =
+move the voice earlier). The notice is visual only, so it never interrupts a
+screen reader.
 
 ## Known limitations (honest statement)
 

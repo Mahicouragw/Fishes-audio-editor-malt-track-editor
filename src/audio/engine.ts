@@ -70,15 +70,30 @@ export class PlaybackEngine {
 
   private startSpeechDucking(): void {
     if (this.speechPoll || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    // Screen reader / speech synthesis output should not distort or rapidly gate music.
-    this.speechPoll = setInterval(() => {
-      const speaking = Boolean(window.speechSynthesis?.speaking);
+    // Screen reader / speech synthesis output should not distort or rapidly gate
+    // music. The synthesis object is captured once: a poll that resolves `window`
+    // again on every tick throws as soon as the page (or a test worker) goes
+    // away, and that used to leak one timer per engine for the life of the tab.
+    const synthesis = window.speechSynthesis;
+    const poll = () => {
+      // Nothing left to duck (closed context, or never opened one): release the
+      // timer rather than polling forever.
+      if (!this.context || this.context.state === 'closed') {
+        stop();
+        return;
+      }
+      const speaking = Boolean(synthesis?.speaking);
       if (speaking === this.ducked) return;
       this.ducked = speaking;
       if (this.master && this.context) {
         this.master.gain.setTargetAtTime(this.volume * (speaking ? 0.28 : 1), this.context.currentTime, 0.08);
       }
-    }, 220);
+    };
+    const stop = () => {
+      if (this.speechPoll) clearInterval(this.speechPoll);
+      this.speechPoll = null;
+    };
+    this.speechPoll = setInterval(poll, 220);
   }
 
   private clearSources(): void {
@@ -274,6 +289,17 @@ export class PlaybackEngine {
     this.stopInternal(false);
     this.position = 0;
     this.callbacks.onPosition?.(0);
+    // A stopped engine holds no resources. BackgroundPlaybackMonitor.dispose()
+    // calls stop() for a borrowed AudioContext instead of dispose(), so without
+    // this the speech poll kept running for the life of the page (and touched
+    // `window` after a test worker had torn its environment down).
+    this.stopSpeechDucking();
+  }
+
+  private stopSpeechDucking(): void {
+    if (this.speechPoll) clearInterval(this.speechPoll);
+    this.speechPoll = null;
+    this.ducked = false;
   }
 
   async seek(seconds: number): Promise<void> {
@@ -303,8 +329,7 @@ export class PlaybackEngine {
   /** Called when a project is closed, media changes, or the editor unmounts. */
   async dispose(): Promise<void> {
     this.stopInternal(false);
-    if (this.speechPoll) clearInterval(this.speechPoll);
-    this.speechPoll = null;
+    this.stopSpeechDucking();
     this.active = [];
     this.clips = [];
     this.callbacks = {};

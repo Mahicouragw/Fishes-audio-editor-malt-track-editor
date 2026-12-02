@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-library/react';
 import { useEffect } from 'react';
 import { RecordPanel } from './RecordPanel';
 import { InstrumentStudio } from './InstrumentStudio';
@@ -68,7 +68,14 @@ function InstrumentRecorderHarness({
   );
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Unmount inside act() and let the recording pipeline's continuations settle
+  // while the DOM still exists. Relying on implicit auto-cleanup let a queued
+  // React update run after jsdom was torn down, which made `npm test` exit
+  // non-zero with 'ReferenceError: window is not defined' despite 208/208
+  // assertions passing.
+  cleanup();
+  await act(async () => { await Promise.resolve(); });
   vi.restoreAllMocks();
 });
 
