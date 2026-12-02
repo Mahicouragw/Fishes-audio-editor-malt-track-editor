@@ -65,7 +65,24 @@ export function RecordPanel({
     PcmRecorder.listInputDevices().then(setDevices).catch(() => setDevices([]));
   }, []);
 
-  const targetTrackId = store.project.selectedTrackId ?? store.project.tracks[0]?.id ?? '';
+  const [measuredCaptureLatency, setMeasuredCaptureLatency] = useState<number | null>(null);
+  const measuredLatencyRef = useRef<number | null>(null);
+
+  /**
+   * The recording target is an explicit, visible choice.
+   *
+   * It defaults to the selected track but is frozen when a take starts, so a
+   * selection change elsewhere (an import finishing, a different track clicked)
+   * can never move the saved take to another track.
+   */
+  const [chosenTargetId, setChosenTargetId] = useState('');
+  const targetTrackId = useMemo(() => {
+    const tracks = store.project.tracks;
+    if (chosenTargetId && tracks.some((t) => t.id === chosenTargetId)) return chosenTargetId;
+    const selected = store.project.selectedTrackId;
+    if (selected && tracks.some((t) => t.id === selected)) return selected;
+    return tracks[0]?.id ?? '';
+  }, [store.project.tracks, store.project.selectedTrackId, chosenTargetId]);
   const calibrationMs = store.settings.recordingLatencyOffsetMs ?? 0;
 
   const availableBackingCount = useMemo(() => {
@@ -109,6 +126,17 @@ export function RecordPanel({
         // Visual-only countdown update (never inside an aria-live region)
         onCountIn: (remaining) => setStatus(`Count-in ${remaining.toFixed(1)}s`),
       });
+
+      // Measure this device's real capture round trip (speaker -> air ->
+      // microphone -> browser) before the recording window opens. This is what
+      // moves the vocal onto the beat; a constant would not be the same on any
+      // two phones. The click can never enter the take.
+      try {
+        measuredLatencyRef.current = await recorder.measureCaptureLatency(700);
+        setMeasuredCaptureLatency(measuredLatencyRef.current);
+      } catch {
+        measuredLatencyRef.current = null;
+      }
 
       // Existing tracks play in the background, ducked to ~38% (user-adjustable)
       // without ever mutating original track volumes in the project. The monitor
@@ -185,6 +213,19 @@ export function RecordPanel({
           playbackOriginContextTime: sharedClock ? playbackOriginRef.current : null,
           playbackTimelineStart: playbackTimelineStartRef.current ?? intendedStartRef.current,
           calibrationOffsetSeconds: (store.settings.recordingLatencyOffsetMs ?? 0) / 1000,
+          // The backing track is scheduled on the audio clock but leaves the
+          // speaker `outputLatency` later, while a microphone frame stamped at
+          // that same clock value already holds the room. Without this the take
+          // is saved late by exactly the device's output latency (40-200 ms on
+          // Android) — the reported "voice comes in late" bug.
+          outputLatencySeconds: sharedClock && recorder.audioContext
+            ? reportedOutputLatency(recorder.audioContext)
+            : 0,
+          // Only the part of the measured round trip that the browser-reported
+          // output latency does not already account for.
+          captureLatencySeconds: measuredLatencyRef.current !== null && sharedClock
+            ? Math.max(0, measuredLatencyRef.current - reportedOutputLatency(recorder.audioContext))
+            : 0,
         });
         const data = trimAudioHead(result.data, alignment.trimStartSeconds);
         const at = alignment.clipStart;
@@ -198,11 +239,16 @@ export function RecordPanel({
           }
         }
         const savedDuration = data.length / data.sampleRate;
+        const latencyMs = Math.round(alignment.latencyCompensationSeconds * 1000);
         // `silent`: the recording flow never announces, so a save cannot
         // interrupt a singer still wearing headphones.
         await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true, silent: true });
         setStatus('');
-        setSavedNotice(`Saved ${formatTime(savedDuration)} at ${formatTime(at)}`);
+        setSavedNotice(
+          `Saved ${formatTime(savedDuration)} at ${formatTime(at)}`
+          + (latencyMs > 0 ? ` · aligned for ${latencyMs} ms device latency` : '')
+          + (alignment.usedMeasuredTiming ? '' : ' · playhead only'),
+        );
       } else {
         setStatus('');
         setSavedNotice('Take discarded');
@@ -263,83 +309,38 @@ export function RecordPanel({
     <section className="panel" aria-label="Recording studio">
       <h3 className="panel-title">Voice Recording</h3>
       <p className="hint">
-        Clean dry capture by default (Auto-Pitch &amp; voice effects OFF). Existing tracks automatically play in sync during recording at reduced monitor volume and remain at their original volumes when stopped.
+        Each take is aligned from measured audio-clock timestamps plus the speaker latency this device
+        reports ({measuredCaptureLatency !== null
+          ? `${Math.round(measuredCaptureLatency * 1000)} ms measured round-trip`
+          : 'no round-trip measurement yet'}), so the voice lands on the beat you heard. Use the field
+        above only for an extra correction you measured yourself.
       </p>
       <label className="field">
-        <span>Input device</span>
-        <select value={deviceId} aria-label="Microphone input device" onChange={(e) => setDeviceId(e.target.value)} disabled={recording}>
-          <option value="">System default</option>
-          {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Microphone ${d.deviceId.slice(0, 6)}`}</option>)}
-        </select>
-      </label>
-      <label className="field">
-        <span>Target track</span>
-        <select value={targetTrackId} aria-label="Recording target track" onChange={(e) => store.selectTrack(e.target.value)} disabled={recording}>
-          {store.project.tracks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
-      </label>
-
-      {/* Automatic background playback & adjustable monitor volume (accessible on focus, never spams live regions) */}
-      <label className="field checkbox">
-        <input
-          type="checkbox"
-          checked={playBackground}
-          aria-label="Play existing tracks in background while recording"
-          onChange={(e) => setPlayBackground(e.target.checked)}
+        <span>Record onto track</span>
+        <select
+          value={targetTrackId}
+          aria-label="Recording target track"
+          onChange={(e) => setChosenTargetId(e.target.value)}
           disabled={recording}
-        />
-        <span>
-          Auto-play background tracks ({availableBackingCount} ready)
-          {bgActiveTracks > 0 ? ` · Playing ${bgActiveTracks}` : ''}
-        </span>
-      </label>
-      {playBackground && (
-        <label className="field">
-          <span>Background monitor volume: {Math.round(bgMonitorLevel * 100)}%</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.02}
-            value={bgMonitorLevel}
-            aria-label="Background monitor volume"
-            aria-valuetext={`${Math.round(bgMonitorLevel * 100)} percent`}
-            onChange={(e) => handleBgMonitorChange(Number(e.target.value))}
-          />
-        </label>
-      )}
-
-      <label className="field">
-        <span>Record start position (seconds) — playhead: {formatTime(position)}</span>
-        <input type="number" step={0.001} min={0} value={Number(startPosition.toFixed(3))} aria-label="Recording start position in seconds" onChange={(e) => { setPositionTouched(true); setStartPosition(Number(e.target.value) || 0); }} disabled={recording} />
-      </label>
-      <label className="field checkbox">
-        <input type="checkbox" checked={replaceTake} aria-label="Replace previous take at this position" onChange={(e) => setReplaceTake(e.target.checked)} disabled={recording} />
-        <span>Replace previous take at this position (retake)</span>
+        >
+          {store.project.tracks.map((t) => (
+            <option key={t.id} value={t.id}>{t.name}</option>
+          ))}
+        </select>
       </label>
       <label className="field">
-        <span>Count-in (seconds): {countIn}</span>
-        <input type="number" min={0} max={8} step={0.5} value={countIn} aria-label="Count-in duration in seconds" onChange={(e) => setCountIn(Number(e.target.value) || 0)} disabled={recording} />
-      </label>
-      <label className="field">
-        <span>Input latency calibration: {calibrationMs} ms</span>
+        <span>Background monitor volume: {Math.round(bgMonitorLevel * 100)}%</span>
         <input
-          type="number"
+          type="range"
           min={0}
-          max={400}
-          step={1}
-          value={calibrationMs}
-          aria-label="Microphone input latency calibration in milliseconds"
-          onChange={(e) => {
-            const value = Math.max(0, Math.min(400, Math.round(Number(e.target.value) || 0)));
-            void store.updateSettings({ recordingLatencyOffsetMs: value });
-          }}
-          disabled={recording}
+          max={1}
+          step={0.02}
+          value={bgMonitorLevel}
+          aria-label="Background monitor volume"
+          aria-valuetext={`${Math.round(bgMonitorLevel * 100)} percent`}
+          onChange={(e) => handleBgMonitorChange(Number(e.target.value))}
         />
       </label>
-      <p className="hint">
-        Takes are placed from measured capture and playback timestamps, so 0 ms applies no fixed compensation. Only raise this if you have measured your own device&apos;s microphone delay.
-      </p>
       <label className="field checkbox">
         <input type="checkbox" checked={monitoring} aria-label="Headphone monitoring" onChange={(e) => { setMonitoring(e.target.checked); recorderRef.current?.setMonitoring(e.target.checked); }} />
         <span>Microphone headphone monitoring (OFF avoids feedback)</span>
@@ -395,4 +396,15 @@ export function RecordPanel({
       )}
     </section>
   );
+}
+
+/**
+ * `outputLatency` is how long after the audio clock sound actually leaves this
+ * device. It is the one browser-reported number that explains a vocal arriving
+ * late with respect to the backing track the singer was following.
+ */
+function reportedOutputLatency(context: AudioContext | null): number {
+  if (!context) return 0;
+  const value = (context as AudioContext & { outputLatency?: number }).outputLatency;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }

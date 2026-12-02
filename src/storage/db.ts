@@ -21,20 +21,26 @@ function openDb(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => {
       const err = request.error as DOMException | null;
-      // Fix for your error: "The requested version (2) is less than the existing version (3)"
-      // This happens when the browser already has DB v3 but code requests v2 (downgrade).
-      // Recovery: delete and recreate with current version.
+      // A VersionError means this build asked for a version lower than the one
+      // already stored (a downgrade, or a database left by a newer build).
+      //
+      // The old recovery DELETED the whole database, destroying every saved
+      // project, import and recording. Instead we reopen the existing database
+      // at its own version and keep working with the stores it has; nothing the
+      // user saved is ever thrown away to fix a version mismatch.
       if (err?.name === 'VersionError') {
-        const del = indexedDB.deleteDatabase(DB_NAME);
-        del.onsuccess = () => {
-          const retry = indexedDB.open(DB_NAME, DB_VERSION);
-          retry.onupgradeneeded = handleUpgrade;
-          retry.onblocked = () => console.warn('Retry blocked');
-          retry.onsuccess = () => resolve(retry.result);
-          retry.onerror = () => reject(retry.error);
+        const retry = indexedDB.open(DB_NAME);
+        retry.onupgradeneeded = () => {
+          // Only reachable for a brand-new database; create the full schema.
+          const db = retry.result;
+          if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('assets')) db.createObjectStore('assets', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('recent')) db.createObjectStore('recent', { keyPath: 'id' });
         };
-        del.onerror = () => reject(err);
-        del.onblocked = () => reject(err);
+        retry.onblocked = () => console.warn('Version recovery blocked by another tab');
+        retry.onsuccess = () => resolve(retry.result);
+        retry.onerror = () => reject(retry.error ?? err);
       } else {
         reject(request.error);
       }
@@ -44,6 +50,17 @@ function openDb(): Promise<IDBDatabase> {
 
 function transaction<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return openDb().then((db) => new Promise<T>((resolve, reject) => {
+    if (!db.objectStoreNames.contains(store)) {
+      // An older or newer external schema may lack this store. Treat a missing
+      // store as empty rather than crashing the whole app on a read.
+      db.close();
+      if (mode === 'readonly') {
+        resolve(undefined as unknown as T);
+        return;
+      }
+      reject(new Error(`Storage is missing the "${store}" store; your data was left untouched.`));
+      return;
+    }
     const tx = db.transaction(store, mode);
     const request = fn(tx.objectStore(store));
     request.onsuccess = () => resolve(request.result);

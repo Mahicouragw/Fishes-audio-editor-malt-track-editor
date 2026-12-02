@@ -96,15 +96,17 @@ describe('voice track numbering', () => {
 
     const after = [...getStore().project.tracks].map((t) => ({ id: t.id, name: t.name }));
     expect(after).toEqual(before.filter((t) => t.id !== created[0]));
-    // Voice 4 keeps its name; numbering continues after the highest remaining number.
+    // Existing names are never rewritten, and the freed number is reused so the
+    // Voice sequence stays 1, 2, 3, 4 with no holes.
     expect([...getStore().project.tracks].map((t) => t.name)).toEqual(['Voice 1', 'Voice 2', 'Voice 4']);
-    expect(nextVoiceTrackNumber(getStore().project.tracks)).toBe(5);
+    expect(nextVoiceTrackNumber(getStore().project.tracks)).toBe(3);
 
     let id = '';
     act(() => {
       id = getStore().addTrack(undefined, { silent: true });
     });
-    expect(getStore().project.tracks.find((t) => t.id === id)!.name).toBe('Voice 5');
+    expect(getStore().project.tracks.find((t) => t.id === id)!.name).toBe('Voice 3');
+    expect([...getStore().project.tracks].map((t) => t.name)).toEqual(['Voice 1', 'Voice 2', 'Voice 4', 'Voice 3']);
     unmount();
   });
 
@@ -118,8 +120,8 @@ describe('voice track numbering', () => {
     act(() => {
       id = getStore().addTrack(undefined, { silent: true });
     });
-    // "Lead Vocal" is not a Voice N name, so Voice 2 is the highest → Voice 3.
-    expect(getStore().project.tracks.find((t) => t.id === id)!.name).toBe('Voice 3');
+    // A renamed track frees its Voice number, so the next voice track is Voice 1.
+    expect(getStore().project.tracks.find((t) => t.id === id)!.name).toBe('Voice 1');
     expect(getStore().project.tracks.find((t) => t.id === v1)!.name).toBe('Lead Vocal');
     unmount();
   });

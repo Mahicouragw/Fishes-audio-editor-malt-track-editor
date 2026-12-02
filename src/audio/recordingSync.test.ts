@@ -83,7 +83,10 @@ describe('recording timeline alignment (measured, never guessed)', () => {
     expect(a.trimStartSeconds).toBe(0);
   });
 
-  it('only shifts by the explicit user calibration, and by nothing else', () => {
+  it('moves the take earlier by the user-measured calibration (never only trims)', () => {
+    // A device whose capture path is 50 ms slower than the browser reports: the
+    // singer's voice would land 50 ms late unless the take is moved, and moving
+    // it is exactly what the calibration is for.
     const noCalibration = computeRecordingAlignment({
       timelineStart: 5,
       captureStartContextTime: 30,
@@ -98,9 +101,74 @@ describe('recording timeline alignment (measured, never guessed)', () => {
       calibrationOffsetSeconds: 0.05,
     });
     expect(noCalibration.clipStart).toBe(5);
+    expect(noCalibration.trimStartSeconds).toBe(0);
+    // The clip still starts where the user asked, and the 50 ms of audio that
+    // was captured before the singer could hear the beat is dropped from the
+    // head — so the voice sits on the beat instead of 50 ms after it.
     expect(calibrated.clipStart).toBe(5);
     expect(calibrated.trimStartSeconds).toBeCloseTo(0.05, 6);
-    expect(calibrated.trimStartSeconds - noCalibration.trimStartSeconds).toBeCloseTo(0.05, 6);
+    expect(calibrated.latencyCompensationSeconds).toBeCloseTo(0.05, 6);
+  });
+
+  it('cancels the device output latency so the vocal sits on the beat the singer heard', () => {
+    // Android Chrome routinely reports 100-150 ms of outputLatency. The backing
+    // track is scheduled on the audio clock, but reaches the speaker that much
+    // later, while a captured frame stamped with the same clock value holds what
+    // the microphone heard at that instant. Without this term the vocal is late.
+    const late = computeRecordingAlignment({
+      timelineStart: 10,
+      captureStartContextTime: 40,
+      playbackOriginContextTime: 40,
+      playbackTimelineStart: 10,
+      outputLatencySeconds: 0.12,
+    });
+    // The clip keeps the chosen position; the 120 ms that preceded the audible
+    // music is removed so the first sung syllable lands exactly on the beat.
+    expect(late.clipStart).toBe(10);
+    expect(late.latencyCompensationSeconds).toBeCloseTo(0.12, 6);
+    expect(late.trimStartSeconds).toBeCloseTo(0.12, 6);
+    expect(late.usedMeasuredTiming).toBe(true);
+
+    // A measured round-trip replaces the reported value's unknown remainder.
+    const measured = computeRecordingAlignment({
+      timelineStart: 10,
+      captureStartContextTime: 40,
+      playbackOriginContextTime: 40,
+      playbackTimelineStart: 10,
+      outputLatencySeconds: 0.05,
+      captureLatencySeconds: 0.04,
+    });
+    expect(measured.latencyCompensationSeconds).toBeCloseTo(0.09, 6);
+    expect(measured.clipStart).toBe(10);
+    expect(measured.trimStartSeconds).toBeCloseTo(0.09, 6);
+  });
+
+  it('never compensates with an invented value when the browser reports nothing', () => {
+    const bare = computeRecordingAlignment({
+      timelineStart: 3,
+      captureStartContextTime: 12,
+      playbackOriginContextTime: 12,
+      playbackTimelineStart: 3,
+    });
+    expect(bare.latencyCompensationSeconds).toBe(0);
+    expect(bare.clipStart).toBe(3);
+    // Absurd or negative reports are ignored / clamped, never trusted.
+    const absurd = computeRecordingAlignment({
+      timelineStart: 3,
+      captureStartContextTime: 12,
+      playbackOriginContextTime: 12,
+      playbackTimelineStart: 3,
+      outputLatencySeconds: 30,
+    });
+    expect(absurd.latencyCompensationSeconds).toBe(1);
+    const negative = computeRecordingAlignment({
+      timelineStart: 3,
+      captureStartContextTime: 12,
+      playbackOriginContextTime: 12,
+      playbackTimelineStart: 3,
+      outputLatencySeconds: -0.5,
+    });
+    expect(negative.latencyCompensationSeconds).toBe(0);
   });
 
   it('ignores invalid / negative calibration values', () => {

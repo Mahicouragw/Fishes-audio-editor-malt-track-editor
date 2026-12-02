@@ -34,6 +34,12 @@ export interface BackgroundMonitorOptions {
    * placed on the timeline from measured timestamps alone.
    */
   context?: AudioContext;
+  /**
+   * Exact AudioContext timestamp at which the timeline reference
+   * (`startAt`) must begin. Recording passes one timestamp that is also used
+   * to arm the microphone, so the music cannot start before or after capture.
+   */
+  startAtContextTime?: number;
 }
 
 export interface BackgroundMonitorStartResult {
@@ -82,6 +88,11 @@ export function collectAudibleBackgroundClips(
 export class BackgroundPlaybackMonitor {
   private engine: PlaybackEngine | null = null;
   private decodeCtx: AudioContext | null = null;
+  /** Clip audio decoded ahead of the recording window (one file load, no gap). */
+  private preparedKey: string | null = null;
+  private preparedBuffers: { audio: AudioData }[] = [];
+  private preparing: Promise<void> | null = null;
+  private preparedContext: AudioContext | null = null;
   private active = false;
   private monitorLevel = DEFAULT_RECORDING_DUCK_LEVEL;
   private originalVolumes: Record<string, number> = {};
@@ -125,12 +136,66 @@ export class BackgroundPlaybackMonitor {
   }
 
   /**
+   * Decodes every audible backing clip ahead of time, on the recording clock.
+   *
+   * This is the fix for "the microphone opened, but the song only came up a
+   * moment later": files are read and decoded *here*, while nothing is being
+   * captured, instead of inside the timed start. `start()` then reuses these
+   * buffers, so the first backing sample lands on the armed timestamp.
+   */
+  async prepare(project: Project, options: Pick<BackgroundMonitorOptions, 'excludeTrackId' | 'context'> = {}): Promise<number> {
+    const audible = collectAudibleBackgroundClips(project, options.excludeTrackId);
+    const context = options.context;
+    if (!context || context.state === 'closed' || audible.length === 0) {
+      return 0;
+    }
+    const key = `${audible.map((i) => i.clip.id).join(',')}|${audible.map((i) => i.track.id).join(',')}`;
+    if (this.preparedKey === key && this.preparedContext === context) return audible.length;
+    if (this.preparing) await this.preparing.catch(() => undefined);
+    const audio: { audio: AudioData }[] = [];
+    this.preparing = (async () => {
+      for (const item of audible) {
+        try {
+          audio.push({ audio: await this.prepareClipFn(item.track, item.clip) });
+        } catch {
+          // An unreadable clip must not abort the whole backing bed; it is
+          // skipped again by start(), which reports nothing false to the user.
+          audio.push({ audio: { channels: [], sampleRate: context.sampleRate, length: 0 } });
+        }
+      }
+    })();
+    try {
+      await this.preparing;
+    } finally {
+      this.preparing = null;
+    }
+    if (audio.length !== audible.length) return 0;
+    this.preparedKey = key;
+    this.preparedBuffers = audio;
+    this.preparedContext = context;
+    return audible.length;
+  }
+
+  /** Consume pre-decoded audio only when it matches this clock and clip set. */
+  private takePrepared(context: AudioContext | null, count: number): { audio: AudioData }[] | null {
+    if (!context || this.preparedContext !== context || this.preparedBuffers.length !== count) return null;
+    return this.preparedBuffers;
+  }
+
+  /** Drops cached preparation (called when a recording ends or the project changes). */
+  clearPrepared(): void {
+    this.preparedKey = null;
+    this.preparedBuffers = [];
+    this.preparedContext = null;
+  }
+
+  /**
    * Starts synchronized, ducked background playback of all audible existing tracks.
    * Never mutates `project` or any `track.volume`.
    */
   async start(
     project: Project,
-    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId' | 'context'> = {},
+    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId' | 'context' | 'startAtContextTime'> = {},
   ): Promise<BackgroundMonitorStartResult> {
     this.stop();
 
@@ -180,9 +245,15 @@ export class BackgroundPlaybackMonitor {
     const trackIds = new Set<string>();
     let maxEnd = 0;
 
-    for (const item of audible) {
+    // Reuse audio decoded by prepare() for this exact clock; otherwise build it now.
+    const prepared = this.takePrepared(this.decodeCtx, audible.length);
+
+    for (let index = 0; index < audible.length; index++) {
+      const item = audible[index];
       try {
-        const data = await this.prepareClipFn(item.track, item.clip);
+        const data = prepared && prepared[index]
+          ? prepared[index].audio
+          : await this.prepareClipFn(item.track, item.clip);
         const buffer = await audioDataToAudioBuffer(this.decodeCtx, data);
         const playable = Math.max(0, Math.min(item.clip.duration, buffer.duration - item.clip.sourceStart));
         if (playable <= 0.001) continue;
@@ -220,11 +291,11 @@ export class BackgroundPlaybackMonitor {
     }
     // Apply 38% (or user-adjusted) ducking exclusively on the monitor master bus
     this.engine.setVolume(duckLevel);
-    await this.engine.play(scheduled, startAt, maxEnd, {
+    await this.engine.playAt(scheduled, startAt, maxEnd, {
       onEnded: () => {
         this.active = false;
       },
-    });
+    }, options.startAtContextTime);
     this.active = true;
 
     return {

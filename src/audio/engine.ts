@@ -142,6 +142,37 @@ export class PlaybackEngine {
    * microphone has already resumed capturing and any lead would make the music
    * start that much later than the vocal.
    */
+  /**
+   * Playback starting at an explicit AudioContext timestamp.
+   *
+   * Recording uses this so the backing track begins on exactly the same clock
+   * value the microphone is armed at; the value is clamped to "now" only when
+   * the caller's timestamp has already passed. `getOriginContextTime()` then
+   * reports the real scheduled origin, which is what the take is placed against.
+   */
+  async playAt(
+    clips: ScheduledClip[],
+    from: number,
+    duration: number,
+    callbacks: EngineCallbacks = {},
+    originContextTime?: number,
+  ): Promise<void> {
+    if (originContextTime === undefined || !Number.isFinite(originContextTime)) {
+      return this.play(clips, from, duration, callbacks);
+    }
+    const context = this.ensureContext();
+    if (context.state === 'suspended') await context.resume();
+    const lead = Math.max(0, originContextTime - context.currentTime);
+    return this.play(clips, from, duration, callbacks, { scheduleLeadSeconds: lead });
+  }
+
+  /**
+   * Starts (or restarts) synchronized playback of all scheduled clips.
+   *
+   * `scheduleLeadSeconds` exists for the recording path: a fresh start leaves a
+   * lead so sources are always scheduled in the future, at the exact timestamp
+   * that is reported back as the origin — never the moment the scheduler ran.
+   */
   async play(
     clips: ScheduledClip[],
     from: number,

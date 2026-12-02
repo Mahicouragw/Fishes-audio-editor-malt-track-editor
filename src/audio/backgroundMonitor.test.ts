@@ -136,7 +136,7 @@ describe('BackgroundPlaybackMonitor (auto background playback + 38% ducking + no
     const mockCtx = makeMockAudioContext();
     const fakeEngine = new PlaybackEngine(() => mockCtx);
     const setVolumeSpy = vi.spyOn(fakeEngine, 'setVolume');
-    const playSpy = vi.spyOn(fakeEngine, 'play');
+    const playSpy = vi.spyOn(fakeEngine, 'playAt');
     const stopSpy = vi.spyOn(fakeEngine, 'stop');
 
     const monitor = new BackgroundPlaybackMonitor({
@@ -155,9 +155,11 @@ describe('BackgroundPlaybackMonitor (auto background playback + 38% ducking + no
 
     // Monitor applied 38% ducking exclusively on the monitor playback engine
     expect(setVolumeSpy).toHaveBeenCalledWith(DEFAULT_RECORDING_DUCK_LEVEL);
-    // Synced playback started at the exact recording startAt offset (0.5s)
+    // Synced playback starts at the exact recording startAt offset (0.5s) with
+    // no explicit timestamp, so the engine schedules it on its own clock.
     expect(playSpy).toHaveBeenCalledTimes(1);
     expect(playSpy.mock.calls[0][1]).toBe(0.5);
+    expect(playSpy.mock.calls[0][4]).toBeUndefined();
 
     // Live adjustment of monitor volume during recording updates monitor bus only
     monitor.setMonitorLevel(0.6);
