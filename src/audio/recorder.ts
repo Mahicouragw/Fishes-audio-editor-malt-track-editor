@@ -138,7 +138,12 @@ export class PcmRecorder {
 
     const collect = (channels: Float32Array[], time: number) => {
       if (this.stopped) return;
-      if (this.measurementActive) this.measurementChunks.push(channels[0]?.slice() ?? new Float32Array(0));
+      if (this.measurementActive) {
+        this.measurementChunks.push(channels[0]?.slice() ?? new Float32Array(0));
+        // The calibration click is not part of the performance: its frames are
+        // held separately and never enter the take, even if arming overlapped.
+        return;
+      }
       if (!this.active) return;
       assembler.push(time, channels);
     };

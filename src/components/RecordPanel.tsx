@@ -162,18 +162,6 @@ export function RecordPanel({
       const recordingContext = recorder.audioContext;
       takeContextRef.current = recordingContext;
 
-      // 1b. Measure this device's real capture round-trip (speaker -> air ->
-      //     microphone -> browser) before the recording window opens. The click
-      //     used for it is never part of the take, and the measured value is what
-      //     moves the vocal onto the beat instead of a guessed constant.
-      try {
-        const measured = await recorder.measureCaptureLatency(600);
-        measuredLatencyRef.current = measured;
-        setMeasuredCaptureLatency(measured);
-      } catch {
-        measuredLatencyRef.current = null;
-      }
-
       // 2. Decode the backing audio on the recording clock *before* the
       //    window opens: decoding here can take a second on a phone, and doing
       //    it inside the timed start is exactly what pushed the music late.
@@ -184,7 +172,21 @@ export function RecordPanel({
         });
       }
 
-      // 3. Arm capture and backing playback together at one shared timestamp.
+      // 3. Measure this device's real capture round-trip (speaker -> air ->
+      //    microphone -> browser) before the recording window opens. This runs
+      //    *after* preparation so the calibration click shares the output with
+      //    nothing else, and before arming so not one of its frames can enter
+      //    the take. It is the measured value, not a constant, that moves the
+      //    vocal onto the beat.
+      try {
+        const measured = await recorder.measureCaptureLatency(700);
+        measuredLatencyRef.current = measured;
+        setMeasuredCaptureLatency(measured);
+      } catch {
+        measuredLatencyRef.current = null;
+      }
+
+      // 4. Arm capture and backing playback together at one shared timestamp.
       //    Any count-in ends exactly on that timestamp so the first beat of the
       //    song lands with the last click and nothing of it enters the take.
       const countInSeconds = Math.max(0, Math.min(8, countIn));

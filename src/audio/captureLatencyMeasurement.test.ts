@@ -127,3 +127,27 @@ describe('capture latency measurement', () => {
     await expect(recorder.stop()).rejects.toThrow(/No microphone audio/i);
   }, 20_000);
 });
+
+describe('calibration never overlaps the performance', () => {
+  it('keeps measurement frames out of the take even if the measurement is still running', async () => {
+    // Device that only answers after 80 ms.
+    const device = makeDevice(80);
+    const recorder = await prepareRecorder(device);
+    // A slow analyser means we arm capture while measurement is still in flight.
+    const measurement = recorder.measureCaptureLatency(1200);
+    class FakeAudioWorkletNode {
+      port = { postMessage: vi.fn(), onmessage: null as ((e: { data: unknown }) => void) | null };
+      connect = vi.fn();
+      disconnect = vi.fn();
+    }
+    // The recorder already built its node; drive PCM while measuring.
+    const node = (recorder as unknown as { node: FakeAudioWorkletNode }).node;
+    recorder.begin();
+    node.port.onmessage?.({ data: { type: 'pcm', channels: [new Float32Array(128).fill(0.9)], time: 100 } });
+    expect(recorder.measurementFrameCount).toBe(128);
+    // The click frames were held aside, so the take has no frames of them.
+    expect(recorder.elapsed).toBe(0);
+    await measurement;
+    await expect(recorder.stop()).rejects.toThrow(/No microphone audio/i);
+  }, 20_000);
+});
