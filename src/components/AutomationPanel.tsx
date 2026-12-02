@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatTime,
   parseTime,
@@ -138,6 +138,18 @@ export function AutomationPanel({
   const [renameValue, setRenameValue] = useState('');
   const [activeSection, setActiveSection] = useState<'range' | 'harmony' | 'pan' | 'autopitch' | 'delay' | 'effects'>('range');
 
+  /**
+   * Saving a custom preset awaits IndexedDB. If the panel unmounts in the
+   * meantime (route change, project switch — or a test finishing) the follow-up
+   * setState would run against a torn-down React root. Track the mount instead
+   * of assuming it.
+   */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   useEffect(() => {
     if (selectedRegion) {
       setStartInput(formatShortTime(selectedRegion.start));
@@ -226,6 +238,7 @@ export function AutomationPanel({
     const name = customPresetName.trim() || `${selectedRegion.name} Preset`;
     const preset = presetFromRegion(selectedRegion, name);
     await store.saveAutomationPreset(preset);
+    if (!mountedRef.current) return;
     setCustomPresetName('');
     setChosenPresetId(preset.id);
   };
