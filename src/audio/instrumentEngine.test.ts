@@ -182,9 +182,20 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     expect(hC.token).not.toBe(hC2.token);
     expect(harness.sources.every((s) => s.started && !s.stopped)).toBe(true);
 
-    // Stopping ONLY the first C4 must leave E4, G4, and the second C4 playing!
+    // Releasing ONLY the first C4 fades that one voice and leaves E4, G4 and the
+    // second C4 holding. The fade is the piano's own damper (~0.5 s), not a chop:
+    // this is the "every note ends in a ting" behaviour that was fixed.
+    const pianoGain = harness.gains[harness.gains.length - 4];
     hC.stop();
-    await new Promise((r) => setTimeout(r, 130));
+    expect(pianoGain.gain.setTargetAtTime).toHaveBeenCalled();
+    const [, , timeConstant] = pianoGain.gain.setTargetAtTime.mock.calls[0] as [number, number, number];
+    expect(timeConstant).toBeGreaterThan(0.1); // musical damper, not a 27 ms click
+    expect(harness.sources[1].stopped).toBe(false);
+    expect(harness.sources[2].stopped).toBe(false);
+    expect(harness.sources[3].stopped).toBe(false);
+
+    // It rings out and is released after the fade, never instantly.
+    await new Promise((r) => setTimeout(r, 700));
     expect(harness.sources[0].stopped).toBe(true);
     expect(harness.sources[1].stopped).toBe(false);
     expect(harness.sources[2].stopped).toBe(false);
@@ -211,11 +222,19 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     await engine.playNote(60, 0.7, 'string-ensemble', { channel: 'accompaniment' });
     expect(engine.getActiveVoiceCount()).toBe(2);
 
-    // Stopping accompaniment on MIDI 60 must NOT stop the live grand-piano voice on MIDI 60
+    // Releasing accompaniment on MIDI 60 must NOT release the live piano voice on the same pitch.
     engine.stopNote(60, 'string-ensemble', 'accompaniment');
     await new Promise((r) => setTimeout(r, 130));
     expect(harness.sources[0].stopped).toBe(false);
+    // A bowed string releases musically, so the source is still ringing here.
+    // It stays a tracked voice during the fade (so stopAll can still cut it).
+    expect(harness.sources[1].stopped).toBe(false);
+    expect(engine.getActiveVoiceCount()).toBe(2);
+
+    // …and only after its release does it stop. The live piano is never touched.
+    await new Promise((r) => setTimeout(r, 900));
     expect(harness.sources[1].stopped).toBe(true);
+    expect(harness.sources[0].stopped).toBe(false);
     expect(engine.getActiveVoiceCount()).toBe(1);
 
     // stopChannel('accompaniment') also leaves 'live' untouched
@@ -240,11 +259,26 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     await engine.playNote(38, 0.9, 'snare');
     expect(engine.getActiveVoiceCount()).toBe(2);
 
-    // Wait past hit 1's auto-stop + release delay
+    // A drum is one-shot: its short `duration` schedules the natural end of the
+    // hit rather than fading it, so hit 1 rings out and stops by itself, while
+    // hit 2 (no duration) keeps sounding. Nothing is switched off abruptly.
     await new Promise((r) => setTimeout(r, 180));
     expect(harness.sources[0].stopped).toBe(true);
     expect(harness.sources[1].stopped).toBe(false);
-    expect(engine.getActiveVoiceCount()).toBe(1);
+
+    // Releasing a drum (key up) does not fade it: a real hit rings out. This is
+    // what makes percussion sound struck instead of switched off.
+    engine.stopNote(38, 'snare');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(harness.sources[1].stopped).toBe(false);
+
+    // Only a hard stop (engine teardown / panic) cuts every ringing hit.
+    engine.stopAll();
+    // A hard stop uses the engine's quick release (100 ms), still a short fade
+    // rather than a click.
+    await new Promise((r) => setTimeout(r, 140));
+    expect(harness.sources[1].stopped).toBe(true);
+    expect(engine.getActiveVoiceCount()).toBe(0);
   });
 
   it('cancels a pending voice when released while its sample is still loading (zero ghost notes)', async () => {

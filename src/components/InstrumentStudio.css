@@ -594,3 +594,109 @@
     min-height: 36px;
   }
 }
+
+/* ── My Styles editor ──────────────────────────────────────────────────────
+   A 16-step pattern grid, sized so each cell is a comfortable touch target on
+   an Android phone while the whole bar stays visible without horizontal drag. */
+.style-editor {
+  margin-top: 12px;
+}
+
+.style-grid {
+  margin: 10px 0;
+  border-radius: 10px;
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  background: rgba(13, 16, 24, 0.7);
+  overflow: hidden;
+}
+
+.style-grid-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.style-grid table {
+  border-collapse: separate;
+  border-spacing: 2px;
+  width: 100%;
+  min-width: 620px;
+  padding: 6px;
+}
+
+.style-grid th {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #a5b4fc;
+  text-align: left;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+
+.style-grid thead th {
+  text-align: center;
+  color: #94a3b8;
+}
+
+.style-grid td {
+  padding: 0;
+}
+
+.style-cell {
+  width: 100%;
+  min-width: 28px;
+  min-height: 30px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.55);
+  color: #e2e8f0;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 90ms ease, border-color 90ms ease, transform 60ms ease;
+}
+
+/* Beat 1 of every group of four reads as a downbeat, so the grid is countable. */
+.style-cell.beat {
+  border-color: rgba(129, 140, 248, 0.5);
+  background: rgba(49, 46, 129, 0.35);
+}
+
+.style-cell.on {
+  background: linear-gradient(180deg, #6366f1, #4338ca);
+  border-color: #a5b4fc;
+  color: #fff;
+  font-weight: 700;
+}
+
+.style-cell:active {
+  transform: scale(0.94);
+}
+
+.style-cell:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: 1px;
+}
+
+/* Screen-reader-only text used by the grid caption. */
+.style-editor .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 640px) {
+  .style-grid table {
+    min-width: 560px;
+  }
+  .style-cell {
+    min-width: 24px;
+    min-height: 28px;
+  }
+}

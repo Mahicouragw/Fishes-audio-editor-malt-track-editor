@@ -14,11 +14,13 @@ import { clamp } from '../types';
 import { audioData } from './dsp';
 import { decodeWav } from './wav';
 import {
+  getArticulation,
   getInstrument,
   isDrumInstrument,
   midiToNoteName,
   resolveInstrumentSample,
   SAMPLE_CACHE_NAME,
+  type InstrumentArticulation,
 } from './instruments';
 
 export interface NoteEvent {
@@ -33,11 +35,19 @@ export interface NoteEvent {
 export interface PlayNoteOptions {
   /** Logical voice channel (e.g. 'live', 'accompaniment', 'metronome') for isolated note-off. */
   channel?: string;
-  /** Optional explicit note duration in seconds; stops only this exact voice token after duration. */
+  /**
+   * How long the note is HELD, in seconds. This is a musical hold, not a hard
+   * cut: the voice fades out over the instrument's own release time after it.
+   * Omit it for a live key that is held until the user releases it.
+   */
   duration?: number;
   /** Optional WebAudio AudioContext timestamp to start at (defaults to immediate). */
   startAt?: number;
-  /** Optional smooth musical release tail in seconds (default ~0.08s; chords use ~0.24s). */
+  /**
+   * Fade-out when the key is released, in seconds. Defaults to the instrument's
+   * own articulation (a real piano damper, a bowed string's release, or none at
+   * all for percussion), which is what stops every note ending in a "ting".
+   */
   releaseSec?: number;
 }
 
@@ -76,7 +86,11 @@ interface ActiveVoice {
   source: AudioBufferSourceNode;
   gain: GainNode;
   releasing: boolean;
+  /** Fade-out used when this voice is released (the instrument's own release). */
   releaseSec: number;
+  articulation: InstrumentArticulation;
+  /** True when the recording is being looped because the key is still held. */
+  looping: boolean;
   releaseTimer?: ReturnType<typeof setTimeout>;
   autoStopTimer?: ReturnType<typeof setTimeout>;
 }
@@ -95,7 +109,17 @@ export interface InstrumentEngineOptions {
   fetchTimeoutMs?: number;
 }
 
-const RELEASE_TIME_CONSTANT_SEC = 0.02; // smooth exponential decay (~60ms to near-silence)
+/**
+ * Minimum time constant for a musical release. The old 0.02 s value made a
+ * released note inaudible in ~60 ms — the "ting" every instrument ended with.
+ */
+const RELEASE_TIME_CONSTANT_SEC = 0.06;
+/**
+ * A setTargetAtTime release reaches ~5% after 3 time constants. Using release/3
+ * as the constant gives a fade that curves out over roughly the requested
+ * musical release time instead of snapping shut.
+ */
+const RELEASE_TC_DIVISOR = 3;
 const RELEASE_STOP_DELAY_MS = 100;
 const RENDER_RELEASE_SEC = 0.06;
 
@@ -474,7 +498,38 @@ export class InstrumentEngine {
       source.connect(gain);
       gain.connect(this.masterGain ?? ctx.destination);
 
-      const releaseSec = clamp(options.releaseSec ?? 0.08, 0.03, 0.6);
+      // The instrument decides how it behaves after the key: a piano's damper,
+      // a bowed string's release, or nothing at all for a drum hit. A single
+      // generic 80 ms fade is what made every instrument end in a "ting".
+      const articulation = getArticulation(instrumentId);
+      const releaseSec = clamp(
+        options.releaseSec ?? articulation.releaseSec,
+        0.03,
+        1.5,
+      );
+
+      // A bowed/blown instrument keeps sounding while the key is held. Loop the
+      // steady middle of the real recording so a hold is not limited by how long
+      // the sampled note happens to be. Percussion and struck/plucked bodies are
+      // never looped: their natural decay is the instrument.
+      let looping = false;
+      if (articulation.mode === 'sustained' && articulation.loop) {
+        const span = buffer.duration / Math.max(0.1, playbackRate);
+        const loopStart = Math.max(0.02, span * articulation.loop.start);
+        const loopEnd = Math.max(loopStart + 0.05, span * articulation.loop.end);
+        if (loopEnd > loopStart && loopEnd <= buffer.duration) {
+          try {
+            source.loop = true;
+            source.loopStart = loopStart;
+            source.loopEnd = Math.min(loopEnd, buffer.duration);
+            looping = true;
+          } catch {
+            // A source that cannot loop simply plays its recording once.
+            looping = false;
+          }
+        }
+      }
+
       const voice: ActiveVoice = {
         token,
         midi,
@@ -484,6 +539,8 @@ export class InstrumentEngine {
         gain,
         releasing: false,
         releaseSec,
+        articulation,
+        looping,
       };
       this.activeVoices.set(token, voice);
 
@@ -518,20 +575,34 @@ export class InstrumentEngine {
         source.start();
       }
 
-      // If caller requested an explicit duration (e.g., sustained accompaniment chord),
-      // gently fade out ONLY AFTER the full requested hold duration so sustained chords
-      // never chop prematurely. Callers leaving duration undefined (live notes, one-shot
-      // drums, Tabla hits) let the real sample decay naturally until release or end.
+      // `duration` is how long the note is HELD. When it ends, the voice is
+      // released through the instrument's own release (a piano damper, a bow
+      // lift) — never a hard cut. A recording that decays before the hold is
+      // over keeps its full natural resonance.
+      //
+      // Percussion is the one exception: a drum/tabla one-shot has no key
+      // release at all, so the only way to honour a short `duration` (e.g. a
+      // closed hi-hat choked by an open one) is to end that exact voice.
       if (options.duration !== undefined && Number.isFinite(options.duration) && options.duration > 0) {
         const effectiveBufferDur = buffer.duration / Math.max(0.1, playbackRate);
-        // If the requested hold duration is shorter than the natural recording, gently fade after hold;
-        // if the recording naturally decays before duration ends, allow full natural resonance!
-        if (options.duration < effectiveBufferDur - 0.05) {
+        const percussive = articulation.mode === 'percussive';
+        const needsStop = percussive || options.duration < effectiveBufferDur - 0.05;
+        if (needsStop) {
           const startOffsetMs = Math.max(0, (startSec - ctx.currentTime) * 1000);
           const stopDelayMs = startOffsetMs + options.duration * 1000;
           voice.autoStopTimer = setTimeout(() => {
             voice.autoStopTimer = undefined;
-            this.stopVoice(token);
+            if (percussive) {
+              // End the hit itself, leaving any newer hit on the same pitch alone.
+              try {
+                voice.source.stop();
+              } catch {
+                // already ended
+              }
+              this.activeVoices.delete(token);
+            } else {
+              this.stopVoice(token);
+            }
           }, Math.max(20, stopDelayMs));
         }
       }
@@ -555,7 +626,11 @@ export class InstrumentEngine {
     }
 
     const voice = this.activeVoices.get(token);
-    if (!voice || voice.releasing) return;
+    if (!voice) return;
+    // A hard stop must always be able to reach a voice, even one that already
+    // started its (possibly long) musical release, so panic/teardown and the
+    // percussion no-fade path cannot leave a ringing source behind.
+    if (voice.releasing && !quickStop) return;
     voice.releasing = true;
 
     if (voice.autoStopTimer !== undefined) {
@@ -573,13 +648,38 @@ export class InstrumentEngine {
         if (typeof voice.gain.gain.setValueAtTime === 'function') {
           voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
         }
-        const effectiveRelease = quickStop ? 0.06 : voice.releaseSec;
-        const tc = Math.max(RELEASE_TIME_CONSTANT_SEC, effectiveRelease / 3);
+        // Percussion has no key-release fade: a drum or tabla hit rings out
+        // exactly as recorded, which is what makes it sound struck rather than
+        // switched off. Only a forced stop (quickStop) cuts it.
+        const isPercussive = voice.articulation.mode === 'percussive';
+        const effectiveRelease = quickStop
+          ? 0.06
+          : isPercussive
+            ? 0
+            : voice.releaseSec;
+
+        if (isPercussive && !quickStop) {
+          // Leave the real hit ringing to its own recorded decay. It stays a
+          // tracked voice so a later hard stop can still cut it, but it will
+          // never be faded by a key up.
+          voice.releasing = false;
+          return;
+        }
+
+        // A real release is a fade with the instrument's own time constant.
+        // 0.02 s (the old floor) turned every key-up into an instant "ting";
+        // a genuine damper/bow release is a smooth quarter-second or more.
+        const tc = Math.max(
+          RELEASE_TIME_CONSTANT_SEC,
+          effectiveRelease / RELEASE_TC_DIVISOR,
+        );
         const stopWaitMs = quickStop
           ? RELEASE_STOP_DELAY_MS
           : Math.max(RELEASE_STOP_DELAY_MS, Math.round(effectiveRelease * 1250));
         if (typeof voice.gain.gain.setTargetAtTime === 'function') {
           voice.gain.gain.setTargetAtTime(0, now, tc);
+        } else if (typeof voice.gain.gain.linearRampToValueAtTime === 'function') {
+          voice.gain.gain.linearRampToValueAtTime(0, now + effectiveRelease);
         } else {
           voice.gain.gain.value = 0;
         }

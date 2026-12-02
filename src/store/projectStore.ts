@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioData } from '../types';
 import {
   defaultAppSettings, defaultExportSettings, defaultVocalState, makeId,
-  type AppSettings, type AutomationPreset, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState,
+  type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState,
 } from '../types';
 import { duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
 import * as db from '../storage/db';
@@ -852,6 +852,31 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announce(`Saved preset ${preset.name}`);
   }, [announce, settings.customAutomationPresets, updateSettings]);
 
+  /**
+   * Saves (or replaces) one of the user's own accompaniment styles.
+   *
+   * Styles live in settings, not in the project, so a user can build a style
+   * once and keep it across every song. The id is preserved, so saving an edited
+   * style updates it in place instead of piling up copies.
+   */
+  const saveCustomStyle = useCallback(async (style: CustomStyle) => {
+    const current = settings.customStyles ?? [];
+    const exists = current.some((existing) => existing.id === style.id);
+    const next = exists
+      ? current.map((existing) => (existing.id === style.id ? style : existing))
+      : [...current, style];
+    await updateSettings({ customStyles: next });
+    announce(`Saved style ${style.name}`);
+  }, [announce, settings.customStyles, updateSettings]);
+
+  const deleteCustomStyle = useCallback(async (styleId: string) => {
+    const current = settings.customStyles ?? [];
+    const removed = current.find((style) => style.id === styleId);
+    const next = current.filter((style) => style.id !== styleId);
+    await updateSettings({ customStyles: next });
+    if (removed) announce(`Deleted style ${removed.name}`);
+  }, [announce, settings.customStyles, updateSettings]);
+
   const renameAutomationPreset = useCallback(async (presetId: string, newName: string) => {
     const trimmed = newName.trim();
     if (!trimmed) return;
@@ -906,6 +931,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     deleteAutomationRegion,
     duplicateAutomationRegionOnTrack,
     moveAutomationRegion,
+    saveCustomStyle,
+    deleteCustomStyle,
     saveAutomationPreset,
     renameAutomationPreset,
     deleteAutomationPreset,

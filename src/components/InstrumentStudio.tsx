@@ -20,6 +20,8 @@ import {
 } from '../audio/accompanimentEngine';
 import {
   DEFAULT_VOLUMES,
+  getCustomStyleMeta,
+  registerCustomStyles,
   type DetectedChord,
   type PartVolumes,
   type ScaleContext,
@@ -27,6 +29,8 @@ import {
   type StyleName,
 } from '../audio/arranger';
 import type { SongId } from '../audio/songs';
+import type { CustomStyle } from '../types';
+import { StyleEditor } from './StyleEditor';
 import {
   KEYS,
   KEYBOARD_SCALES,
@@ -88,7 +92,9 @@ export function InstrumentStudio({
 
   // Arranger mode state
   const [arrangerMode, setArrangerMode] = useState(false);
-  const [style, setStyle] = useState<StyleName>('worship');
+  /** Built-in style id or `custom:<id>`; the engine resolves both identically. */
+  const [style, setStyle] = useState<string>('worship');
+  const [showStyleEditor, setShowStyleEditor] = useState(false);
   const [song, setSong] = useState<SongId | null>(null);
   const [section, setSection] = useState<Section>('mainA');
   const [tempo, setTempo] = useState(78);
@@ -161,6 +167,13 @@ export function InstrumentStudio({
   useEffect(() => {
     instrumentEngine.setMasterVolume(instVolume);
   }, [instVolume]);
+
+  // The user's own styles live in settings; register them so the engine can
+  // play them exactly like the built-in ones.
+  const customStyles = store.settings.customStyles ?? [];
+  useEffect(() => {
+    registerCustomStyles(customStyles);
+  }, [customStyles]);
 
   // Keep AccompanimentEngine parameters synced
   useEffect(() => {
@@ -317,9 +330,9 @@ export function InstrumentStudio({
       setSelectedInstId(inst.id);
       setSelectedCategory(inst.category);
     }
-    setStyle(preset.arrangerStyle as StyleName);
+    setStyle(preset.arrangerStyle);
     setTempo(preset.tempo);
-    accompanimentEngine.setStyle(preset.arrangerStyle as StyleName);
+    accompanimentEngine.setStyle(preset.arrangerStyle);
     accompanimentEngine.setTempo(preset.tempo);
     setStatusMsg(`${preset.name} preset: ${inst?.name ?? preset.instrumentId} · ${preset.tempo} BPM`);
     store.announce(`Applied ${preset.name} style preset with ${inst?.name ?? preset.instrumentId}`);
@@ -951,7 +964,14 @@ export function InstrumentStudio({
                 setAccompPlaying(true);
               }
             }}
-            onStyleChange={(s) => setStyle(s)}
+            onStyleChange={(s) => {
+              setStyle(s);
+              // A custom style carries its own tempo, so picking it should play
+              // it at the tempo it was written for.
+              const meta = getCustomStyleMeta(s);
+              if (meta) setTempo(meta.tempo);
+            }}
+            onEditStyles={() => setShowStyleEditor(true)}
             onSection={(sec) => {
               setSection(sec);
               accompanimentEngine.setSection(sec);
@@ -969,6 +989,20 @@ export function InstrumentStudio({
             }
           />
         </section>
+      )}
+
+      {showStyleEditor && (
+        <StyleEditor
+          store={store}
+          currentStyleId={style}
+          onClose={() => setShowStyleEditor(false)}
+          onUseStyle={(id) => {
+            setStyle(id);
+            const meta = getCustomStyleMeta(id);
+            if (meta) setTempo(meta.tempo);
+            setShowStyleEditor(false);
+          }}
+        />
       )}
 
       {/* Main Focus: Realistic Compact Piano Keyboard (never overlapped) */}

@@ -75,6 +75,17 @@ export function InstrumentKeyboard({
   const sustainedRef = useRef<Set<number>>(new Set());
   const sustainRef = useRef(sustain);
   sustainRef.current = sustain;
+  /**
+   * Which key each active pointer is currently sounding.
+   *
+   * A real keyboard is played by dragging across it: on touch you cannot lift and
+   * re-press fast enough for a run, and a glissando is a single continuous
+   * gesture. Keys capture the pointer (so the gesture is never stolen by the
+   * horizontal scroll frame), and the pointermove stream is mapped back to the
+   * key underneath it. Without this, dragging across the keyboard is silent
+   * because every move event still targets the first key.
+   */
+  const pointerKeyRef = useRef<Map<number, number>>(new Map());
 
   const resolvedOctave = octave ?? startOctave ?? 3;
   const resolvedCount = octaveCount ?? octaves ?? 2;
@@ -103,6 +114,70 @@ export function InstrumentKeyboard({
       onNoteOff(midi);
     }
   }, [onNoteOff]);
+
+  /** Resolves the key under a pointer, including keys the pointer is not capturing. */
+  const keyAtPoint = useCallback((x: number, y: number): number | null => {
+    if (typeof document === 'undefined') return null;
+    // Not every environment implements hit testing (older engines, jsdom); a
+    // glissando that cannot resolve a key must simply not retrigger anything.
+    if (typeof document.elementFromPoint !== 'function') return null;
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const host = el?.closest?.('[data-midi]') as HTMLElement | null;
+    if (!host) return null;
+    const midi = Number(host.dataset.midi);
+    if (!Number.isFinite(midi)) return null;
+    if (host.getAttribute('aria-disabled') === 'true' || (host as HTMLButtonElement).disabled) return null;
+    return midi;
+  }, []);
+
+  /**
+   * Starts a note for this pointer. Holding a second pointer on a different key
+   * adds to the chord; sliding onto another key releases the old one and sounds
+   * the new one, so a drag plays a run in one gesture.
+   */
+  /** Keys sounding per pointer; a set so a shared pointerId still forms a chord. */
+  const pointerKeysRef = useRef<Map<number, Set<number>>>(new Map());
+
+  const pointerDown = useCallback((pointerId: number, midi: number, velocity = 0.85) => {
+    const keys = pointerKeysRef.current.get(pointerId) ?? new Set<number>();
+    if (keys.has(midi)) return;
+    keys.add(midi);
+    pointerKeysRef.current.set(pointerId, keys);
+    pointerKeyRef.current.set(pointerId, midi);
+    triggerNoteOn(midi, velocity);
+  }, [triggerNoteOn]);
+
+  const pointerMove = useCallback((pointerId: number, x: number, y: number) => {
+    if (!pointerKeyRef.current.has(pointerId)) return;
+    const current = pointerKeyRef.current.get(pointerId)!;
+    const next = keyAtPoint(x, y);
+    if (next === null || next === current) return;
+    if (next < startMidi || next > endMidi) return; // slid off the keyboard
+    pointerKeyRef.current.set(pointerId, next);
+    triggerNoteOff(current);
+    triggerNoteOn(next, 0.85);
+  }, [keyAtPoint, startMidi, endMidi, triggerNoteOff, triggerNoteOn]);
+
+  /**
+   * Releases whatever this pointer was sounding. The `fallbackMidi` covers the
+   * case where the pointer-down handler never ran (assistive tech, an injected
+   * pointer event, a re-render between down and up): the key itself knows its
+   * pitch, so the note is still released instead of hanging.
+   */
+  const pointerUp = useCallback((pointerId: number, fallbackMidi?: number) => {
+    const keys = pointerKeysRef.current.get(pointerId);
+    const last = pointerKeyRef.current.get(pointerId);
+    const target = fallbackMidi ?? last;
+    if (keys && target !== undefined && keys.has(target)) {
+      keys.delete(target);
+      if (keys.size === 0) pointerKeysRef.current.delete(pointerId);
+      else pointerKeyRef.current.set(pointerId, [...keys][keys.size - 1]);
+      triggerNoteOff(target);
+      return;
+    }
+    pointerKeyRef.current.delete(pointerId);
+    if (target !== undefined) triggerNoteOff(target);
+  }, [triggerNoteOff]);
 
   // When sustain turns off, release all sustained notes that are no longer physically held
   useEffect(() => {
@@ -214,14 +289,18 @@ export function InstrumentKeyboard({
                   aria-label={`Piano key ${wk.noteName}${wk.tablaBol ? `, Tabla ${wk.tablaBol}` : ''}${wk.isRoot ? ' (scale root)' : wk.inScale ? ' (in scale)' : ''}`}
                   aria-pressed={isActive}
                   disabled={disabled}
+                  data-midi={wk.midi}
                   onPointerDown={(e) => {
                     e.preventDefault();
+                    // Capture keeps the whole drag on this key's handler, where
+                    // pointermove re-maps to the key actually under the finger.
                     e.currentTarget.setPointerCapture?.(e.pointerId);
-                    triggerNoteOn(wk.midi, 0.85);
+                    pointerDown(e.pointerId, wk.midi, 0.85);
                   }}
-                  onPointerUp={() => triggerNoteOff(wk.midi)}
-                  onPointerCancel={() => triggerNoteOff(wk.midi)}
-                  onLostPointerCapture={() => triggerNoteOff(wk.midi)}
+                  onPointerMove={(e) => pointerMove(e.pointerId, e.clientX, e.clientY)}
+                  onPointerUp={(e) => pointerUp(e.pointerId, wk.midi)}
+                  onPointerCancel={(e) => pointerUp(e.pointerId, wk.midi)}
+                  onLostPointerCapture={(e) => pointerUp(e.pointerId, wk.midi)}
                   onKeyDown={(e) => {
                     if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
                       e.preventDefault();
@@ -254,23 +333,28 @@ export function InstrumentKeyboard({
                     aria-label={`Piano key ${nextBlack.noteName}${nextBlack.isRoot ? ' (scale root)' : nextBlack.inScale ? ' (in scale)' : ''}`}
                     aria-pressed={nextBlackActive}
                     disabled={disabled}
+                    data-midi={nextBlack.midi}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                       e.currentTarget.setPointerCapture?.(e.pointerId);
-                      triggerNoteOn(nextBlack.midi, 0.85);
+                      pointerDown(e.pointerId, nextBlack.midi, 0.85);
+                    }}
+                    onPointerMove={(e) => {
+                      e.stopPropagation();
+                      pointerMove(e.pointerId, e.clientX, e.clientY);
                     }}
                     onPointerUp={(e) => {
                       e.stopPropagation();
-                      triggerNoteOff(nextBlack.midi);
+                      pointerUp(e.pointerId, nextBlack.midi);
                     }}
                     onPointerCancel={(e) => {
                       e.stopPropagation();
-                      triggerNoteOff(nextBlack.midi);
+                      pointerUp(e.pointerId, nextBlack.midi);
                     }}
                     onLostPointerCapture={(e) => {
                       e.stopPropagation();
-                      triggerNoteOff(nextBlack.midi);
+                      pointerUp(e.pointerId, nextBlack.midi);
                     }}
                     onKeyDown={(e) => {
                       if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {

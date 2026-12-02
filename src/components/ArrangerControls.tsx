@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { STYLES, SECTIONS } from '../audio/arranger';
+import { STYLES, SECTIONS, getCustomStyleOptions } from '../audio/arranger';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 import { SONGS, type SongId } from '../audio/songs';
 
 interface Props {
-  style: StyleName;
+  /** Built-in style id, or `custom:<id>` for a style the user built. */
+  style: string;
   section: Section;
   tempo: number;
   timeSig: string;
@@ -19,7 +20,9 @@ interface Props {
   /** Selected song arrangement ("None" falls back to the style patterns). */
   song?: SongId | null;
   onSongChange?: (song: SongId | null) => void;
-  onStyleChange: (s: StyleName) => void;
+  onStyleChange: (s: string) => void;
+  /** Opens the "build your own style" editor. */
+  onEditStyles?: () => void;
   onSection: (sec: Section) => void;
   onTempo: (bpm: number) => void;
   onTimeSig: (sig: string) => void;
@@ -33,7 +36,8 @@ interface Props {
   onTapTempo?: () => void;
 }
 
-export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
+export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, onStyleChange, onEditStyles, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
+  const customStyles = getCustomStyleOptions();
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
   const handleTap = () => {
@@ -55,10 +59,27 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
       <div className="control-row">
         <label className="field">
           <span>Style</span>
-          <select aria-label="Accompaniment style" value={style} onChange={e => onStyleChange(e.target.value as StyleName)}>
-            {STYLES.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm {s.timeSig})</option>)}
+          <select aria-label="Accompaniment style" value={style} onChange={e => onStyleChange(e.target.value)}>
+            <optgroup label="Built-in styles">
+              {STYLES.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm {s.timeSig})</option>)}
+            </optgroup>
+            {customStyles.length > 0 && (
+              <optgroup label="My styles">
+                {customStyles.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm)</option>)}
+              </optgroup>
+            )}
           </select>
         </label>
+        {onEditStyles && (
+          <button
+            type="button"
+            className="btn btn-xs"
+            aria-label="Create or edit my own accompaniment styles"
+            onClick={onEditStyles}
+          >
+            ✎ My Styles
+          </button>
+        )}
         <label className="field">
           <span>Song</span>
           <select

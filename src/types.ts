@@ -244,6 +244,45 @@ export interface AutomationPreset {
   effects: VocalEffectsConfig;
 }
 
+/**
+ * A style the user built themselves, stored with the project settings next to
+ * the built-in styles. A style is just its 16-step patterns per section, so it
+ * plays through the exact same sampled accompaniment engine as the built-ins —
+ * there is no parallel playback path.
+ */
+export interface CustomStyleStep {
+  drums?: Array<'kick' | 'snare' | 'hihat' | 'crash' | 'ride'>;
+  tabla?: Array<'dha' | 'dhin' | 'ge' | 'na' | 'tin' | 'tun' | 'te' | 'ke'>;
+  bass?: number;
+  bassHoldSteps?: number;
+  guitar?: number[];
+  guitarHoldSteps?: number;
+  piano?: number[];
+  pianoHoldSteps?: number;
+  strings?: number[];
+  stringsHoldSteps?: number;
+  brass?: number[];
+  brassHoldSteps?: number;
+  bells?: number[];
+  bellsHoldSteps?: number;
+  sleighBells?: boolean;
+  shaker?: boolean;
+  tanpura?: number[];
+}
+
+export interface CustomStyle {
+  id: string;
+  name: string;
+  description: string;
+  tempo: number;
+  timeSig: string;
+  /** 16 steps of Main A (the groove the user hears by default). */
+  steps: CustomStyleStep[];
+  /** Optional Main B variation; falls back to Main A when absent. */
+  variationB?: CustomStyleStep[];
+  createdAt: number;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -340,6 +379,11 @@ export interface AppSettings {
   recordingLatencyOffsetMs?: number;
   /** User-saved reusable vocal automation presets. */
   customAutomationPresets?: AutomationPreset[];
+  /**
+   * User-authored accompaniment styles ("my own style slot"). They appear
+   * alongside the built-in styles and are never overwritten by an update.
+   */
+  customStyles?: CustomStyle[];
 }
 
 export interface StoredAsset {
