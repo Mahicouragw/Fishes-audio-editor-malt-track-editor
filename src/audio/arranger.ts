@@ -141,8 +141,6 @@ export function chordTones(chord: DetectedChord): {
   piano: number[];
   strings: number[];
   tanpura: number[];
-  /** Christmas bell chimes: root, fifth and octave high in the glockenspiel range. */
-  bells: number[];
 } {
   const root = chord.root;
   const type = chord.type;
@@ -162,213 +160,14 @@ export function chordTones(chord: DetectedChord): {
   const bass = Math.max(21, Math.min(48, chord.bassMidi));
   const noteAt = (octaveIndex: number, iv: number) =>
     Math.max(21, Math.min(96, octaveIndex * 12 + root + iv));
-  const fifth = base.includes(7) ? 7 : (base[1] ?? 7);
   return {
     bass,
     guitar: base.slice(0, 3).map((iv) => noteAt(4, iv)), // C3–B4
     piano: base.map((iv) => noteAt(5, iv)), // C4–B5
     strings: base.slice(0, 3).map((iv) => noteAt(5, iv)), // C4–B5
     tanpura: [noteAt(4, 0), noteAt(4, 7), noteAt(5, 0)], // Sa, Pa, upper Sa
-    // Bell voicing sits an octave above the chord: sparkling but never shrill.
-    bells: [
-      Math.min(96, noteAt(6, 0)),   // root, C6
-      Math.min(96, noteAt(6, fifth)), // fifth, G6
-      Math.min(96, noteAt(7, 0)),   // octave, C7
-    ],
   };
 }
-
-/**
- * Jingle Bells (James Lord Pierpont, 1857) — public-domain melody.
- *
- * A complete, singable carol arrangement: a four-bar bell/strings intro, two
- * verses and the chorus, then a held final chime. Bars are 4/4 at 108 BPM by
- * default. Everything is expressed as notes so it renders through the same
- * genuine sampled instruments as live playback. No lyrics are shipped.
- */
-export interface CarolNote {
-  /** MIDI note. */
-  midi: number;
-  /** Start, in beats from the beginning of the arrangement. */
-  beat: number;
-  /** Length, in beats. */
-  beats: number;
-  velocity: number;
-  instrumentId: string;
-}
-
-const JB = {
-  G4: 67, A4: 69, B4: 71, C5: 72, D5: 74, E5: 76, F5: 77, G5: 79, A5: 81, B5: 83, C6: 84,
-  C3: 48, E3: 52, F3: 53, G3: 55, A3: 57, B3: 59,
-  F4: 65, E4: 64, D4: 62, G2: 43, C4: 60,
-} as const;
-
-function jbNote(midi: number, beat: number, beats: number, velocity = 0.8, instrumentId = 'christmas-bells'): CarolNote {
-  return { midi, beat, beats, velocity, instrumentId };
-}
-
-/** Chord tones for the carol's harmony, one entry per bar. */
-const JB_CHORDS: Array<{ bass: number; piano: number[]; strings: number[] }> = [
-  // Intro (bars 1–4): C – C – F – G
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: JB.F3, piano: [65, 69, 72], strings: [60, 65, 69] },
-  { bass: JB.G3, piano: [67, 71, 74], strings: [62, 67, 71] },
-  // Verse 1: C – C – C – C
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  // Verse 2: F – C – D – G
-  { bass: JB.F3, piano: [65, 69, 72], strings: [60, 65, 69] },
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: 50, piano: [62, 66, 69], strings: [57, 62, 66] }, // D7
-  { bass: JB.G3, piano: [67, 71, 74], strings: [62, 67, 71] },
-  // Chorus: C – F – C – D7
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: JB.F3, piano: [65, 69, 72], strings: [60, 65, 69] },
-  { bass: JB.C3, piano: [60, 64, 67], strings: [55, 60, 64] },
-  { bass: 50, piano: [62, 66, 69], strings: [57, 62, 66] },
-  // Ending: G7 – C
-  { bass: JB.G2, piano: [59, 62, 65, 67], strings: [55, 59, 62] },
-  { bass: JB.C3, piano: [60, 64, 67, 72], strings: [55, 60, 64] },
-];
-
-/**
- * Renders the complete Jingle Bells arrangement as note events for
- * `InstrumentEngine.renderEventsToAudioData` (real recorded samples only).
- *
- * @param tempo BPM (default 108, the style tempo).
- * @param beatsPerBar 4 for the default 4/4 arrangement.
- */
-export function buildJingleBellsEvents(tempo = 108, parts: { bells?: boolean; sleighBells?: boolean; shaker?: boolean; strings?: boolean; piano?: boolean; bass?: boolean } = {}): CarolNote[] {
-  const on = { bells: true, sleighBells: true, shaker: true, strings: true, piano: true, bass: true, ...parts };
-  void tempo; // tempo only affects playback/render duration, events are in beats
-  const events: CarolNote[] = [];
-  const G = JB.G4, A = JB.A4, B = JB.B4, C = JB.C5, D = JB.D5, E = JB.E5, F = JB.F5, g = JB.G5, c6 = JB.C6;
-
-  // ---- 4-bar intro (beats 0–15): sleigh bells + soft strings pad ----
-  for (let bar = 0; bar < 4; bar++) {
-    const base = bar * 4;
-    if (on.sleighBells) {
-      for (const offset of [0, 1, 2, 3]) {
-        events.push(jbNote(64 + (offset % 2), base + offset, 0.5, offset === 0 ? 0.5 : 0.34, 'sleigh-bells'));
-      }
-    }
-    if (on.shaker) {
-      for (const offset of [0, 1.5, 2, 3.5]) {
-        events.push(jbNote(63, base + offset, 0.25, 0.24, 'shaker'));
-      }
-    }
-    if (on.strings) {
-      for (const midi of JB_CHORDS[bar].strings) {
-        events.push(jbNote(midi, base, 3.9, 0.5, 'christmas-strings'));
-      }
-    }
-    if (on.bass) {
-      events.push(jbNote(JB_CHORDS[bar].bass, base, 3.8, 0.6, 'electric-bass'));
-    }
-    if (on.bells && bar >= 2) {
-      // A rising bell figure announces the carol.
-      const pickup = [G, A, B, C][bar - 2];
-      events.push(jbNote(pickup + 12, base + 0.5 * (bar - 1), 0.5, 0.55));
-      events.push(jbNote(pickup + 12, base + 0.5 * (bar - 1) + 1.5, 0.5, 0.45));
-    }
-  }
-
-  // ---- Verse 1 (beats 16–31): "Dashing through the snow" ----
-  let b = 16;
-  const verse1: Array<[number, number, number]> = [
-    // [midi, beat offset within 16, length]
-    [E, 0, 1], [E, 1, 1], [E, 2, 2],
-    [E, 4, 1], [E, 5, 1], [E, 6, 2],
-    [E, 8, 1], [G, 9, 1], [C, 10, 1.5], [D, 11.5, 0.5], [E, 12, 4],
-  ];
-  for (const [midi, offset, length] of verse1) events.push(jbNote(midi, b + offset, length, 0.82));
-
-  // ---- Verse 2 (beats 32–47): "In a one-horse open sleigh" ----
-  b = 32;
-  const verse2: Array<[number, number, number]> = [
-    [F, 0, 1], [F, 1, 1], [F, 2, 1.5], [D, 3.5, 0.5],
-    [E, 4, 1], [E, 5, 1], [E, 6, 1], [E, 6.5, 0.5],
-    [G, 8, 1], [G, 9, 1], [F, 10, 1], [D, 11, 1],
-    [C, 12, 4],
-  ];
-  for (const [midi, offset, length] of verse2) events.push(jbNote(midi, b + offset, length, 0.82));
-
-  // ---- Chorus (beats 48–79): "Jingle bells, jingle bells…" ----
-  b = 48;
-  const chorus: Array<[number, number, number]> = [
-    [G, 0, 1], [G, 1, 1], [G, 2, 2],
-    [G, 4, 1], [G, 5, 1], [G, 6, 2],
-    [G, 8, 1], [B, 9, 1], [D, 10, 1], [G, 11, 1], [G, 12, 1],
-    [A, 16, 1], [A, 17, 1], [A, 18, 1], [A, 18.5, 0.5],
-    [A, 20, 1], [G, 21, 1], [G, 22, 1], [G, 22.5, 0.5],
-    [G, 24, 0.5], [G, 24.5, 0.5], [G, 25, 1], [F, 26, 1], [D, 27, 1],
-    [E, 28, 1], [E, 29, 0.5], [D, 29.5, 0.5], [E, 30, 2],
-  ];
-  for (const [midi, offset, length] of chorus) events.push(jbNote(midi, b + offset, length, 0.85));
-  // Bell sparkle doubling the chorus melody an octave up.
-  for (const [midi, offset, length] of chorus) {
-    if (offset < 12) events.push(jbNote(Math.min(108, midi + 12), b + offset, Math.max(0.4, length * 0.6), 0.4, 'christmas-bells'));
-  }
-
-  // ---- Ending (beats 80–87): final held C major chime ----
-  if (on.bells) {
-    events.push(jbNote(JB.C5, 80, 7.5, 0.9));
-    events.push(jbNote(JB.G4, 80, 7.5, 0.7));
-    events.push(jbNote(c6, 80, 7.5, 0.6));
-  }
-  if (on.strings) {
-    for (const midi of [48, 55, 60, 64]) events.push(jbNote(midi, 80, 7.5, 0.55, 'christmas-strings'));
-  }
-  if (on.piano) {
-    for (const midi of [60, 64, 67, 72, 76]) events.push(jbNote(midi, 80, 6.5, 0.5, 'grand-piano'));
-  }
-  if (on.bass) events.push(jbNote(JB.C3, 80, 7, 0.6, 'electric-bass'));
-
-  // ---- Accompaniment for every bar: shaker, sleigh bells, strings, piano, bass ----
-  const lastBar = JB_CHORDS.length - 1;
-  for (let bar = 4; bar <= lastBar; bar++) {
-    const base = bar * 4;
-    const chord = JB_CHORDS[bar];
-    if (on.shaker) {
-      for (const offset of [0, 1.5, 2, 3.5]) {
-        events.push(jbNote(63, base + offset, 0.2, 0.2, 'shaker'));
-      }
-    }
-    if (on.sleighBells) {
-      // The classic "jingle" figure: two quick shakes on every beat.
-      for (let beat = 0; beat < 4; beat++) {
-        events.push(jbNote(64, base + beat, 0.4, 0.3, 'sleigh-bells'));
-        events.push(jbNote(67, base + beat + 0.5, 0.35, 0.22, 'sleigh-bells'));
-      }
-    }
-    if (on.strings) {
-      for (const midi of chord.strings) events.push(jbNote(midi, base, 3.9, 0.45, 'christmas-strings'));
-    }
-    if (on.piano) {
-      for (const midi of chord.piano) events.push(jbNote(midi, base, 1.9, 0.42, 'grand-piano'));
-      for (const midi of chord.piano) events.push(jbNote(midi, base + 2, 1.9, 0.34, 'grand-piano'));
-    }
-    if (on.bass) {
-      events.push(jbNote(chord.bass, base, 1.8, 0.55, 'electric-bass'));
-      events.push(jbNote(chord.bass + 7, base + 2, 1.8, 0.45, 'electric-bass'));
-    }
-    if (bar === lastBar && on.bells) {
-      // Sparkling arpeggio into the ending.
-      const run = [JB.C5, JB.E5, JB.G5, JB.C6];
-      run.forEach((midi, i) => events.push(jbNote(midi, base + i * 0.5, 0.5, 0.6)));
-    }
-  }
-
-  return events.sort((a, z) => a.beat - z.beat || a.midi - z.midi);
-}
-
-/** Arrangement length in bars, used to size the rendered backing track. */
-export const JINGLE_BELLS_BARS = JB_CHORDS.length;
-/** Arrangement length in beats (including the held ending). */
-export const JINGLE_BELLS_BEATS = 88;
 
 // Styles
 export type StyleName =
@@ -388,8 +187,7 @@ export type StyleName =
   | 'soft-rock'
   | 'ambient'
   | 'indian-classical'
-  | 'christmas'
-  | 'jingle-bells';
+  | 'christmas';
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
   { id: 'worship', name: 'Worship', description: 'Warm sustained piano chords, gentle drums & strings pad', tempo: 78, timeSig: '4/4' },
@@ -398,6 +196,7 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'cinematic', name: 'Cinematic', description: 'Wide strings, brass swells, deep piano & drums', tempo: 76, timeSig: '4/4' },
   { id: 'ambient', name: 'Ambient', description: 'Continuous warm synth pad & soft piano chords', tempo: 66, timeSig: '4/4' },
   { id: 'indian-classical', name: 'Indian Classical', description: 'Rhythmic 16-beat Tabla (Teental) & Tanpura drone', tempo: 88, timeSig: '4/4' },
+  { id: 'christmas', name: 'Christmas', description: 'Christmas bells, jingle/sleigh bells, soft shaker, warm strings & gentle festive percussion', tempo: 96, timeSig: '4/4' },
   { id: 'slow-worship', name: 'Slow Worship', description: 'Intimate sustained piano chords & lush string swell', tempo: 64, timeSig: '4/4' },
   { id: 'contemporary-worship', name: 'Contemporary Worship', description: 'Modern pad, guitars, full piano & steady kit', tempo: 84, timeSig: '4/4' },
   { id: 'gospel', name: 'Gospel', description: 'Full chordal piano comping, powerful bass & groove', tempo: 92, timeSig: '4/4' },
@@ -408,8 +207,6 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'jazz', name: 'Jazz', description: 'Swung ride, walking bass & piano chord comping', tempo: 110, timeSig: '4/4' },
   { id: 'acoustic', name: 'Acoustic', description: 'Fingerpicked acoustic guitar & soft piano chords', tempo: 90, timeSig: '4/4' },
   { id: 'soft-rock', name: 'Soft Rock', description: 'Clean guitar, steady drums, full piano & strings', tempo: 96, timeSig: '4/4' },
-  { id: 'christmas', name: 'Christmas', description: 'Christmas bells, sleigh bells, soft shaker, warm strings & gentle festive percussion', tempo: 96, timeSig: '4/4' },
-  { id: 'jingle-bells', name: 'Jingle Bells', description: 'Jingle Bells carol — bell melody over sleigh bells, shaker, strings & piano', tempo: 108, timeSig: '4/4' },
 ];
 
 export type Section =
@@ -442,13 +239,6 @@ export type TablaBol = 'dha' | 'dhin' | 'ge' | 'na' | 'tin' | 'tun' | 'te' | 'ke
 // Accompaniment pattern: 16 steps per 4/4 bar with explicit musical sustain lengths (in 16th steps)
 export interface PatternStep {
   drums?: Array<'kick' | 'snare' | 'hihat' | 'crash' | 'ride'>;
-  /** Christmas bell chimes: indices into the current chord's bell voicing. */
-  bells?: number[];
-  bellsHoldSteps?: number;
-  /** Sleigh-bell shake (very quiet at step level; the part volume controls it). */
-  sleighBells?: number;
-  /** Soft festive shaker / tambourine stroke intensity, 0..1. */
-  shaker?: number;
   tabla?: TablaBol[];
   tanpura?: number[];
   bass?: number;
@@ -461,6 +251,13 @@ export interface PatternStep {
   stringsHoldSteps?: number;
   brass?: number[];
   brassHoldSteps?: number;
+  /** Christmas bells (tubular bells) — chord-tone indices, pitched an octave above the piano voicing. */
+  bells?: number[];
+  bellsHoldSteps?: number;
+  /** Jingle/sleigh bells accent on this step. */
+  sleighBells?: boolean;
+  /** Soft shaker on this step. */
+  shaker?: boolean;
 }
 
 export type Pattern = PatternStep[]; // 16 steps
@@ -626,6 +423,70 @@ function indianClassicalPatterns(): Record<Section, Pattern> {
   return mapSections(mainA, mainB, fill, intro, ending);
 }
 
+/**
+ * Christmas: warm and balanced festive arrangement, not beeps or loops.
+ *
+ * - Christmas bells (tubular bells) mark the chord changes;
+ * - jingle/sleigh bells and a soft shaker carry the festive pulse on the tempo grid;
+ * - warm strings sustain the harmony underneath;
+ * - a gentle kick/ride keeps time without a rock backbeat;
+ * - the piano is soft and optional (mix it out with the piano part volume).
+ */
+function christmasPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'],
+    bells: [0, 1, 2], bellsHoldSteps: 8,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    sleighBells: true, shaker: true,
+  };
+  mainA[2] = { shaker: true };
+  mainA[4] = { bells: [2, 3], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+  mainA[6] = { shaker: true };
+  mainA[8] = {
+    drums: ['kick'],
+    bells: [0, 1, 2], bellsHoldSteps: 8,
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    strings: [1, 2, 3], stringsHoldSteps: 8,
+    sleighBells: true, shaker: true,
+  };
+  mainA[10] = { shaker: true };
+  mainA[12] = { drums: ['ride'], bells: [1, 3], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+  mainA[14] = { shaker: true };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // A lighter second variation: bells answer on the off-beats, strings hold longer.
+  mainB[2] = { bells: [3], bellsHoldSteps: 4, shaker: true };
+  mainB[6] = { bells: [1], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+  mainB[10] = { bells: [3], bellsHoldSteps: 4, shaker: true };
+  mainB[14] = { bells: [2], bellsHoldSteps: 4, sleighBells: true, shaker: true };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], strings: [0, 1, 2], stringsHoldSteps: 8, bells: [0, 1, 2], bellsHoldSteps: 8, shaker: true };
+  fill[4] = { sleighBells: true, shaker: true };
+  fill[8] = { drums: ['kick', 'crash'], bells: [0, 1, 2, 3], bellsHoldSteps: 8, sleighBells: true, shaker: true };
+  fill[12] = { sleighBells: true, shaker: true };
+  fill[14] = { drums: ['kick'] };
+
+  // Clean intro: a string swell with a single bell peal and a soft jingle.
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, bells: [0, 1, 2], bellsHoldSteps: 16, shaker: true };
+  intro[8] = { bells: [2, 3], bellsHoldSteps: 8, sleighBells: true, shaker: true };
+
+  // Clean ending: one sustained tonic-ish voicing with bells and sleigh bells.
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['crash'],
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    sleighBells: true,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
 // General rich musical fallback for rock, country, gospel, jazz, cinematic, etc.
 function richBandPatterns(): Record<Section, Pattern> {
   const mainA = emptyPattern();
@@ -653,88 +514,6 @@ function richBandPatterns(): Record<Section, Pattern> {
   return mapSections(mainA, mainB, fill, intro, ending);
 }
 
-// Christmas: bells + sleigh bells + soft shaker over warm strings, gentle kit,
-// and optional soft piano. 96 BPM, 4/4, warm and joyful rather than busy.
-function christmasPatterns(): Record<Section, Pattern> {
-  const mainA = emptyPattern();
-  mainA[0] = { drums: ['kick'], bells: [0, 2], bellsHoldSteps: 6, strings: [0, 1, 2], stringsHoldSteps: 16 };
-  mainA[2] = { sleighBells: 1, shaker: 0.5 };
-  mainA[4] = { shaker: 0.65, bells: [1], bellsHoldSteps: 3, piano: [0, 1, 2], pianoHoldSteps: 4 };
-  mainA[6] = { sleighBells: 1 };
-  mainA[8] = { drums: ['kick'], bells: [0, 2], bellsHoldSteps: 6, piano: [1, 2, 3], pianoHoldSteps: 4 };
-  mainA[10] = { sleighBells: 1, shaker: 0.55 };
-  mainA[12] = { shaker: 0.7, bells: [1], bellsHoldSteps: 3 };
-  mainA[14] = { sleighBells: 1, shaker: 0.4 };
-
-  const mainB = mainA.map((step) => ({ ...step }));
-  mainB[3] = { ...mainB[3], sleighBells: 1, shaker: 0.4 };
-  mainB[7] = { ...mainB[7], sleighBells: 1, shaker: 0.45 };
-  mainB[11] = { ...mainB[11], bells: [2], bellsHoldSteps: 2 };
-  mainB[15] = { ...mainB[15], sleighBells: 1 };
-
-  const fill = emptyPattern();
-  fill[0] = { drums: ['kick'], bells: [0, 1, 2], bellsHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 12 };
-  fill[4] = { shaker: 0.7, sleighBells: 1 };
-  fill[8] = { bells: [0, 2], bellsHoldSteps: 4, shaker: 0.6 };
-  fill[12] = { sleighBells: 1, shaker: 0.8 };
-
-  const intro = emptyPattern();
-  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 8 };
-  intro[4] = { bells: [2], bellsHoldSteps: 4 };
-  intro[8] = { sleighBells: 1, shaker: 0.5 };
-  intro[12] = { sleighBells: 1, bells: [0, 1], bellsHoldSteps: 4 };
-
-  const ending = emptyPattern();
-  ending[0] = {
-    drums: ['kick'],
-    bells: [0, 1, 2],
-    bellsHoldSteps: 16,
-    strings: [0, 1, 2],
-    stringsHoldSteps: 16,
-    piano: [0, 1, 2, 3],
-    pianoHoldSteps: 16,
-    sleighBells: 1,
-  };
-
-  return mapSections(mainA, mainB, fill, intro, ending);
-}
-
-// Jingle Bells style: lighter kit, sleigh bells every beat, shaker on offbeats,
-// warm strings + piano comping. The actual carol melody is rendered by
-// `buildJingleBellsEvents`; this pattern is the bed underneath it.
-function jingleBellsPatterns(): Record<Section, Pattern> {
-  const mainA = emptyPattern();
-  mainA[0] = { drums: ['kick'], strings: [0, 1, 2], stringsHoldSteps: 12, piano: [0, 1, 2], pianoHoldSteps: 4 };
-  mainA[2] = { sleighBells: 1, shaker: 0.6 };
-  mainA[4] = { drums: ['snare'], sleighBells: 1, piano: [1, 2], pianoHoldSteps: 2 };
-  mainA[6] = { sleighBells: 1, shaker: 0.55 };
-  mainA[8] = { drums: ['kick'], bells: [0, 2], bellsHoldSteps: 4, piano: [0, 1, 2], pianoHoldSteps: 4 };
-  mainA[10] = { sleighBells: 1, shaker: 0.6 };
-  mainA[12] = { drums: ['snare'], sleighBells: 1, piano: [1, 2, 3], pianoHoldSteps: 4 };
-  mainA[14] = { shaker: 0.7, sleighBells: 1 };
-
-  const mainB = mainA.map((step) => ({ ...step }));
-  mainB[7] = { ...mainB[7], bells: [1], bellsHoldSteps: 2 };
-  mainB[15] = { ...mainB[15], sleighBells: 1, shaker: 0.8 };
-
-  const fill = emptyPattern();
-  fill[0] = { drums: ['snare'], bells: [0, 1, 2], bellsHoldSteps: 6 };
-  fill[4] = { sleighBells: 1, shaker: 0.7 };
-  fill[8] = { drums: ['kick'], bells: [0, 2], bellsHoldSteps: 3, sleighBells: 1 };
-  fill[12] = { sleighBells: 1, shaker: 0.85 };
-
-  const intro = emptyPattern();
-  intro[0] = { bells: [0, 1, 2], bellsHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16 };
-  intro[4] = { sleighBells: 1, shaker: 0.5 };
-  intro[8] = { bells: [0, 2], bellsHoldSteps: 4, sleighBells: 1 };
-  intro[12] = { sleighBells: 1, shaker: 0.6 };
-
-  const ending = emptyPattern();
-  ending[0] = { drums: ['kick'], bells: [0, 1, 2], bellsHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
-
-  return mapSections(mainA, mainB, fill, intro, ending);
-}
-
 // Initialize all styles
 for (const style of STYLES) {
   if (style.id === 'worship' || style.id === 'slow-worship') {
@@ -747,8 +526,6 @@ for (const style of STYLES) {
     STYLE_PATTERNS[style.id] = indianClassicalPatterns();
   } else if (style.id === 'christmas') {
     STYLE_PATTERNS[style.id] = christmasPatterns();
-  } else if (style.id === 'jingle-bells') {
-    STYLE_PATTERNS[style.id] = jingleBellsPatterns();
   } else {
     STYLE_PATTERNS[style.id] = richBandPatterns();
   }
@@ -775,8 +552,12 @@ export interface PartVolumes {
   brass: number;
   organ: number;
   percussion: number;
-  /** Christmas bell chimes + sleigh bells (0 by default outside the Christmas styles). */
+  /** Christmas bells (tubular bells). */
   bells: number;
+  /** Jingle/sleigh bells. */
+  sleighBells: number;
+  /** Soft shaker. */
+  shaker: number;
 }
 
 export const DEFAULT_VOLUMES: PartVolumes = {
@@ -789,6 +570,8 @@ export const DEFAULT_VOLUMES: PartVolumes = {
   organ: 0.6,
   percussion: 0.8,
   bells: 0.8,
+  sleighBells: 0.7,
+  shaker: 0.55,
 };
 
 export function transposeChord(chord: DetectedChord, semitones: number): DetectedChord {

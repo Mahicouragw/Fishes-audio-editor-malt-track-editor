@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { STYLES, SECTIONS } from '../audio/arranger';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
+import { SONGS, type SongId } from '../audio/songs';
 
 interface Props {
   style: StyleName;
@@ -15,6 +16,9 @@ interface Props {
   metronome: boolean;
   partVolumes: PartVolumes;
   currentChordName?: string;
+  /** Selected song arrangement ("None" falls back to the style patterns). */
+  song?: SongId | null;
+  onSongChange?: (song: SongId | null) => void;
   onStyleChange: (s: StyleName) => void;
   onSection: (sec: Section) => void;
   onTempo: (bpm: number) => void;
@@ -27,12 +31,9 @@ interface Props {
   onMetronome: (on: boolean) => void;
   onPartVolume: (part: keyof PartVolumes, v: number) => void;
   onTapTempo?: () => void;
-  /** Render the public-domain Jingle Bells carol onto its own track. */
-  onAddJingleBells?: () => void;
-  addingCarol?: boolean;
 }
 
-export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo, onAddJingleBells, addingCarol }: Props) {
+export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, onStyleChange, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
   const handleTap = () => {
@@ -59,6 +60,17 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
           </select>
         </label>
         <label className="field">
+          <span>Song</span>
+          <select
+            aria-label="Song arrangement"
+            value={song ?? ''}
+            onChange={e => onSongChange?.((e.target.value || null) as SongId | null)}
+          >
+            <option value="">No song — use the style patterns</option>
+            {SONGS.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm)</option>)}
+          </select>
+        </label>
+        <label className="field">
           <span>Time Signature</span>
           <select aria-label="Time signature" value={timeSig} onChange={e => onTimeSig(e.target.value)}>
             <option value="4/4">4/4</option>
@@ -67,23 +79,6 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
           </select>
         </label>
       </div>
-
-      {onAddJingleBells && (
-        <div className="row wrap" role="group" aria-label="Songs and carols">
-          <button
-            type="button"
-            className="btn"
-            aria-label="Add Jingle Bells carol as a backing track"
-            onClick={onAddJingleBells}
-            disabled={addingCarol}
-          >
-            {addingCarol ? 'Rendering Jingle Bells…' : '🎄 Add Jingle Bells backing'}
-          </button>
-          <span className="hint">
-            Public-domain carol: bell melody, sleigh bells, shaker, warm strings &amp; soft piano.
-          </span>
-        </div>
-      )}
 
       <div className="style-sections" role="group" aria-label="Intro, Main, Fill, Break, Ending">
         <div className="section-group" role="group" aria-label="Intro">

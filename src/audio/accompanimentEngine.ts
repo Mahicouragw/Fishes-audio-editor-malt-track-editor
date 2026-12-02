@@ -14,10 +14,11 @@
 import type { AudioData } from '../types';
 import { clamp } from '../types';
 import type { DetectedChord, PatternStep, PartVolumes, Section, StyleName } from './arranger';
-import { buildJingleBellsEvents, getPattern, chordTones, JINGLE_BELLS_BEATS } from './arranger';
+import { getPattern, chordTones, DEFAULT_VOLUMES } from './arranger';
 import { audioData } from './dsp';
 import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
+import { buildSongEvents, songDurationSeconds, type SongId, type SongNoteEvent } from './songs';
 
 export interface RecordedChordEvent {
   time: number;
@@ -63,17 +64,7 @@ export class AccompanimentEngine {
   private section: Section = 'mainA';
   private nextSection: Section | null = null;
   private tempo = 80;
-  private volumes: PartVolumes = {
-    drums: 0.85,
-    bass: 0.9,
-    guitar: 0.75,
-    strings: 0.7,
-    piano: 0.8,
-    brass: 0.7,
-    organ: 0.6,
-    percussion: 0.8,
-    bells: 0.8,
-  };
+  private volumes: PartVolumes = { ...DEFAULT_VOLUMES };
   private step = 0;
   private bar = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -84,6 +75,11 @@ export class AccompanimentEngine {
   private metronomeOn = false;
   private transpose = 0;
   private onError: ((error: Error) => void) | null = null;
+  // Song playback (e.g. Jingle Bells). A song replaces the style pattern on the
+  // same step clock; it is not a separate engine or timeline.
+  private song: SongId | null = null;
+  private songEvents: SongNoteEvent[] = [];
+  private songEventIndex = 0;
 
   // Recorded timeline for offline rendering
   private recordedEvents: RecordedChordEvent[] = [];
@@ -99,6 +95,24 @@ export class AccompanimentEngine {
 
   setStyle(style: StyleName) {
     this.style = style;
+  }
+
+  /** Selects a song arrangement, or `null` for the style patterns. */
+  setSong(song: SongId | null) {
+    // Idempotent: a UI effect may re-assert the same selection mid-performance.
+    if (this.song === song) return;
+    this.song = song;
+    this.songEvents = song ? buildSongEvents(song, this.tempo) : [];
+    this.songEventIndex = 0;
+  }
+
+  getSongId(): SongId | null {
+    return this.song;
+  }
+
+  /** Note events of the active song (empty when no song is selected). */
+  getSongEvents(): SongNoteEvent[] {
+    return this.songEvents;
   }
 
   setSection(section: Section) {
@@ -134,6 +148,10 @@ export class AccompanimentEngine {
     this.tempo = Math.max(40, Math.min(200, bpm));
     if (this.isPlaying) {
       this.nextStepDueMs = performance.now() + this.stepDurationSec() * 1000;
+    } else if (this.song) {
+      // Re-lay the song on the new tempo grid before it starts.
+      this.songEvents = buildSongEvents(this.song, this.tempo);
+      this.songEventIndex = 0;
     }
   }
 
@@ -157,10 +175,6 @@ export class AccompanimentEngine {
     this.transpose = semi;
   }
 
-  private isChristmas(): boolean {
-    return this.style === 'christmas' || this.style === 'jingle-bells';
-  }
-
   private preloadChordSamples(chord: DetectedChord): void {
     const tones = chordTones(chord);
     if (this.style === 'indian-classical') {
@@ -168,15 +182,15 @@ export class AccompanimentEngine {
       void this.engine.preloadNotes('tanpura', tones.tanpura).catch(() => undefined);
       return;
     }
-    if (this.isChristmas()) {
-      // Bells, sleigh bells and shaker are the defining voices: warm them up
-      // first so the first bar is never missing the chime.
-      void this.engine.preloadNotes('sleigh-bells', [61, 64, 67, 70, 73, 76]).catch(() => undefined);
-      void this.engine.preloadNotes('shaker', [63, 65, 67, 69]).catch(() => undefined);
-      void this.engine.preloadNotes('christmas-bells', tones.bells).catch(() => undefined);
-      void this.engine.preloadNotes('christmas-strings', tones.strings).catch(() => undefined);
-      void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
-      void this.engine.preloadNotes('electric-bass', [tones.bass]).catch(() => undefined);
+    if (this.style === 'christmas') {
+      // Christmas preset: bells, sleigh bells, soft shaker and warm strings.
+      void this.engine.preloadNotes('tubular-bells', tones.piano.map((m) => clamp(m + 12, 48, 96))).catch(() => undefined);
+      void this.engine.preloadNotes('warm-strings', tones.strings).catch(() => undefined);
+      void this.engine.preloadNotes('sleigh-bells', [60, 61]).catch(() => undefined);
+      void this.engine.preloadNotes('shaker', [60, 61]).catch(() => undefined);
+      if (this.volumes.piano > 0.001) {
+        void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
+      }
       return;
     }
     void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
@@ -228,6 +242,9 @@ export class AccompanimentEngine {
     this.step = 0;
     this.bar = 0;
     this.startTime = performance.now();
+    // A song always starts at its own bar 0, i.e. timeline 0.
+    this.songEvents = this.song ? buildSongEvents(this.song, this.tempo) : [];
+    this.songEventIndex = 0;
     this.recordedEvents = this.currentChord
       ? [{ time: 0, chord: this.currentChord, section: this.section, style: this.style }]
       : [];
@@ -239,6 +256,7 @@ export class AccompanimentEngine {
 
   stop() {
     this.isPlaying = false;
+    this.songEventIndex = 0;
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
@@ -287,8 +305,57 @@ export class AccompanimentEngine {
     }, 20);
   }
 
+  private advanceStep() {
+    this.step = (this.step + 1) % 16;
+    if (this.step === 0) {
+      this.bar++;
+      if (this.section.startsWith('intro') && this.bar >= 2) {
+        this.section = 'mainA';
+      }
+    }
+  }
+
+  /**
+   * Plays the note events of the selected song for the current step window.
+   * Events are consumed in order, so a slow timer tick can never repeat a note.
+   */
+  private tickSong() {
+    if (!this.song) return;
+    const stepSec = this.stepDurationSec();
+    const stepIndex = this.bar * 16 + this.step;
+    const totalSteps = Math.ceil(songDurationSeconds(this.song, this.tempo) / stepSec);
+    if (stepIndex >= totalSteps) {
+      this.stop();
+      return;
+    }
+    const windowEnd = (stepIndex + 1) * stepSec;
+    while (this.songEventIndex < this.songEvents.length) {
+      const ev = this.songEvents[this.songEventIndex];
+      if (ev.startTime >= windowEnd - 1e-6) break;
+      this.songEventIndex++;
+      // Skip notes whose window was missed during a long stall instead of
+      // firing a burst of stale notes.
+      if (ev.startTime < stepIndex * stepSec - stepSec) continue;
+      this.engine
+        .playNote(ev.midi, ev.velocity, ev.instrumentId, {
+          channel: 'accompaniment',
+          duration: ev.duration,
+          releaseSec: ev.releaseSec,
+        })
+        .catch((err) => {
+          this.onError?.(err instanceof Error ? err : new Error(String(err)));
+        });
+    }
+  }
+
   private tick() {
     if (!this.isPlaying) return;
+    if (this.song) {
+      this.tickSong();
+      if (this.metronomeOn && this.step % 4 === 0) this.playClick(this.step === 0);
+      if (this.isPlaying) this.advanceStep();
+      return;
+    }
     if (this.pendingChord && (this.step === 0 || this.step % 4 === 0)) {
       this.currentChord = this.pendingChord;
       this.pendingChord = null;
@@ -304,13 +371,7 @@ export class AccompanimentEngine {
       this.playClick(this.step === 0);
     }
 
-    this.step = (this.step + 1) % 16;
-    if (this.step === 0) {
-      this.bar++;
-      if (this.section.startsWith('intro') && this.bar >= 2) {
-        this.section = 'mainA';
-      }
-    }
+    this.advanceStep();
   }
 
   /**
@@ -329,37 +390,6 @@ export class AccompanimentEngine {
     const master = this.accompanimentVolume;
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
-
-    if (stepData.bells && this.volumes.bells > 0.001) {
-      const velocity = clamp(0.7 * master * this.volumes.bells, 0, 1);
-      const bellDuration = Math.max(stepSec * (stepData.bellsHoldSteps ?? 4), 0.9);
-      for (const idx of stepData.bells) {
-        const midi = tones.bells[idx % tones.bells.length];
-        events.push({
-          instrumentId: 'christmas-bells',
-          midi,
-          velocity,
-          startTime,
-          duration: bellDuration,
-          releaseSec: 0.3,
-        });
-      }
-    }
-
-    if (stepData.sleighBells && this.volumes.bells > 0.001) {
-      const velocity = clamp(0.5 * master * this.volumes.bells * stepData.sleighBells, 0, 1);
-      events.push({
-        instrumentId: 'sleigh-bells',
-        midi: 64,
-        velocity,
-        startTime,
-      });
-    }
-
-    if (stepData.shaker && this.volumes.percussion > 0.001) {
-      const velocity = clamp(0.4 * master * this.volumes.percussion * stepData.shaker, 0, 1);
-      events.push({ instrumentId: 'shaker', midi: 63, velocity, startTime });
-    }
 
     if (stepData.drums && this.volumes.drums > 0.001) {
       const velocity = clamp(0.85 * master * this.volumes.drums, 0, 1);
@@ -454,10 +484,13 @@ export class AccompanimentEngine {
     if (stepData.strings && this.volumes.strings > 0.001) {
       const velocity = clamp(0.55 * master * this.volumes.strings, 0, 1);
       const stringsDuration = Math.max(stepSec * (stepData.stringsHoldSteps ?? 12), 2.0);
+      // The Christmas preset uses the warm legato string ensemble; every other
+      // style keeps its existing orchestral string section.
+      const stringsInstrument = this.style === 'christmas' ? 'warm-strings' : 'string-ensemble';
       for (const idx of stepData.strings) {
         const midi = tones.strings[idx % tones.strings.length];
         events.push({
-          instrumentId: this.isChristmas() ? 'christmas-strings' : 'string-ensemble',
+          instrumentId: stringsInstrument,
           midi,
           velocity,
           startTime,
@@ -465,6 +498,41 @@ export class AccompanimentEngine {
           releaseSec: 0.35,
         });
       }
+    }
+
+    if (stepData.bells && this.volumes.bells > 0.001) {
+      const velocity = clamp(0.7 * master * this.volumes.bells, 0, 1);
+      const bellDuration = Math.max(stepSec * (stepData.bellsHoldSteps ?? 8), 1.2);
+      for (const idx of stepData.bells) {
+        // Bells sit an octave above the piano voicing: bright, but never shrill.
+        const midi = clamp(tones.piano[idx % tones.piano.length] + 12, 60, 96);
+        events.push({
+          instrumentId: 'tubular-bells',
+          midi,
+          velocity,
+          startTime,
+          duration: bellDuration,
+          releaseSec: 0.32,
+        });
+      }
+    }
+
+    if (stepData.sleighBells && this.volumes.sleighBells > 0.001) {
+      events.push({
+        instrumentId: 'sleigh-bells',
+        midi: 60,
+        velocity: clamp(0.75 * master * this.volumes.sleighBells, 0, 1),
+        startTime,
+      });
+    }
+
+    if (stepData.shaker && this.volumes.shaker > 0.001) {
+      events.push({
+        instrumentId: 'shaker',
+        midi: 60,
+        velocity: clamp(0.5 * master * this.volumes.shaker, 0, 1),
+        startTime,
+      });
     }
 
     if (stepData.brass && this.volumes.brass > 0.001) {
@@ -525,7 +593,17 @@ export class AccompanimentEngine {
     sampleRate = 44100,
   ): Promise<AudioData> {
     const safeDuration = Math.max(0, Number.isFinite(totalDuration) ? totalDuration : 0);
-    if (safeDuration === 0 || chords.length === 0) {
+    if (safeDuration === 0) {
+      return audioData([new Float32Array(0), new Float32Array(0)], sampleRate);
+    }
+
+    // A selected song is the performance: render exactly the notes that play live.
+    if (this.song) {
+      const events = this.songEvents.length ? this.songEvents : buildSongEvents(this.song, this.tempo);
+      return this.engine.renderEventsToAudioData(events, safeDuration, sampleRate);
+    }
+
+    if (chords.length === 0) {
       const len = Math.ceil(safeDuration * sampleRate);
       return audioData([new Float32Array(len), new Float32Array(len)], sampleRate);
     }
@@ -566,27 +644,6 @@ export class AccompanimentEngine {
     }
 
     return this.engine.renderEventsToAudioData(events, safeDuration, sampleRate);
-  }
-
-  /**
-   * Renders the public-domain Jingle Bells carol (bell melody, sleigh bells,
-   * shaker, warm strings, soft piano, bass) with the exact same recorded
-   * samples used live. Beats are converted with this engine's current tempo, so
-   * the carol always matches the style's tempo and stays on one musical grid.
-   */
-  async renderCarolsToAudioData(sampleRate = 44100, tempo = this.tempo): Promise<AudioData> {
-    const safeRate = Math.max(8000, Math.round(sampleRate));
-    const secondsPerBeat = 60 / Math.max(40, Math.min(200, tempo));
-    const duration = JINGLE_BELLS_BEATS * secondsPerBeat;
-    const events = buildJingleBellsEvents(tempo).map((ev) => ({
-      instrumentId: ev.instrumentId,
-      midi: ev.midi,
-      velocity: ev.velocity,
-      startTime: ev.beat * secondsPerBeat,
-      duration: ev.beats * secondsPerBeat,
-      releaseSec: 0.28,
-    }));
-    return this.engine.renderEventsToAudioData(events, duration, safeRate);
   }
 }
 

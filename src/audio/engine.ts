@@ -133,23 +133,22 @@ export class PlaybackEngine {
     return this.paused;
   }
 
-  /** Stops any previous playback engine first — only one clock can own the graph. */
-  async play(clips: ScheduledClip[], from: number, duration: number, callbacks: EngineCallbacks = {}): Promise<void> {
-    const context = this.ensureContext();
-    if (context.state === 'suspended') await context.resume();
-    // A small scheduling cushion is enough: sources are placed on exact
-    // AudioContext timestamps, so the cushion never becomes a timeline shift.
-    return this.playAt(clips, from, duration, callbacks, context.currentTime + 0.045);
-  }
-
   /**
-   * Plays from an explicit AudioContext origin instead of "now + cushion".
+   * Stops any previous playback engine first — only one clock can own the graph.
    *
-   * Recording uses this: the microphone is already capturing on the same
-   * AudioContext, so the backing track is scheduled at a single future
-   * timestamp that both the capture and the song timeline agree on. The origin
-   * returned by `getOriginContextTime()` is exactly the timestamp the first
-   * backing sample is rendered at — never the moment this method was called.
+   * `scheduleLeadSeconds` is the gap left between `currentTime` and the first
+   * rendered frame. A fresh start leaves a small lead so sources are always
+   * scheduled in the future; a resume after a pause must use 0, because the
+   * microphone has already resumed capturing and any lead would make the music
+   * start that much later than the vocal.
+   */
+  /**
+   * Playback starting at an explicit AudioContext timestamp.
+   *
+   * Recording uses this so the backing track begins on exactly the same clock
+   * value the microphone is armed at; the value is clamped to "now" only when
+   * the caller's timestamp has already passed. `getOriginContextTime()` then
+   * reports the real scheduled origin, which is what the take is placed against.
    */
   async playAt(
     clips: ScheduledClip[],
@@ -157,6 +156,29 @@ export class PlaybackEngine {
     duration: number,
     callbacks: EngineCallbacks = {},
     originContextTime?: number,
+  ): Promise<void> {
+    if (originContextTime === undefined || !Number.isFinite(originContextTime)) {
+      return this.play(clips, from, duration, callbacks);
+    }
+    const context = this.ensureContext();
+    if (context.state === 'suspended') await context.resume();
+    const lead = Math.max(0, originContextTime - context.currentTime);
+    return this.play(clips, from, duration, callbacks, { scheduleLeadSeconds: lead });
+  }
+
+  /**
+   * Starts (or restarts) synchronized playback of all scheduled clips.
+   *
+   * `scheduleLeadSeconds` exists for the recording path: a fresh start leaves a
+   * lead so sources are always scheduled in the future, at the exact timestamp
+   * that is reported back as the origin — never the moment the scheduler ran.
+   */
+  async play(
+    clips: ScheduledClip[],
+    from: number,
+    duration: number,
+    callbacks: EngineCallbacks = {},
+    options: { scheduleLeadSeconds?: number } = {},
   ): Promise<void> {
     const context = this.ensureContext();
     if (context.state === 'suspended') await context.resume();
@@ -173,9 +195,10 @@ export class PlaybackEngine {
       callbacks.onEnded?.();
       return;
     }
-    const now = originContextTime !== undefined && Number.isFinite(originContextTime)
-      ? Math.max(context.currentTime, originContextTime)
-      : context.currentTime + 0.045;
+    const lead = Number.isFinite(options.scheduleLeadSeconds)
+      ? Math.max(0, options.scheduleLeadSeconds!)
+      : 0.045;
+    const now = context.currentTime + lead;
     this.originContextTime = now;
     this.originTimeline = startAt;
     const currentToken = this.token;
@@ -243,7 +266,8 @@ export class PlaybackEngine {
       this.paused = false;
       return;
     }
-    await this.play(this.clips, this.position, this.duration, this.callbacks);
+    // No lead-in: capture resumed at the same instant, so the backing must resume now.
+    await this.play(this.clips, this.position, this.duration, this.callbacks, { scheduleLeadSeconds: 0 });
   }
 
   stop(): void {

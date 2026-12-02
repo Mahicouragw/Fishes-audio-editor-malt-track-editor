@@ -25,7 +25,6 @@ export type InstrumentCategory =
   | 'guitar'
   | 'bass'
   | 'drums'
-  | 'christmas'
   | 'other';
 
 export type SoundfontBank = 'FluidR3_GM' | 'MusyngKite' | 'FatBoy';
@@ -62,7 +61,7 @@ export interface ResolvedSample {
 }
 
 export interface InstrumentStylePreset {
-  id: 'classical' | 'cinematic' | 'worship' | 'ambient' | 'soft' | 'orchestral' | 'indian-classical' | 'christmas' | 'jingle-bells';
+  id: 'classical' | 'cinematic' | 'worship' | 'ambient' | 'soft' | 'orchestral' | 'indian-classical';
   name: string;
   description: string;
   instrumentId: string;
@@ -378,6 +377,30 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     soundfontBank: 'FluidR3_GM',
     gainTrim: 2.0,
     description: 'Recorded hardware synthesizer lead sample bank',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'tubular-bells',
+    name: 'Tubular Bells',
+    category: 'keyboard',
+    midiProgram: 14,
+    sampleSet: 'tubular_bells',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.0,
+    description: 'Struck orchestral tubular bells — warm Christmas chime',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'glockenspiel',
+    name: 'Glockenspiel',
+    category: 'keyboard',
+    midiProgram: 9,
+    sampleSet: 'glockenspiel',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 1.9,
+    description: 'Bright metallic bell keyboard — classic festive bell tone',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
 ];
@@ -845,6 +868,44 @@ export const DRUM_INSTRUMENTS: InstrumentDef[] = [
     description: 'Recorded tambourine, djembe, congas, maraca, cabasa, cowbell, woodblock, guiro & triangle',
     licensedSource: 'Philharmonia Orchestra (CC BY-SA 3.0), AVL Drumkits 1.1 (CC BY-SA) & LinnDrum LM-2 (Public Domain) via oramics/sampled',
   },
+  {
+    id: 'sleigh-bells',
+    name: 'Sleigh Bells',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'philharmonia_sleigh_bells',
+    isPercussive: true,
+    gainTrim: 0.75,
+    drumMap: {
+      60: 'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
+      61: 'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__long_mezzo-forte_shaken.mp3',
+    },
+    drumCycle: [
+      'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
+      'ORCHESTRA/percussion/samples/sleigh%20bells/sleigh-bells__long_forte_shaken.mp3',
+    ],
+    description: 'Recorded orchestral sleigh/jingle bells — shaken festive jingle',
+    licensedSource: 'Philharmonia Orchestra Percussion (CC BY-SA 3.0) via oramics/sampled',
+  },
+  {
+    id: 'shaker',
+    name: 'Shaker',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'philharmonia_shakers',
+    isPercussive: true,
+    gainTrim: 0.8,
+    drumMap: {
+      60: 'ORCHESTRA/percussion/samples/lemon%20shaker/lemon-shaker__long_mezzo-forte_shaken.mp3',
+      61: 'ORCHESTRA/percussion/samples/banana%20shaker/banana-shaker__long_forte_shaken.mp3',
+    },
+    drumCycle: [
+      'ORCHESTRA/percussion/samples/lemon%20shaker/lemon-shaker__long_mezzo-forte_shaken.mp3',
+      'ORCHESTRA/percussion/samples/banana%20shaker/banana-shaker__long_forte_shaken.mp3',
+    ],
+    description: 'Recorded hand shakers — soft sustained festive shaker',
+    licensedSource: 'Philharmonia Orchestra Percussion (CC BY-SA 3.0) via oramics/sampled',
+  },
 ];
 
 export const OTHER_INSTRUMENTS: InstrumentDef[] = [
@@ -893,112 +954,6 @@ export const OTHER_INSTRUMENTS: InstrumentDef[] = [
     isPercussive: true,
     gainTrim: 2.0,
     description: 'Recorded pitched orchestral woodblock',
-    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
-  },
-];
-
-/**
- * Christmas Bells — genuine struck metal and shaken sleigh-bell recordings.
- *
- * Bell-tree and sleigh-bell recordings come from the Philharmonia Orchestra
- * sample library (CC BY-SA 3.0) via oramics/sampled, the maraca/tambourine
- * strokes are AVL Drumkits 1.1 and Pearl Master Studio recordings, and the
- * pitched glockenspiel / tubular-bell / music-box notes are FluidR3_GM
- * (Frank Wen, MIT / CC BY 3.0). No oscillator or synthesised chime is used.
- */
-export const CHRISTMAS_INSTRUMENTS: InstrumentDef[] = [
-  {
-    id: 'christmas-bells',
-    name: 'Christmas Bells',
-    category: 'christmas',
-    midiProgram: 9,
-    sampleSet: 'glockenspiel',
-    soundfontBank: 'FluidR3_GM',
-    gainTrim: 2.2,
-    description: 'Real recorded glockenspiel — bright Christmas bell melody',
-    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
-  },
-  {
-    id: 'tubular-bells',
-    name: 'Tubular Bells',
-    category: 'christmas',
-    midiProgram: 14,
-    sampleSet: 'tubular_bells',
-    soundfontBank: 'FluidR3_GM',
-    gainTrim: 2.0,
-    description: 'Recorded orchestral tubular bells — deep church-bell ring',
-    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
-  },
-  {
-    id: 'music-box',
-    name: 'Music Box',
-    category: 'christmas',
-    midiProgram: 10,
-    sampleSet: 'music_box',
-    soundfontBank: 'FluidR3_GM',
-    gainTrim: 2.4,
-    description: 'Recorded music-box comb — delicate snow-globe carol tone',
-    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
-  },
-  {
-    id: 'sleigh-bells',
-    name: 'Sleigh Bells',
-    category: 'christmas',
-    midiProgram: 0,
-    sampleSet: 'orchestral_sleigh_bells',
-    isPercussive: true,
-    gainTrim: 0.85,
-    drumMap: {
-      60: 'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
-      61: 'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
-      64: 'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__long_mezzo-forte_shaken.mp3',
-      67: 'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__long_forte_shaken.mp3',
-      70: 'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__very-long_mezzo-forte_shaken.mp3',
-      73: 'ORCHESTRA/percussion/samples/bell tree/bell-tree__025_forte_struck-singly.mp3',
-      76: 'ORCHESTRA/percussion/samples/bell tree/bell-tree__long_forte_glissando.mp3',
-    },
-    drumCycle: [
-      'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__05_mezzo-forte_shaken.mp3',
-      'ORCHESTRA/percussion/samples/sleigh bells/sleigh-bells__long_mezzo-forte_shaken.mp3',
-      'ORCHESTRA/percussion/samples/bell tree/bell-tree__025_forte_struck-singly.mp3',
-    ],
-    description: 'Recorded sleigh bells and bell-tree — authentic reindeer harness jingle',
-    licensedSource: 'Philharmonia Orchestra (CC BY-SA 3.0) via oramics/sampled',
-  },
-  {
-    id: 'shaker',
-    name: 'Shaker',
-    category: 'christmas',
-    midiProgram: 82,
-    sampleSet: 'orchestral_shaker',
-    isPercussive: true,
-    gainTrim: 0.8,
-    drumMap: {
-      60: 'DRUMS/avl-drumkits-1.1/64-Maraca-1.wav',
-      63: 'DRUMS/avl-drumkits-1.1/64-Maraca-1.wav',
-      65: 'ORCHESTRA/percussion/samples/cabasa/cabasa__025_mezzo-forte_effect.mp3',
-      67: 'DRUMS/avl-drumkits-1.1/54-Tambourine-1.wav',
-      69: 'ORCHESTRA/percussion/samples/tambourine/tambourine__025_forte_hand.mp3',
-      71: 'ORCHESTRA/percussion/samples/triangle/triangle__long_piano_struck-singly.mp3',
-    },
-    drumCycle: [
-      'DRUMS/avl-drumkits-1.1/64-Maraca-1.wav',
-      'ORCHESTRA/percussion/samples/cabasa/cabasa__025_mezzo-forte_effect.mp3',
-      'DRUMS/avl-drumkits-1.1/54-Tambourine-1.wav',
-    ],
-    description: 'Recorded maraca, cabasa, tambourine and triangle — soft festive shaker',
-    licensedSource: 'AVL Drumkits 1.1 (CC BY-SA), Philharmonia Orchestra (CC BY-SA 3.0) via oramics/sampled',
-  },
-  {
-    id: 'christmas-strings',
-    name: 'Warm Strings',
-    category: 'christmas',
-    midiProgram: 48,
-    sampleSet: 'string_ensemble_1',
-    soundfontBank: 'FluidR3_GM',
-    maxMidi: 96,
-    gainTrim: 1.7,
-    description: 'Recorded warm string ensemble — cinematic Christmas bed',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
 ];
@@ -1060,22 +1015,6 @@ export const INSTRUMENT_STYLE_PRESETS: InstrumentStylePreset[] = [
     arrangerStyle: 'indian-classical',
     tempo: 88,
   },
-  {
-    id: 'christmas',
-    name: 'Christmas',
-    description: 'Christmas bells, sleigh bells, soft shaker, warm strings & gentle festive percussion',
-    instrumentId: 'christmas-bells',
-    arrangerStyle: 'christmas',
-    tempo: 96,
-  },
-  {
-    id: 'jingle-bells',
-    name: 'Jingle Bells',
-    description: 'Jingle Bells carol: bell melody, sleigh bells, shaker, warm strings & piano',
-    instrumentId: 'christmas-bells',
-    arrangerStyle: 'jingle-bells',
-    tempo: 108,
-  },
 ];
 
 export const ALL_INSTRUMENTS: InstrumentDef[] = [
@@ -1085,7 +1024,6 @@ export const ALL_INSTRUMENTS: InstrumentDef[] = [
   ...GUITAR_INSTRUMENTS,
   ...BASS_INSTRUMENTS,
   ...DRUM_INSTRUMENTS,
-  ...CHRISTMAS_INSTRUMENTS,
   ...OTHER_INSTRUMENTS,
 ];
 
@@ -1318,7 +1256,6 @@ export const INSTRUMENT_CATEGORIES: Array<{ id: InstrumentCategory; name: string
   { id: 'guitar', name: 'Guitar' },
   { id: 'bass', name: 'Bass' },
   { id: 'drums', name: 'Drums' },
-  { id: 'christmas', name: 'Christmas Bells' },
   { id: 'other', name: 'Synth, Brass & Choir' },
 ];
 

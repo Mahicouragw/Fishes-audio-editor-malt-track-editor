@@ -16,6 +16,7 @@ import { audioDataToAudioBuffer, decodeAudioFile, extractAudioFromVideo, validat
 import { decodeWav } from '../audio/wav';
 import { encodeWavBlob } from '../audio/wav';
 import { prepareClipData, effectivePitchSemis, harmonyClipFactor } from '../audio/mixdown';
+import { sliceAudio } from '../audio/dsp';
 import { runDspJob } from '../audio/dspRunner';
 import { useDsp } from '../audio/useDsp';
 import type { SeparationResult } from '../audio/separation';
@@ -552,26 +553,31 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     setError('');
     const source = project.tracks.find((t) => t.id === sourceId);
     if (!source || !source.clips.length) { setError('Source track has no audio'); return; }
+    // Derive the harmony from the clip the user actually selected on the source
+    // track (falling back to its first clip). Pitching the whole asset and
+    // dropping it at clips[0] shifted the layer off any other/trimmed clip.
+    const sourceClip = (project.selectedClipId
+      ? source.clips.find((c) => c.id === project.selectedClipId)
+      : undefined) ?? source.clips[0];
     try {
-      // Harmonise the real take: the selected clip, otherwise the longest one.
-      // Using clips[0] could harmonise a short reference clip instead of the
-      // vocal, and the layer would then be placed at the wrong position.
-      const selected = source.clips.find((c) => c.id === project.selectedClipId);
-      const sourceClip = selected ?? [...source.clips].sort((a, b) => b.duration - a.duration)[0];
       let data = await loadAudioData(sourceClip.assetId);
       if (vocalsOnly) {
         if (!source.vocal.vocalAssetId) throw new Error('No isolated vocals on the source track — run vocal separation first, or turn off “vocals only”');
         data = await loadAudioData(source.vocal.vocalAssetId);
       }
+      // Trimmed clips must keep their own source range: the harmony is processed
+      // audio only, it can never move the dry lead or the clip position.
+      const available = data.length / data.sampleRate;
+      if (sourceClip.sourceStart > 0 || sourceClip.duration < available - 1e-6) {
+        data = sliceAudio(
+          data,
+          sourceClip.sourceStart,
+          Math.min(available, sourceClip.sourceStart + sourceClip.duration),
+        );
+      }
       const outcome = await dsp.run({ kind: 'pitch', data, semitones });
       if (!outcome.data) throw new Error('Harmony rendering produced no audio');
-      // The dry take keeps its own start/source offset. Only the shifted layer
-      // is placed, and it is placed exactly on top of the source clip.
-      await store.addHarmony(sourceId, targetId, semitones, outcome.data, {
-        start: sourceClip.start,
-        sourceStart: sourceClip.sourceStart,
-        duration: Math.min(sourceClip.duration, outcome.data.length / outcome.data.sampleRate),
-      });
+      await store.addHarmony(sourceId, targetId, semitones, outcome.data, sourceClip.id);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -705,15 +711,16 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       const data = isVideo
         ? await extractAudioFromVideo(file, (p, m) => setPrep({ busy: true, progress: p, message: m }))
         : await decodeAudioFile(file, (p) => setPrep({ busy: true, progress: p, message: `Decoding ${file.name}` }));
+      const baseName = file.name.replace(/\.[^.]+$/, '') || file.name;
+      // Imported audio never takes a Voice number; the store keeps the filename
+      // and only appends a suffix if that name is already used.
+      const trackId = store.addTrack(baseName);
       if (isVideo) {
         await store.storeVideoOriginal(file).catch(() => undefined);
       }
-      // The new track is named after the file and is deliberately NOT selected:
-      // importing a karaoke file must not move the recording target, and it
-      // never consumes a Voice number.
-      const { trackId } = await store.importWithNewTrack(data, file.name);
-      const createdName = store.project.tracks.find((t) => t.id === trackId)?.name
-        ?? file.name.replace(/\.[^.]+$/, '');
+      await store.importAudioData(data, file.name, trackId, 0);
+      store.selectTrack(trackId);
+      const createdName = store.project.tracks.find((t) => t.id === trackId)?.name ?? baseName;
       store.announce(`Imported ${file.name} onto new track ${createdName}`);
     } catch (e) {
       setError((e as Error).message);
