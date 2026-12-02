@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-library/react';
 import { useEffect } from 'react';
 import { RecordPanel } from './RecordPanel';
 import { useProjectStore, type ProjectStore } from '../store/projectStore';
@@ -124,9 +124,16 @@ async function setup(options: SetupOptions) {
 
 const recordButton = () => screen.getByRole('button', { name: 'Record' });
 
-afterEach(() => {
+afterEach(async () => {
+  // Unmount through React Testing Library *before* the environment goes away.
+  // Wiping document.body by hand unmounted React outside act(), leaving its
+  // scheduler callback queued; it then ran after jsdom was torn down and threw
+  // 'ReferenceError: window is not defined', failing `npm test` in CI even
+  // though every assertion had passed.
+  cleanup();
+  // Let any continuation queued by the unmount settle while the DOM still exists.
+  await act(async () => { await Promise.resolve(); });
   vi.restoreAllMocks();
-  document.body.innerHTML = '';
 });
 
 describe('single silent Record button', () => {
