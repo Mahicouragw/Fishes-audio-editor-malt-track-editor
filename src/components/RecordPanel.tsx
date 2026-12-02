@@ -67,6 +67,19 @@ export function RecordPanel({
 
   const [measuredCaptureLatency, setMeasuredCaptureLatency] = useState<number | null>(null);
   const [latencyUnreported, setLatencyUnreported] = useState(false);
+
+  /**
+   * Recording is a long async pipeline (microphone permission, count-in, device
+   * latency measurement, save). If the panel unmounts part-way through — a tab
+   * change, a project switch, or the end of a test — every later setState would
+   * run against a torn-down React root. Guard them; do not assume the panel is
+   * still there when an await resolves.
+   */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const measuredLatencyRef = useRef<number | null>(null);
 
   /**
@@ -128,15 +141,22 @@ export function RecordPanel({
         onCountIn: (remaining) => setStatus(`Count-in ${remaining.toFixed(1)}s`),
       });
 
+      if (!mountedRef.current) { void recorder.stop().catch(() => undefined); return; }
+
       // Measure this device's real capture round trip (speaker -> air ->
       // microphone -> browser) before the recording window opens. This is what
       // moves the vocal onto the beat; a constant would not be the same on any
       // two phones. The click can never enter the take.
       try {
         measuredLatencyRef.current = await recorder.measureCaptureLatency(700);
-        setMeasuredCaptureLatency(measuredLatencyRef.current);
+        if (mountedRef.current) setMeasuredCaptureLatency(measuredLatencyRef.current);
       } catch {
         measuredLatencyRef.current = null;
+      }
+      if (!mountedRef.current) {
+        monitorRef.current?.stop();
+        void recorder.stop().catch(() => undefined);
+        return;
       }
 
       // Existing tracks play in the background, ducked to ~38% (user-adjustable)
@@ -193,6 +213,7 @@ export function RecordPanel({
     setStatus(save ? 'Saving take' : 'Discarding take');
     try {
       const result = await recorder.stop();
+      if (!mountedRef.current) return;
       setRecording(false);
       setPaused(false);
       setElapsed(0);
@@ -252,6 +273,7 @@ export function RecordPanel({
         // `silent`: the recording flow never announces, so a save cannot
         // interrupt a singer still wearing headphones.
         await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true, silent: true });
+        if (!mountedRef.current) return;
         setStatus('');
         setSavedNotice(
           `Saved ${formatTime(savedDuration)} at ${formatTime(at)}`
@@ -263,6 +285,7 @@ export function RecordPanel({
         setSavedNotice('Take discarded');
       }
     } catch (e) {
+      if (!mountedRef.current) return;
       setError((e as Error).message);
       setStatus('');
     } finally {
@@ -299,10 +322,17 @@ export function RecordPanel({
   };
 
   useEffect(() => () => {
+    // Synchronous teardown only: releasing timers, playback and capture never
+    // needs to touch React state, and firing promises from an unmount cleanup
+    // let their continuations run after the component (and its environment) was
+    // gone.
     if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    monitorRef.current?.stop();
     const recorder = recorderRef.current;
+    recorderRef.current = null;
     if (recorder) void recorder.stop().catch(() => undefined);
-    if (monitorRef.current) void monitorRef.current.dispose().catch(() => undefined);
+    void monitorRef.current?.dispose().catch(() => undefined);
   }, []);
 
   if (!PcmRecorder.supported) {
