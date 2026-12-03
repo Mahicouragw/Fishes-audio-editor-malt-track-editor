@@ -159,6 +159,14 @@ jobs:
         env:
           WSH_KS_PASS: wishes-audio-editor
 
+      - name: Gradle sanity check
+        working-directory: android
+        run: |
+          set -x
+          ./gradlew --version || true
+          echo "exit=$?"
+        continue-on-error: true
+
       - name: Kotlin unit tests
         working-directory: android
         run: |
@@ -207,6 +215,23 @@ jobs:
           path: /tmp/gradle-test.log
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Publish diagnostics on a branch
+        if: failure()
+        run: |
+          BRANCH="ci-logs/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --detach
+          mkdir -p ci-logs
+          cp /tmp/gradle-test.log ci-logs/ 2>/dev/null || true
+          cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
+          ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
+          git checkout -B "$BRANCH"
+          git add -f ci-logs
+          git commit -m "CI diagnostics for run ${GITHUB_RUN_ID}" || true
+          git push -f origin "$BRANCH" || true
+          echo "diagnostics branch: $BRANCH"
 
       - name: Keep the Gradle build log
         if: always()
