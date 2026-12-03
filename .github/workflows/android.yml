@@ -216,23 +216,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Publish diagnostics on a branch
-        if: failure()
-        run: |
-          BRANCH="ci-logs/${GITHUB_RUN_ID}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --detach
-          mkdir -p ci-logs
-          cp /tmp/gradle-test.log ci-logs/ 2>/dev/null || true
-          cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
-          ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
-          git checkout -B "$BRANCH"
-          git add -f ci-logs
-          git commit -m "CI diagnostics for run ${GITHUB_RUN_ID}" || true
-          git push -f origin "$BRANCH" || true
-          echo "diagnostics branch: $BRANCH"
-
       - name: Keep the Gradle build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -249,6 +232,7 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           set -o pipefail
+          : > /tmp/gradle-build.log
           ./gradlew :app:assembleRelease --no-daemon --console=plain > /tmp/gradle-build.log 2>&1
           status=$?
           tail -80 /tmp/gradle-build.log
@@ -348,3 +332,21 @@ jobs:
             git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
             git push
           fi
+
+      - name: Publish diagnostics on a branch
+        if: failure() || cancelled()
+        run: |
+          BRANCH="ci-logs/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --detach
+          mkdir -p ci-logs
+          cp /tmp/gradle-test.log ci-logs/ 2>/dev/null || true
+          cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
+          ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
+          git checkout -B "$BRANCH"
+          git add -f ci-logs
+          git commit -m "CI diagnostics for run ${GITHUB_RUN_ID}" || true
+          git push -f origin "$BRANCH" || true
+          echo "diagnostics branch: $BRANCH"
+
