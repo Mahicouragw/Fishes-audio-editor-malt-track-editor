@@ -73,11 +73,9 @@ object UpdateManager {
     fun initialise(context: Context) {
         // Registered at app start, before any activity exists, so the
         // "returned from Settings" case is caught even after a process death.
-        InstallResultReceiver.onReturnFromSettings = { resumed(
-            it,
-            { grant() },
-            { /* still not granted: the panel keeps its button ready */ },
-        ) }
+        InstallResultReceiver.onReturnFromSettings = { context ->
+            if (canInstallPackages(context)) awaitingInstallPermission = false
+        }
         deleteLeftoverApksAsync(context.applicationContext)
     }
 

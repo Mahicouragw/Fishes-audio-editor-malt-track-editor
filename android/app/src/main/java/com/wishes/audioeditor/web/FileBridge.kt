@@ -1,15 +1,12 @@
 package com.wishes.audioeditor.web
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.widget.Toast
 import androidx.webkit.WebViewAssetLoader
-import com.wishes.audioeditor.MainActivity
 import java.io.File
 import java.io.FileOutputStream
 
@@ -21,7 +18,7 @@ import java.io.FileOutputStream
  *  * `index.html` and its hashed assets are served from the APK itself over a
  *    real https origin (see [assetLoader]);
  *  * a `<a download>` on an export is intercepted and turned into a file in the
- *    app's own storage, offered to the user by the system share/SAF sheet.
+ *    app's own storage, offered to the user by the system share/save sheet.
  *
  * Without the second, the app's Export button would do nothing at all — the one
  * place where "everything should work" is most likely to break.
@@ -33,30 +30,10 @@ class FileBridge(private val activity: Activity, private val webView: WebView) {
         .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(activity))
         .build()
 
-    fun createChooserIntent(params: WebChromeClient.FileChooserParams?): Intent {
-        val contentTypes = params?.acceptTypes?.mapNotNull { toMimeType(it) }?.filter { it.isNotBlank() }
-        val intent = if (params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
-            Intent(Intent.ACTION_GET_CONTENT).apply { putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }
-        } else if (contentTypes.isNullOrEmpty()) {
-            Intent(Intent.ACTION_GET_CONTENT)
-        } else {
-            // ACTION_OPEN_DOCUMENT keeps the audio catalog, the video picker and
-            // the file browser out of the way when the app asks for audio.
-            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = if (contentTypes.size == 1) contentTypes.first() else "*/*"
-                if (contentTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, contentTypes.toTypedArray())
-            }
-        }
-        intent.addCategory(Intent.CATEGORY_OPENABLE)
-        intent.putExtra(Intent.EXTRA_LOCAL_ONLY, false)
-        return Intent.createChooser(intent, "Choose a file")
-    }
-
     /**
-     * Writes bytes handed over from JavaScript (exported WAV/MP3) into a cache
-     * file and starts the system save/share sheet. The file is deleted as soon
-     * as the user picks a destination, so nothing accumulates.
+     * Writes bytes handed over from JavaScript (an exported WAV/MP3) into a cache
+     * file and starts the system save/share sheet. The file is deleted after the
+     * receiving app has had time to read it, so nothing accumulates.
      */
     fun saveExport(base64: String, fileName: String, mimeType: String, onDone: (String) -> Unit) {
         val safeName = sanitiseFileName(fileName)
@@ -83,7 +60,6 @@ class FileBridge(private val activity: Activity, private val webView: WebView) {
                 }
                 activity.startActivity(Intent.createChooser(share, "Save or share $safeName"))
                 onDone("ok:$safeName")
-                // Give the receiving app time to read the URI, then clean up.
                 webView.postDelayed({ runCatching { target.delete() } }, 120_000)
             } catch (e: Exception) {
                 onDone("error:${e.message ?: "no app can save this file"}")
@@ -91,17 +67,42 @@ class FileBridge(private val activity: Activity, private val webView: WebView) {
         }
     }
 
-    private fun toMimeType(accept: String): String? {
-        val value = accept.trim()
-        if (value.isEmpty()) return null
-        return when {
-            value.contains('/') -> value
-            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(value.removePrefix("."))
-        }
-    }
-
     companion object {
         const val DOMAIN = "appassets.androidplatform.net"
+
+        /**
+         * Builds the picker the page asked for. Audio and video requests open the
+         * document picker with the right MIME types rather than dumping the user
+         * into a generic file browser.
+         */
+        fun createChooserIntent(params: WebChromeClient.FileChooserParams?): Intent {
+            val contentTypes = params?.acceptTypes
+                ?.mapNotNull { toMimeType(it) }
+                ?.filter { it.isNotBlank() }
+                ?.distinct()
+                .orEmpty()
+            val intent = when {
+                params != null && params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE ->
+                    Intent(Intent.ACTION_GET_CONTENT).apply { putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }
+                contentTypes.isEmpty() -> Intent(Intent.ACTION_GET_CONTENT)
+                else -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = if (contentTypes.size == 1) contentTypes.first() else "*/*"
+                    if (contentTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, contentTypes.toTypedArray())
+                }
+            }
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            return Intent.createChooser(intent, "Choose a file")
+        }
+
+        private fun toMimeType(accept: String): String? {
+            val value = accept.trim()
+            if (value.isEmpty()) return null
+            return if (value.contains('/')) {
+                value
+            } else {
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(value.removePrefix("."))
+            }
+        }
 
         fun sanitiseFileName(name: String): String {
             val base = name.substringAfterLast('/').substringAfterLast('\\')
