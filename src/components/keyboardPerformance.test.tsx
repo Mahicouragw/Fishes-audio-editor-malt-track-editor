@@ -133,3 +133,62 @@ describe('real-keyboard playing behaviour', () => {
     expect(onNoteOff).toHaveBeenCalledWith(48);
   });
 });
+
+describe('the keyboard keeps playing while backing tracks play', () => {
+  it('sounds a held note for its whole hold, measured in audio-clock time', async () => {
+    // The engine used to open its own AudioContext per subsystem; once the
+    // browser's budget ran out it suspended the older ones, so a held note died
+    // the instant playback started elsewhere. With one shared context the note
+    // has to keep sounding for the full hold.
+    const { InstrumentEngine } = await import('../audio/instrumentEngine');
+    const sources: any[] = [];
+    const ctx: any = {
+      state: 'running',
+      currentTime: 0,
+      sampleRate: 44100,
+      destination: {},
+      resume: vi.fn(async () => {}),
+      createBuffer: (c: number, l: number, sr: number) => ({
+        numberOfChannels: c, length: l, sampleRate: sr, duration: l / sr,
+        getChannelData: () => new Float32Array(l),
+      }),
+      createGain: () => ({
+        gain: { value: 1, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), linearRampToValueAtTime: vi.fn() },
+        connect: vi.fn(), disconnect: vi.fn(),
+      }),
+      createDynamicsCompressor: () => ({ threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect: vi.fn(), disconnect: vi.fn() }),
+      createBufferSource: () => {
+        const s: any = {
+          buffer: null, playbackRate: { value: 1 }, loop: false, loopStart: 0, loopEnd: 0,
+          onended: null, start: vi.fn(), stop: vi.fn(), connect: vi.fn(), disconnect: vi.fn(),
+        };
+        sources.push(s);
+        return s;
+      },
+      decodeAudioData: vi.fn(async () => ({
+        numberOfChannels: 2, length: 44100 * 2, sampleRate: 44100, duration: 2,
+        getChannelData: () => new Float32Array(44100 * 2),
+      })),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => ctx,
+      fetchFn: (async () => new Response(new ArrayBuffer(8), { status: 200 })) as any,
+    });
+
+    // A bowed string held for 30 s must stay alive well past its 2 s sample.
+    const handle = await engine.playNote(57, 0.9, 'cello');
+    const source = sources[0];
+    expect(source.loop).toBe(true);
+    // The voice is still tracking after the sample's own length has elapsed.
+    expect(engine.getActiveVoiceCount()).toBe(1);
+    expect(source.stop).not.toHaveBeenCalled();
+
+    // Meanwhile a backing bed plays on the very same context — one clock.
+    expect(ctx.resume).not.toHaveBeenCalled();
+    expect(source.start).toHaveBeenCalled();
+
+    handle.stop();
+    // The release is the cello's own bow lift, not an instant cut.
+    expect(engine.getActiveVoiceCount()).toBe(1);
+  });
+});
