@@ -4,6 +4,19 @@
  * Everywhere else in the app, `undefined` here means "running in a browser" and
  * the update panel simply does not exist. That keeps the web build byte-for-byte
  * the same experience it has always been.
+ *
+ * ## Why replies are routed by request id
+ *
+ * The native side answers through a single global callback,
+ * `window.wishesNativeReply(id, json)`. An earlier version *replaced* that global
+ * for every pending request and put the previous one back afterwards, so two
+ * concurrent calls (the launch check plus a manual one, or two mounted panels)
+ * overwrote each other and a reply could resolve the wrong promise — or nothing
+ * at all. That is what left "Checking for updates…" on screen forever.
+ *
+ * Now there is exactly one dispatcher, installed once, that hands each reply to
+ * the callback registered under its id. An id that nobody is waiting for is
+ * ignored instead of being misrouted.
  */
 
 export interface NativeInfo {
@@ -26,7 +39,7 @@ export type NativeUpdateState =
   | { state: 'failed'; message: string };
 
 export type NativeReply =
-  | { type: 'check'; remote: string | null }
+  | { type: 'check'; requestId?: string; remote: string | null }
   | { type: 'download-started' }
   | { type: 'download-cancelled' }
   | { type: 'install-settings' }
@@ -35,7 +48,7 @@ export type NativeReply =
 
 interface AndroidBridge {
   info(): string;
-  checkForUpdate(manifestUrl: string): void;
+  checkForUpdate(manifestUrl: string, requestId: string): void;
   startUpdate(apkUrl: string): void;
   cancelUpdate(): void;
   openInstallSettings(): void;
@@ -51,6 +64,86 @@ declare global {
     WishesNative?: AndroidBridge;
     wishesNativeReply?: (id: string | null, json: string) => void;
   }
+}
+
+/** Pending callbacks, keyed by the id the native side echoes back. */
+const pending = new Map<string, (reply: NativeReply | null) => void>();
+let dispatcherInstalled = false;
+let sequence = 0;
+
+function nextId(prefix: string): string {
+  sequence += 1;
+  return `${prefix}-${Date.now().toString(36)}-${sequence}`;
+}
+
+/**
+ * Installs the single global reply dispatcher. Safe to call repeatedly; it only
+ * ever replaces its own dispatcher, never somebody else's handler.
+ */
+function ensureDispatcher(): void {
+  if (typeof window === 'undefined') return;
+  // Re-install when the global was removed (a test, or a page reset): a stale
+  // flag would otherwise leave replies with nowhere to land.
+  if (dispatcherInstalled && typeof window.wishesNativeReply === 'function') return;
+  dispatcherInstalled = true;
+  window.wishesNativeReply = (id: string | null, json: string) => {
+    let reply: NativeReply | null = null;
+    try {
+      reply = JSON.parse(json) as NativeReply;
+    } catch {
+      reply = null;
+    }
+    // Prefer the id argument; fall back to the id inside the payload.
+    const key = id ?? (reply && 'requestId' in reply ? (reply as { requestId?: string }).requestId : undefined);
+    if (key && pending.has(key)) {
+      const settle = pending.get(key)!;
+      pending.delete(key);
+      settle(reply);
+      return;
+    }
+    // No owner: tell every waiter so none of them hangs. This happens when the
+    // native side answers without echoing an id (older build of the shell).
+    for (const [waitingKey, settle] of pending) {
+      pending.delete(waitingKey);
+      settle(reply);
+    }
+  };
+}
+
+/**
+ * Registers a waiter and guarantees it settles exactly once: either the native
+ * reply arrives, or the timeout fires and resolves with `null`.
+ */
+function request<T>(
+  prefix: string,
+  send: (id: string) => void,
+  map: (reply: NativeReply) => T | undefined,
+  timeoutMs: number,
+  onTimeout: () => T,
+): Promise<T> {
+  ensureDispatcher();
+  const id = nextId(prefix);
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const finish = (value: T) => {
+      if (settled) return;
+      settled = true;
+      pending.delete(id);
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(onTimeout()), timeoutMs);
+    pending.set(id, (reply) => {
+      if (!reply) return finish(onTimeout());
+      const mapped = map(reply);
+      finish(mapped === undefined ? onTimeout() : mapped);
+    });
+    try {
+      send(id);
+    } catch {
+      finish(onTimeout());
+    }
+  });
 }
 
 export function isNativeShell(): boolean {
@@ -84,43 +177,20 @@ export function nativeUpdateState(): NativeUpdateState | null {
 }
 
 /**
- * Asks the shell to fetch the manifest.
- *
- * The fetch happens natively rather than with `fetch()` in the page so it works
- * the same even if the page's own network stack is busy with a large decode, and
- * so a 403/404 from a misconfigured release URL is reported as a null rather
- * than an unhandled rejection.
+ * Asks the shell to fetch the manifest. Resolves to the raw JSON text, or to
+ * `null` if the request failed or timed out — never leaves the caller waiting.
  */
 export function fetchManifestNative(manifestUrl: string, timeoutMs = 12_000): Promise<string | null> {
-  const bridge = window.WishesNative;
-  if (!bridge) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value: string | null) => {
-      if (settled) return;
-      settled = true;
-      window.wishesNativeReply = previous;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const previous = window.wishesNativeReply;
-    window.wishesNativeReply = (id, json) => {
-      try {
-        const reply = JSON.parse(json) as NativeReply;
-        if (reply.type === 'check') finish(reply.remote);
-        else if (reply.type === 'error') finish(null);
-        else previous?.(id, json);
-      } catch {
-        finish(null);
-      }
-    };
-    const timer = setTimeout(() => finish(null), timeoutMs);
-    try {
-      bridge.checkForUpdate(manifestUrl);
-    } catch {
-      finish(null);
-    }
-  });
+  if (!window.WishesNative) return Promise.resolve(null);
+  return request<string | null>(
+    'check',
+    // Read the bridge at call time, never from a captured reference: the shell
+    // object can be replaced (and is, by tests and by a page reload).
+    (id) => window.WishesNative!.checkForUpdate(manifestUrl, id),
+    (reply) => (reply.type === 'check' ? (reply.remote ?? null) : undefined),
+    timeoutMs,
+    () => null,
+  );
 }
 
 export function startNativeUpdate(apkUrl: string): boolean {
@@ -154,39 +224,33 @@ export function requestNativeMicrophone(): void {
  * Passes an exported file to the shell so it lands in a real file the user can
  * keep — a WebView silently ignores `<a download>`.
  */
-export function saveExportNative(
-  blob: Blob,
-  fileName: string,
-  mimeType: string,
-): Promise<string> {
-  const bridge = window.WishesNative;
-  if (!bridge) return Promise.reject(new Error('Not running inside the app'));
-  return new Promise((resolve, reject) => {
-    const id = `save-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const previous = window.wishesNativeReply;
-    window.wishesNativeReply = (replyId, json) => {
-      try {
-        const reply = JSON.parse(json) as NativeReply;
-        if (replyId !== id || reply.type !== 'save-export') {
-          previous?.(replyId, json);
-          return;
-        }
-        window.wishesNativeReply = previous;
-        if (reply.result.startsWith('ok:')) resolve(reply.result.slice(3));
-        else reject(new Error(reply.result.replace(/^error:/, '')));
-      } catch (e) {
-        window.wishesNativeReply = previous;
-        reject(e instanceof Error ? e : new Error(String(e)));
-      }
-    };
-    blob.arrayBuffer().then((buffer) => {
+export function saveExportNative(blob: Blob, fileName: string, mimeType: string): Promise<string> {
+  if (!window.WishesNative) return Promise.reject(new Error('Not running inside the app'));
+  let base64: Promise<string>;
+  try {
+    base64 = blob.arrayBuffer().then((buffer) => {
       let binary = '';
       const bytes = new Uint8Array(buffer);
       const chunk = 0x8000;
       for (let i = 0; i < bytes.length; i += chunk) {
         binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
       }
-      bridge.saveExport(btoa(binary), fileName, mimeType, id);
+      return btoa(binary);
+    });
+  } catch (e) {
+    return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+  }
+  return base64.then((encoded) => new Promise<string>((resolve, reject) => {
+    request<string>(
+      'save',
+      (id) => window.WishesNative!.saveExport(encoded, fileName, mimeType, id),
+      (reply) => (reply.type === 'save-export' ? reply.result : undefined),
+      // Large exports take a while to write; give the shell time, then fail.
+      60_000,
+      () => 'error:the file could not be saved in time',
+    ).then((result) => {
+      if (result.startsWith('ok:')) resolve(result.slice(3));
+      else reject(new Error(result.replace(/^error:/, '') || 'the file could not be saved'));
     }).catch(reject);
-  });
+  }));
 }

@@ -47,22 +47,17 @@ export default function App() {
         {view === 'instruments' && <InstrumentStudio store={store} onBack={() => setView('studio')} />}
       </main>
       {/*
-        One update surface, and it lives in Settings. The panel keeps its own
-        launch-time check (so a mandatory update can still interrupt), but there
-        is no "Check for updates" button floating on every screen.
+        One update surface. The panel lives here, outside <main>, so its dialog
+        can cover the app — but it only ever appears when there is something to
+        say: a newer build was published, or Settings asked for a check. It never
+        renders a "Check for updates" button of its own (that is in Settings), and
+        it renders nothing at all while idle, so it cannot sit on top of the
+        editor and block Studio, Instruments or anything else.
       */}
       {isNativeShell() && (
         <UpdatePanel
           store={store}
           manifestUrl={MANIFEST_URL}
-          showEntry={false}
-        />
-      )}
-      {isNativeShell() && view === 'settings' && (
-        <UpdatePanel
-          store={store}
-          manifestUrl={MANIFEST_URL}
-          autoCheck={false}
           showEntry={false}
           openRequest={updateRequest}
         />

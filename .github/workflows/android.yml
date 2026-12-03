@@ -338,7 +338,7 @@ jobs:
             --name "${{ steps.version.outputs.name }}" \
             --code "${{ steps.version.outputs.code }}" \
             --apk "${{ steps.apk.outputs.file }}" \
-            --changelog "${{ inputs.changelog || 'Bug fixes, faster performance, and improvements.' }}"
+            --changelog "${{ inputs.changelog || '- Check for updates now always finishes, even on a slow connection\n- The update panel can always be closed, so the editor is never blocked\n- Same signing key as before: updates install in place' }}"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -69,6 +69,14 @@ export function UpdatePanel({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<Element | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /**
+   * Incremented for every check. Only the newest one may write the phase, so a
+   * slow reply from an old request can never replace a newer result — the other
+   * half of the "stuck on checking" bug.
+   */
+  const checkSeq = useRef(0);
+  /** Set while a check is running, so the UI can offer Cancel. */
+  const [checking, setChecking] = useState(false);
 
   const native = isNativeShell();
 
@@ -80,8 +88,18 @@ export function UpdatePanel({
     if (!native) return;
     const info = nativeInfo();
     if (!info) return;
+    const seq = ++checkSeq.current;
+    setChecking(true);
     setPhase({ kind: 'checking' });
-    const text = await fetchManifestNative(manifestUrl);
+    let text: string | null = null;
+    try {
+      text = await fetchManifestNative(manifestUrl);
+    } catch {
+      text = null;
+    }
+    // A newer check started while this one was in flight; its answer wins.
+    if (seq !== checkSeq.current) return;
+    setChecking(false);
     const outcome: CheckOutcome = checkManifest(text, info.versionCode);
     if (outcome.status === 'available') {
       setPhase({ kind: 'available', manifest: outcome.manifest });
@@ -102,10 +120,14 @@ export function UpdatePanel({
       setPhase({ kind: 'invalid', reason: outcome.reason });
       if (manual) store.announce(outcome.reason);
     }
+    // Belt and braces: if any branch above threw, the spinner must still stop.
+    setChecking(false);
   }, [dismissedCode, manifestUrl, native, store]);
 
   // Automatic check on launch, once, and only inside the app.
   useEffect(() => {
+    // Runs once per mount in the single always-mounted panel. `autoCheck` is
+    // false only for a panel a parent opens by itself.
     if (!native || !autoCheck) return;
     const timer = setTimeout(() => { void runCheck(false); }, 1500);
     return () => clearTimeout(timer);
@@ -128,13 +150,24 @@ export function UpdatePanel({
   useEffect(() => {
     if (!open) return;
     const node = dialogRef.current;
-    const first = node?.querySelector<HTMLElement>('button, [href], input, [tabindex]:not([tabindex="-1"])');
+    // Focus the Cancel/Close control first: if the check hangs, the very first
+    // thing the user reaches with a screen reader or Tab is the way out.
+    const first = node?.querySelector<HTMLElement>('[data-exit], button, [href], input');
     first?.focus();
     const previous = triggerRef.current as HTMLElement | null;
     return () => {
       previous?.focus?.();
     };
   }, [open]);
+
+  /** Abandons an in-flight check so the panel is never stuck on a spinner. */
+  const cancelCheck = useCallback(() => {
+    checkSeq.current += 1;
+    setChecking(false);
+    setPhase({ kind: 'idle' });
+    setOpen(false);
+    store.announce('Update check cancelled');
+  }, [store]);
 
   const close = useCallback(() => {
     const force = phase.kind === 'available' || phase.kind === 'permission'
@@ -236,7 +269,14 @@ export function UpdatePanel({
       )}
 
       {open && (
-        <div className="dialog-backdrop" role="presentation">
+        <div
+          className="dialog-backdrop"
+          role="presentation"
+          // Clicking the dimmed area closes the panel. Previously the backdrop
+          // swallowed taps and the only exits were inside the dialog, so a stuck
+          // check made the whole editor unreachable.
+          onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
+        >
           <div
             ref={dialogRef}
             className="dialog update-dialog"
@@ -246,14 +286,22 @@ export function UpdatePanel({
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.stopPropagation();
-                close();
+                if (checking) cancelCheck();
+                else close();
               }
             }}
           >
             <h2>{heading}</h2>
 
             {(phase.kind === 'idle' || phase.kind === 'checking') && (
-              <p className="hint" role="status">Checking for updates…</p>
+              <>
+                <p className="hint" role="status">Checking for updates…</p>
+                <div className="row">
+                  <button type="button" className="btn" data-exit aria-label="Cancel update check" onClick={cancelCheck}>
+                    Cancel
+                  </button>
+                </div>
+              </>
             )}
 
             {phase.kind === 'up-to-date' && (
