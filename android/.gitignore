@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+app/src/main/assets/**
+!app/src/main/assets/.gitkeep

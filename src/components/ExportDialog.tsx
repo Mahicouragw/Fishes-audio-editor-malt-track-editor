@@ -9,6 +9,7 @@ import { encodeWavBlob } from '../audio/wav';
 import { encodeMp3Blob, encodeAacBlob, aacEncoderAvailable, aacUnavailableReason } from '../audio/encoders';
 import { formatTime } from '../types';
 import { AccessibleProgress } from './AccessibleProgress';
+import { isNativeShell, saveExportNative } from '../updates/nativeBridge';
 
 interface ExportFile {
   name: string;
@@ -35,6 +36,7 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [files, setFiles] = useState<ExportFile[]>([]);
+  const [saved, setSaved] = useState<Set<string>>(new Set());
   const controllerRef = useRef<AbortController | null>(null);
 
   const aacAvailable = aacEncoderAvailable();
@@ -189,6 +191,25 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
     return out;
   };
 
+  /**
+   * Inside the Android shell a `<a download>` is silently ignored, so an exported
+   * mix has to be handed to the shell explicitly: it writes the bytes to the
+   * app's private cache and opens the system save sheet.
+   */
+  const saveToDevice = async (file: ExportFile) => {
+    try {
+      const mime = file.name.toLowerCase().endsWith('.wav') ? 'audio/wav'
+        : file.name.toLowerCase().endsWith('.mp3') ? 'audio/mpeg'
+        : file.name.toLowerCase().endsWith('.m4a') ? 'audio/mp4'
+        : 'application/octet-stream';
+      await saveExportNative(file.blob, file.name, mime);
+      setSaved((current) => new Set(current).add(file.name));
+      store.announce(`${file.name} ready to save`);
+    } catch (e) {
+      setError((e as Error).message || 'The file could not be saved');
+    }
+  };
+
   const handleExport = async () => {
     if (!filename.trim()) { setError('Enter a filename'); return; }
     setError('');
@@ -316,7 +337,18 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
               {files.map((file) => (
                 <li key={file.name} className="merge-item">
                   <span>{file.name} · {(file.blob.size / 1024).toFixed(1)} KB</span>
-                  <a className="btn btn-primary btn-xs" href={urlsRef.current.get(file.name)} download={file.name} aria-label={`Download ${file.name}`}>Download</a>
+                  {isNativeShell() ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      aria-label={`Download ${file.name}`}
+                      onClick={() => { void saveToDevice(file); }}
+                    >
+                      {saved.has(file.name) ? 'Saved' : 'Download'}
+                    </button>
+                  ) : (
+                    <a className="btn btn-primary btn-xs" href={urlsRef.current.get(file.name)} download={file.name} aria-label={`Download ${file.name}`}>Download</a>
+                  )}
                 </li>
               ))}
             </ul>

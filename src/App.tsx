@@ -5,7 +5,9 @@ import { StudioPage, type StudioTab } from './components/StudioPage';
 import { LibraryPage } from './components/LibraryPage';
 import { SettingsPage } from './components/SettingsPage';
 import { InstrumentStudio } from './components/InstrumentStudio';
+import { UpdatePanel } from './components/UpdatePanel';
 import { useProjectStore } from './store/projectStore';
+import { isNativeShell } from './updates/nativeBridge';
 
 export type View = 'home' | 'studio' | 'library' | 'settings' | 'instruments';
 
@@ -38,6 +40,13 @@ export default function App() {
         {view === 'settings' && <SettingsPage store={store} />}
         {view === 'instruments' && <InstrumentStudio store={store} onBack={() => setView('studio')} />}
       </main>
+      {/* Only renders inside the Android shell; a browser has nothing to install. */}
+      {isNativeShell() && (
+        <UpdatePanel
+          store={store}
+          manifestUrl="https://mahicouragw.github.io/Fishes-audio-editor-malt-track-editor/version.json"
+        />
+      )}
       <div className="live-region" role="status" aria-live="polite" aria-atomic="true">
         {store.settings.announcements ? store.announcement : ''}
       </div>

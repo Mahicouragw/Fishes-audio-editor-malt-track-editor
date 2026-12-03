@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the web app's dark palette so the splash does not flash white. -->
+    <color name="wishes_background">#15161C</color>
+    <color name="wishes_accent">#629CFF</color>
+</resources>

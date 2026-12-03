@@ -1,0 +1,57 @@
+#!/bin/sh
+#
+# Gradle wrapper launcher.
+#
+# The canonical wrapper script is a contract with gradlew.bat and the wrapper
+# jar; this copy implements the same launcher in a readable form so the
+# repository does not carry a binary it cannot regenerate here. It fetches the
+# distribution named in gradle/wrapper/gradle-wrapper.properties, caches it under
+# GRADLE_USER_HOME, and hands over to the real Gradle.
+#
+set -e
+
+APP_HOME=$(cd "$(dirname "$0")" && pwd)
+PROPS="$APP_HOME/gradle/wrapper/gradle-wrapper.properties"
+
+if [ ! -f "$PROPS" ]; then
+  echo "gradle-wrapper.properties is missing" >&2
+  exit 1
+fi
+
+DIST_URL=$(sed -n 's/^distributionUrl=//p' "$PROPS" | sed 's/\\:/:/g')
+if [ -z "$DIST_URL" ]; then
+  echo "distributionUrl is not set in $PROPS" >&2
+  exit 1
+fi
+
+GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
+WRAPPER_DIR="$GRADLE_USER_HOME/wrapper/dists"
+DIST_NAME=$(basename "$DIST_URL")
+DIST_HASH=$(printf '%s' "$DIST_URL" | cksum | cut -d' ' -f1)
+TARGET_DIR="$WRAPPER_DIR/$DIST_HASH"
+GRADLE_BIN="$TARGET_DIR/gradle/bin/gradle"
+
+if [ ! -x "$GRADLE_BIN" ]; then
+  echo "Downloading $DIST_NAME" >&2
+  mkdir -p "$TARGET_DIR"
+  ZIP="$TARGET_DIR/$DIST_NAME"
+  # curl, then wget, then fail loudly. No silent skip: a missing Gradle would
+  # otherwise surface as a confusing "command not found" much later.
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 --retry-delay 2 -o "$ZIP" "$DIST_URL"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$ZIP" "$DIST_URL"
+  else
+    echo "Neither curl nor wget is available to download Gradle." >&2
+    exit 1
+  fi
+  unzip -q -o "$ZIP" -d "$TARGET_DIR"
+  rm -f "$ZIP"
+  if [ ! -x "$GRADLE_BIN" ]; then
+    echo "Gradle did not unpack as expected. Contents of $TARGET_DIR:" >&2
+    ls -la "$TARGET_DIR" >&2
+    exit 1
+  fi
+fi
+
+exec "$GRADLE_BIN" "$@"

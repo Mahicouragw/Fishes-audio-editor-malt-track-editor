@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Projects, recordings and user styles live in IndexedDB, which the
+         WebView stores under its own data directory. That is backed up so a new
+         phone keeps the user's work. The downloaded update APK is a cache
+         artefact and must never be backed up or restored. -->
+    <include domain="database" path="." />
+    <exclude domain="file" path="app_webview/Default/Service Worker/CacheStorage" />
+</full-backup-content>

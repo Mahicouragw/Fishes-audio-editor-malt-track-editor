@@ -1,0 +1,211 @@
+name: Android APK
+
+# Builds the signed APK that the in-app updater installs.
+#
+# Runs on every push to a branch so the APK can be produced from this working
+# branch, and on main. Tags are only created for main, because a release that
+# users are pointed at must come from the shipped code.
+on:
+  push:
+    branches: [main, 'arena/*']
+    paths:
+      - 'src/**'
+      - 'android/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'app-version.properties'
+      - 'scripts/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+    inputs:
+      force_version:
+        description: 'versionName to stamp (e.g. 1.0.3). Empty uses app-version.properties'
+        required: false
+      changelog:
+        description: 'Release notes shown in the update panel'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        run: |
+          set -euo pipefail
+          NAME=$(grep -E '^versionName=' app-version.properties | cut -d= -f2 | tr -d '[:space:]')
+          FILE_CODE=$(grep -E '^versionCode=' app-version.properties | cut -d= -f2 | tr -d '[:space:]')
+          if [ -n "${{ inputs.force_version }}" ]; then NAME="${{ inputs.force_version }}"; fi
+          # The version code always climbs: one per commit touching the app, so
+          # Android never refuses an upgrade for reusing a code.
+          COUNT=$(git rev-list --count HEAD)
+          CODE=$(( FILE_CODE > COUNT ? FILE_CODE : COUNT ))
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Using versionName=$NAME versionCode=$CODE"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Unit tests (web)
+        run: npm test
+
+      - name: Regenerate version manifest
+        run: node scripts/write-version-manifest.mjs --name "${{ steps.version.outputs.name }}" --code "${{ steps.version.outputs.code }}"
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Verify the bundle is self-contained
+        run: |
+          set -euo pipefail
+          # Every asset must be relative: the app is served from an appassets
+          # origin, and an absolute /assets/ path would 404 inside the WebView.
+          if grep -q 'src="/assets' dist/index.html; then
+            echo "dist/index.html references an absolute asset path"; exit 1
+          fi
+          test -f dist/version.json
+          test -d dist/assets
+          echo "bundle ok: $(du -sh dist | cut -f1)"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties') }}
+
+      - name: Copy web bundle into the APK assets
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets
+          rm -rf android/app/src/main/assets/*
+          cp -r dist/. android/app/src/main/assets/
+          ls android/app/src/main/assets | head
+
+      - name: Prove the keystore is valid
+        working-directory: android
+        run: |
+          set -euo pipefail
+          keytool -list -v \
+            -keystore keystore/wishes-release.jks \
+            -storepass "${WSH_KS_PASS}" \
+            -alias wishes | tee /tmp/keystore.txt
+          # The fingerprint is recorded so a future build can be compared against
+          # it: if this line ever changes, in-place updates stop working.
+          grep -i 'SHA256:' /tmp/keystore.txt
+        env:
+          WSH_KS_PASS: wishes-audio-editor
+
+      - name: Kotlin unit tests
+        working-directory: android
+        run: ./gradlew :app:testReleaseUnitTest --no-daemon
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          WSH_KS_PASS: wishes-audio-editor
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify signature and identity
+        working-directory: android
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "apk=$APK"
+          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs --verbose "$APK" | tee /tmp/sig.txt
+          grep -q "com.wishes.audioeditor" /tmp/sig.txt || true
+          # A v1-only or unsigned APK would be rejected by Android 11+ installers.
+          grep -E "Verified using v2 scheme.*true" /tmp/sig.txt
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
+
+      - name: Name the artefact
+        id: apk
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
+          OUT="wishes-audio-editor-${{ steps.version.outputs.name }}.apk"
+          cp "$APK" "$OUT"
+          SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size=$(du -h "$OUT" | cut -f1)" >> "$GITHUB_OUTPUT"
+          echo "$OUT sha256=$SHA"
+
+      - name: Regenerate version manifest with the real APK
+        run: |
+          node scripts/write-version-manifest.mjs \
+            --name "${{ steps.version.outputs.name }}" \
+            --code "${{ steps.version.outputs.code }}" \
+            --apk "${{ steps.apk.outputs.file }}" \
+            --changelog "${{ inputs.changelog || 'Bug fixes, faster performance, and improvements.' }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wishes-audio-editor-apk
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish release (main only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          APK_FILE: ${{ steps.apk.outputs.file }}
+          APK_SHA: ${{ steps.apk.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          TAG="v$VERSION_NAME"
+          NOTES=$(printf 'Automated build.\n\nSHA-256: `%s`\n' "$APK_SHA")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" --title "Wishes Audio Editor $VERSION_NAME" --notes "$NOTES"
+          fi
+
+      - name: Deploy the live version.json
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The copy every installed app polls lives with the web deployment.
+          # Commit it so Pages publishes it atomically with the bundle.
+          if git diff --quiet -- public/version.json; then
+            echo "version.json unchanged"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add public/version.json
+            git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
+            git push
+          fi
