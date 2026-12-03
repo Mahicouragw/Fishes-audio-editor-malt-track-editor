@@ -341,20 +341,53 @@ object UpdateManager {
         val sha256: String?,
     )
 
+    /**
+     * Android's `org.json` is a stub on the JVM (it throws "not mocked" under a
+     * plain unit test), so this reads the JSON into transport-safe `String?`
+     * fields and hands the rules to [manifestFrom]. That keeps the interesting
+     * part — which manifests are acceptable — testable on the JVM.
+     */
     fun parseManifest(json: String): Manifest {
         val obj = JSONObject(json)
-        val code = obj.optInt("version_code", -1)
-        val url = obj.optString("apk_url", "")
-        require(code > 0) { "version.json has no usable version_code" }
-        require(url.startsWith("https://")) { "version.json apk_url must be an https URL" }
-        return Manifest(
-            versionName = obj.optString("version_name", code.toString()),
-            versionCode = code,
-            title = obj.optString("title", "Update to the latest version"),
-            changelog = obj.optString("changelog", ""),
-            apkUrl = url,
+        return manifestFrom(
+            versionCode = if (obj.has("version_code")) obj.optInt("version_code", -1) else null,
+            versionName = obj.optString("version_name").ifBlank { null },
+            title = obj.optString("title").ifBlank { null },
+            changelog = obj.optString("changelog").ifBlank { null },
+            apkUrl = obj.optString("apk_url").ifBlank { null },
             forceUpdate = obj.optBoolean("force_update", false),
             sha256 = obj.optString("sha256").ifBlank { null },
+        )
+    }
+
+    /**
+     * The rules, independent of any JSON library.
+     *
+     * A manifest must name a positive version code and an https download:
+     * anything else would either make every launch pop a panel that can never be
+     * satisfied, or fetch executable code over plain http.
+     */
+    fun manifestFrom(
+        versionCode: Int?,
+        versionName: String?,
+        title: String?,
+        changelog: String?,
+        apkUrl: String?,
+        forceUpdate: Boolean,
+        sha256: String?,
+    ): Manifest {
+        requireNotNull(versionCode) { "version.json has no usable version_code" }
+        require(versionCode > 0) { "version.json has no usable version_code" }
+        requireNotNull(apkUrl) { "version.json has no apk_url" }
+        require(apkUrl.startsWith("https://")) { "version.json apk_url must be an https URL" }
+        return Manifest(
+            versionName = versionName ?: versionCode.toString(),
+            versionCode = versionCode,
+            title = title ?: "Update to the latest version",
+            changelog = changelog ?: "",
+            apkUrl = apkUrl,
+            forceUpdate = forceUpdate,
+            sha256 = sha256,
         )
     }
 }

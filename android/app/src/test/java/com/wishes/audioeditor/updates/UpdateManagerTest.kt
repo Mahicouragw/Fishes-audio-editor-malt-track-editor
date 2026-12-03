@@ -2,7 +2,6 @@ package com.wishes.audioeditor.updates
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -60,30 +59,34 @@ class UpdateManagerTest {
         assertEquals(1, dir.listFiles()!!.count { it.name.endsWith(".apk") })
     }
 
+    private fun manifest(
+        versionCode: Int? = 3,
+        versionName: String? = "1.0.2",
+        apkUrl: String? = "https://github.com/u/r/releases/download/v1.0.2/app-release.apk",
+        forceUpdate: Boolean = false,
+    ) = UpdateManager.manifestFrom(
+        versionCode = versionCode,
+        versionName = versionName,
+        title = "Update to the latest version",
+        changelog = "Bug fixes",
+        apkUrl = apkUrl,
+        forceUpdate = forceUpdate,
+        sha256 = null,
+    )
+
     @Test
-    fun `manifest parsing accepts the documented shape`() {
-        val json = """
-            {
-              "version_name": "1.0.2",
-              "version_code": 3,
-              "title": "Update to the latest version",
-              "changelog": "Bug fixes, faster performance, and improvements.",
-              "apk_url": "https://github.com/u/r/releases/download/v1.0.2/app-release.apk",
-              "force_update": false
-            }
-        """.trimIndent()
-        val manifest = UpdateManager.parseManifest(json)
-        assertEquals(3, manifest.versionCode)
-        assertEquals("1.0.2", manifest.versionName)
-        assertFalse(manifest.forceUpdate)
-        assertNotNull(manifest.apkUrl)
+    fun `manifest accepts the documented shape`() {
+        val parsed = manifest()
+        assertEquals(3, parsed.versionCode)
+        assertEquals("1.0.2", parsed.versionName)
+        assertFalse(parsed.forceUpdate)
+        assertEquals("https://github.com/u/r/releases/download/v1.0.2/app-release.apk", parsed.apkUrl)
     }
 
     @Test
-    fun `manifest parsing rejects an insecure or missing url`() {
-        val http = """{"version_code":2,"apk_url":"http://example.com/a.apk"}"""
+    fun `manifest rejects an insecure download`() {
         try {
-            UpdateManager.parseManifest(http)
+            manifest(apkUrl = "http://example.com/a.apk")
             fail("plain http must be refused: an update is executable code")
         } catch (expected: IllegalArgumentException) {
             assertTrue(expected.message!!.contains("https"))
@@ -91,21 +94,35 @@ class UpdateManagerTest {
     }
 
     @Test
-    fun `manifest parsing rejects a useless version code`() {
+    fun `manifest rejects a missing download url`() {
         try {
-            UpdateManager.parseManifest("""{"apk_url":"https://example.com/a.apk"}""")
-            fail("a manifest with no version code must not offer an update")
+            manifest(apkUrl = null)
+            fail("an update with nowhere to download from must not be offered")
         } catch (expected: IllegalArgumentException) {
             // expected
         }
     }
 
     @Test
-    fun `force update defaults to false`() {
-        val manifest = UpdateManager.parseManifest(
-            """{"version_code":4,"apk_url":"https://example.com/a.apk"}""",
-        )
-        assertFalse(manifest.forceUpdate)
+    fun `manifest rejects a useless version code`() {
+        try {
+            manifest(versionCode = null)
+            fail("a manifest with no version code must not offer an update")
+        } catch (expected: IllegalArgumentException) {
+            // expected
+        }
+        try {
+            manifest(versionCode = 0)
+            fail("version code zero is not an offer")
+        } catch (expected: IllegalArgumentException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun `force update defaults to false and is carried through`() {
+        assertFalse(manifest(forceUpdate = false).forceUpdate)
+        assertTrue(manifest(forceUpdate = true).forceUpdate)
     }
 
     @Test
