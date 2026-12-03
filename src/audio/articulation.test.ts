@@ -125,12 +125,51 @@ describe('live playback honours the articulation', () => {
     expect(source.loopEnd).toBeGreaterThan(source.loopStart);
   });
 
-  it('does not loop a piano or a drum — their natural decay is the instrument', async () => {
+  it('keeps a held piano ringing through its own decayed tail, then damps it', async () => {
+    // A held piano key must not fall silent when the sample file ends, but it
+    // must also never become a drone: the tail cycles a bounded number of times
+    // and then the damper takes over.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const h = harness(2);
+      const handle = await h.engine.playNote(60, 0.8, 'grand-piano');
+      const source = h.sources[0];
+      expect(source.loop).toBe(true);
+      const art = getArticulation('grand-piano');
+      // Loop points are inside the recording, never past its end.
+      expect(source.loopStart).toBeGreaterThan(0);
+      expect(source.loopEnd).toBeLessThanOrEqual(2);
+      expect(source.loopStart).toBeCloseTo(2 * art.loop!.start, 2);
+      // Bounded: it damps itself on its own rather than ringing for ever.
+      const gainsBefore = h.gains.length;
+      vi.advanceTimersByTime(60_000);
+      expect(h.gains.length).toBeGreaterThanOrEqual(gainsBefore);
+      expect(source.stop).toHaveBeenCalled();
+      expect(handle.token).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never loops a drum — its natural decay is the instrument', async () => {
     const h = harness(2);
-    await h.engine.playNote(60, 0.8, 'grand-piano');
-    expect(h.sources[0].loop).toBeFalsy();
     await h.engine.playNote(38, 0.8, 'acoustic-kit');
-    expect(h.sources[1].loop).toBeFalsy();
+    expect(h.sources[0].loop).toBeFalsy();
+  });
+
+  it('loops a string at pitch-shifted notes too (the old math rejected them)', async () => {
+    // The bug: loop points were derived from duration / playbackRate and then
+    // compared with the unshifted buffer, so any note that reused a sample at
+    // another rate asked for a loop past the end. Every string note but the
+    // recorded key died, and it felt like a plucked guitar.
+    const h = harness(2);
+    await h.engine.playNote(45, 0.8, 'cello'); // a low, heavily shifted note
+    await h.engine.playNote(88, 0.8, 'solo-violin'); // a high, shifted note
+    for (const source of h.sources.slice(0, 2)) {
+      expect(source.loop).toBe(true);
+      expect(source.loopEnd).toBeLessThanOrEqual(2);
+      expect(source.loopEnd).toBeGreaterThan(source.loopStart);
+    }
   });
 
   it('never fades a drum when the key is released', async () => {

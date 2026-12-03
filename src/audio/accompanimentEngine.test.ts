@@ -123,11 +123,14 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
     const calls = playSpy.mock.calls.filter(([, , , opts]) => opts?.channel !== 'live');
     const instrumentsUsed = new Set(calls.map(([, , id]) => id));
 
-    // Verify genuine instrument IDs (no drum-* invalid IDs, real string-ensemble for strings, woodblock for metronome)
+    // Verify genuine instrument IDs. Each style now plays its OWN palette, so a
+    // worship style uses the soft piano and warm strings rather than whatever
+    // the one global band happened to be — that is what makes styles sound
+    // different, not just rhythmically different.
     expect(instrumentsUsed.has('kick')).toBe(true);
-    expect(instrumentsUsed.has('electric-bass')).toBe(true);
-    expect(instrumentsUsed.has('grand-piano')).toBe(true);
-    expect(instrumentsUsed.has('string-ensemble')).toBe(true);
+    expect(instrumentsUsed.has('fingerstyle-bass')).toBe(true);
+    expect(instrumentsUsed.has('soft-piano')).toBe(true);
+    expect(instrumentsUsed.has('warm-strings')).toBe(true);
     expect(instrumentsUsed.has('woodblock')).toBe(true);
     for (const id of instrumentsUsed) {
       expect(getInstrument(id), `Accompaniment used invalid instrument ID "${id}"`).toBeDefined();
@@ -172,11 +175,12 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
     expect(rendered.sampleRate).toBe(44100);
     expect(rendered.length).toBe(88200);
 
-    // Must have fetched REAL genuine sample URLs across drums, bass, guitar, piano, and brass!
+    // Must have fetched REAL genuine sample URLs across drums, bass, guitar,
+    // piano and brass — resolved through the pop style's own palette.
     expect(requestedUrls.some((u) => u.includes('oramics.github.io/sampled/DRUMS/'))).toBe(true);
-    expect(requestedUrls.some((u) => u.includes('electric_bass_finger-mp3'))).toBe(true);
-    expect(requestedUrls.some((u) => u.includes('acoustic_guitar_steel-mp3'))).toBe(true);
-    expect(requestedUrls.some((u) => u.includes('acoustic_grand_piano-mp3'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('electric_bass_pick-mp3'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('electric_guitar_clean-mp3'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('bright_acoustic_piano-mp3'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('brass_section-mp3'))).toBe(true);
 
     // Non-silent, non-clipping stereo audio
@@ -261,7 +265,8 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
     // Beat 1 must trigger a full multi-note sustained chord (not a single 0.8s "tong")
     const step0 = getPattern('piano-ballad', 'mainA')[0];
     const stepEvents = accomp.buildStepEvents(step0, cSharpMinor, 0);
-    const pianoEvents = stepEvents.filter((e) => e.instrumentId === 'grand-piano');
+    // piano-ballad plays the concert grand from its own style palette
+    const pianoEvents = stepEvents.filter((e) => e.instrumentId === 'concert-piano');
     expect(pianoEvents.length).toBeGreaterThanOrEqual(3);
     for (const ev of pianoEvents) {
       expect(ev.duration).toBeGreaterThanOrEqual(1.15);

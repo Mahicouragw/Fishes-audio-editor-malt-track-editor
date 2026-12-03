@@ -140,6 +140,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const lastAnnouncementRef = useRef<string>('');
   const mountedRef = useRef<boolean>(true);
   const projectRef = useRef(project);
+  /** Always-current settings, for the store getter and event handlers. */
+  const settingsRef = useRef(settings);
 
   // Keep the ref in sync so event handlers always see the latest project
   // without stale closures — and history is pushed OUTSIDE of setState
@@ -163,6 +165,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
         loaded.separationApiUrl = defaultAppSettings().separationApiUrl;
         await db.saveSettings(loaded).catch(() => {});
       }
+      settingsRef.current = loaded;
       setSettings(loaded);
     }
   }, []);
@@ -469,14 +472,21 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [updateProject]);
 
   // Vocal Automation Region CRUD (per track, fully independent per region)
-  const addAutomationRegion = useCallback((trackId: string, region: AutomationRegion): string => {
+  const addAutomationRegion = useCallback((trackId: string, region: AutomationRegion): string | null => {
     const cloned = JSON.parse(JSON.stringify(region)) as AutomationRegion;
+    let added = false;
     updateProject((p) => {
       const track = p.tracks.find((t) => t.id === trackId);
       if (!track) return p;
       track.automationRegions = [...(track.automationRegions ?? []), cloned];
+      added = true;
       return p;
     });
+    if (!added) {
+      // Never hand back an id for a region that was not stored: the panel would
+      // then select it and show an empty editor for a moment.
+      return null;
+    }
     announce(`Added automation region ${cloned.name}`);
     return cloned.id;
   }, [announce, updateProject]);
@@ -510,20 +520,53 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announce(`Deleted ${removedName}`);
   }, [announce, updateProject]);
 
-  const duplicateAutomationRegionOnTrack = useCallback((trackId: string, regionId: string, shiftSeconds = 0): string | null => {
+  /**
+   * Duplicates a region on the SAME track, directly after it.
+   *
+   * Two root causes were fixed here:
+   *  1. The copy used to be shifted by a value the caller passed
+   *     (`max(5, length)`), so a 25→40 s region produced 40→53 s — a copy that
+   *     started where it should have ended and was the wrong length. The store
+   *     now owns the rule: a duplicate continues the original exactly.
+   *  2. The id was captured from a clone made inside the updater and handed back
+   *     even when the updater found no source region, so callers could select a
+   *     region that was never created. The id is only returned when the region
+   *     really exists afterwards.
+   */
+  const duplicateAutomationRegionOnTrack = useCallback((trackId: string, regionId: string): string | null => {
     let createdId: string | null = null;
     updateProject((p) => {
       const track = p.tracks.find((t) => t.id === trackId);
-      if (!track || !track.automationRegions) return p;
-      const source = track.automationRegions.find((r) => r.id === regionId);
-      if (!source) return p;
-      const copy = cloneAutomationRegion(source, shiftSeconds);
+      const source = track?.automationRegions?.find((r) => r.id === regionId);
+      if (!track || !source) return p;
+
+      const length = Math.max(0.5, source.end - source.start);
+      // Continue immediately after the original. If something already occupies
+      // that space, slide past it instead of stacking two regions on one moment.
+      let nextStart = source.end;
+      const existing = track.automationRegions ?? [];
+      const others = existing.filter((r) => r.id !== source.id);
+      for (let guard = 0; guard < 64; guard++) {
+        const clash = others.find(
+          (r) => nextStart < r.end - 1e-6 && nextStart + length > r.start + 1e-6,
+        );
+        if (!clash) break;
+        nextStart = clash.end;
+      }
+
+      const copy = cloneAutomationRegion(source, nextStart - source.start);
+      copy.start = nextStart;
+      copy.end = nextStart + length;
+      copy.name = `${source.name} copy`;
       createdId = copy.id;
-      track.automationRegions = [...track.automationRegions, copy];
+      track.automationRegions = [...existing, copy];
       return p;
     });
-    if (createdId) announce('Automation region duplicated');
-    return createdId;
+    if (createdId) {
+      announce('Automation region duplicated');
+      return createdId;
+    }
+    return null;
   }, [announce, updateProject]);
 
   const moveAutomationRegion = useCallback((trackId: string, regionId: string, start: number, end: number) => {
@@ -828,10 +871,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   }, [loadAssetLengths, project.tracks]);
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
-    const next = { ...settings, ...patch };
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
     setSettings(next);
     await db.saveSettings(next);
-  }, [settings]);
+  }, []);
 
   const storeVideoOriginal = useCallback(async (file: File) => {
     const asset = await storeBlob(file, file.name, 'video-original');
@@ -893,7 +937,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announce('Deleted custom preset');
   }, [announce, settings.customAutomationPresets, updateSettings]);
 
-  return {
+  const store = {
     project,
     setProject: commit,
     updateProject,
@@ -959,6 +1003,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       return asset;
     },
   };
+
+  // `project` and `settings` are exposed through LIVE getters.
+  //
+  // The hook builds a fresh object on every render, but callers routinely keep a
+  // reference to it (an onClick closure captured earlier, a component that
+  // compares identity, a caller that reads `store.project` after calling two
+  // mutations). With plain properties such a reference keeps pointing at the
+  // project of the render that created it, so `store.project` reads STALE data
+  // even though every mutation succeeded against the ref. That is exactly how
+  // "Duplicate" appeared to create nothing and how a copy could seem to land on
+  // the wrong track.
+  Object.defineProperties(store, {
+    project: { get: () => projectRef.current, enumerable: true, configurable: true },
+    settings: { get: () => settingsRef.current, enumerable: true, configurable: true },
+  });
+
+  return store;
 }
 
 export function isQuotaError(error: unknown): boolean {

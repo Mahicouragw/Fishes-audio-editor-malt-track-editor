@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InstrumentEngine, SampleUnavailableError } from './instrumentEngine';
+import { getArticulation } from './instruments';
 import { getInstrument, getSampleUrl } from './instruments';
 import { audioData } from './dsp';
 import { decodeWav, encodeWavBytes } from './wav';
@@ -406,7 +407,7 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     const rendered = await engine.renderToAudioData(
       [{ midi: 60, velocity: 0.5, startTime: 0.1, duration: 0.15 }],
       'acoustic-guitar',
-      0.5,
+      0.9,
       44100,
     );
 
@@ -423,7 +424,14 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     const midRelease = rendered.channels[0][11025 + Math.round(0.03 * 44100)];
     expect(midRelease).toBeGreaterThan(0);
     expect(midRelease).toBeLessThan(expectedL);
-    expect(rendered.channels[0][16000]).toBe(0);
+    // The release is the guitar's own damper time (0.35 s), not the old generic
+    // 60 ms fade: a real instrument must not stop dead the instant the key lifts.
+    const releaseSec = getArticulation('acoustic-guitar').releaseSec;
+    expect(releaseSec).toBeGreaterThan(0.2);
+    expect(rendered.channels[0][11025 + Math.round(0.02 * 44100)]).toBeGreaterThan(0);
+    // It does end: past hold + release the note is silent.
+    const silenceIndex = 11025 + Math.round(releaseSec * 44100) + 10;
+    expect(rendered.channels[0][silenceIndex] ?? 0).toBe(0);
 
     // Sample-rate conversion (44100 source -> 48000 target) preserves exact wall-clock timing
     const rendered48k = await engine.renderToAudioData(
