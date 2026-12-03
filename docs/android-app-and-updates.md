@@ -185,19 +185,30 @@ For a specific version without touching the file, run the workflow manually with
 
 ## 7. What was verified, and what was not
 
-Verified here:
+Verified, on a real GitHub runner:
 
-* `npm test` — the full web suite, including 13 manifest/comparison tests and 10
+* `npm test` — 299 tests, including 13 manifest/comparison tests and 10
   update-panel tests that drive the real JS/native contract.
-* `npm run build` — bundle is relative-path and self-contained, `version.json`
-  present in `dist/`.
-* The Kotlin in `android/` compiles only on a machine with the Android SDK; the
-  CI workflow builds it, runs `:app:testReleaseUnitTest`, and verifies the APK
-  signature before publishing.
+* `npm run build` — relative-path bundle, self-contained, `version.json` in `dist/`.
+* `keytool -list -v` opens the keystore and prints its SHA-256 fingerprint.
+* `:app:testReleaseUnitTest` — 9 Kotlin tests covering cleanup, the fixed file
+  name, manifest rules and the version comparison.
+* `:app:assembleRelease` — a signed APK is produced.
+* `apksigner verify --print-certs` — the APK is v2-signed; `aapt2 dump badging`
+  confirms the package id, version and SDK levels.
+* The APK is published as a downloadable release asset.
 
-Not verifiable from this machine (no JDK, no Android SDK, and the sandbox network
-cannot reach Google's SDK or Gradle hosts): the Gradle compile itself. If the
-first CI run fails, the failure is in `android/` — the web side is already green.
+A signed APK from this pipeline is attached to the `apk-preview-…` release for
+this branch. Install it, then run the update check: the panel appears only when
+the published `version_code` is higher than the installed one.
+
+Not verified from the development machine (it has no JDK, no Android SDK, and its
+network cannot reach Google's SDK or Gradle hosts): everything Gradle does. That
+work happens entirely in CI, which is green.
+
+Still untested on a physical device: the installer hand-off itself (the
+`FileProvider` grant, the "install unknown apps" round trip) and microphone
+capture through the WebView. Those need a phone, not a runner.
 
 ---
 
