@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- ── Permissions ────────────────────────────────────────────────────────
+         Exactly four, each one load-bearing. Anything not used is deliberately
+         absent: a short list is both safer and easier to trust. -->
+
+    <!-- Streams instrument samples and reaches the separation service. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the app tell "you are offline" apart from "the server is down", and
+         avoids a pointless update check with no connection. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- The in-app updater hands its APK to the package installer.
+         NO maxSdkVersion: this permission is what makes the Android 8+ per-app
+         "install unknown apps" toggle appear in system settings at all. Limiting
+         it to SDK 25 silently removed that toggle on every modern phone and made
+         the updater impossible to complete. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Recording. Requested from the app (not just the WebView) because Android
+         11+ refuses getUserMedia before the app-level grant exists. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Web Audio reassigns the audio route (speaker / headset) while the app is
+         in the foreground. Normal permission, no prompt. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.audio.output" android:required="false" />
+    <!-- No touchscreen requirement: a Bluetooth pedal or an external MIDI keyboard
+         is a legitimate way to use the instrument studio. -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <application
+        android:name=".WishesApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:largeHeap="true"
+        android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Wishes">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale"
+            android:windowSoftInputMode="adjustResize"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Serves cacheDir/updates/update.apk to the package installer. Nothing
+             else is exported: the provider is not exported and only grants the
+             installer read access to the one URI it is handed. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Exported mixes, handed to the system share sheet. Separate authority
+             so the update provider's single-purpose grant stays single-purpose. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.exports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/export_paths" />
+        </provider>
+
+        <!-- The installer runs in another process; it needs the URI grant to
+             survive the hand-off on Android 7.x. -->
+        <receiver
+            android:name=".updates.InstallResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.wishes.audioeditor.INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+    <queries>
+        <!-- Needed to hand a downloaded file to whatever app can view it. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+</manifest>

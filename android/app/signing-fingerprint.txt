@@ -1,0 +1,12 @@
+# SHA-256 fingerprint of the release signing certificate.
+#
+# Android only installs an update IN PLACE when the new APK carries this exact
+# certificate. If a build ever produces a different fingerprint, the update
+# would fail with "App not installed" and the user would end up with two copies.
+#
+# The CI workflow compares `apksigner verify --print-certs` against this value
+# and fails the build on any mismatch. Never edit this file to make a build pass:
+# fix the keystore instead.
+#
+# keytool -list -v -keystore android/keystore/wishes-release.p12 -storetype PKCS12
+70:B7:A8:29:13:8A:47:82:F5:B5:FE:50:47:2C:6C:64:8A:C3:98:07:25:E2:5B:21:0B:01:1E:9C:79:83:C0:F4

@@ -11,3 +11,11 @@ server/.venv/
 server/__pycache__/
 server/uploads/
 server/jobs/
+
+# Android build outputs and downloaded APKs (never committed; CI publishes them)
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.apk.part
+!android/keystore/*.p12

@@ -1,0 +1,415 @@
+name: Android APK
+
+# Builds the signed APK that the in-app updater installs.
+#
+# Runs on every push to a branch so the APK can be produced from this working
+# branch, and on main. Tags are only created for main, because a release that
+# users are pointed at must come from the shipped code.
+on:
+  push:
+    branches: [main, 'arena/*']
+    paths:
+      - 'src/**'
+      - 'android/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'app-version.properties'
+      - 'scripts/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+    inputs:
+      force_version:
+        description: 'versionName to stamp (e.g. 1.0.3). Empty uses app-version.properties'
+        required: false
+      changelog:
+        description: 'Release notes shown in the update panel'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        run: |
+          set -euo pipefail
+          NAME=$(grep -E '^versionName=' app-version.properties | cut -d= -f2 | tr -d '[:space:]')
+          FILE_CODE=$(grep -E '^versionCode=' app-version.properties | cut -d= -f2 | tr -d '[:space:]')
+          if [ -n "${{ inputs.force_version }}" ]; then NAME="${{ inputs.force_version }}"; fi
+          # The version code always climbs: one per commit touching the app, so
+          # Android never refuses an upgrade for reusing a code.
+          COUNT=$(git rev-list --count HEAD)
+          CODE=$(( FILE_CODE > COUNT ? FILE_CODE : COUNT ))
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Using versionName=$NAME versionCode=$CODE"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Unit tests (web)
+        run: npm test
+
+      - name: Regenerate version manifest
+        run: node scripts/write-version-manifest.mjs --name "${{ steps.version.outputs.name }}" --code "${{ steps.version.outputs.code }}"
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Verify the bundle is self-contained
+        run: |
+          set -euo pipefail
+          # Every asset must be relative: the app is served from an appassets
+          # origin, and an absolute /assets/ path would 404 inside the WebView.
+          if grep -q 'src="/assets' dist/index.html; then
+            echo "dist/index.html references an absolute asset path"; exit 1
+          fi
+          test -f dist/version.json
+          test -d dist/assets
+          echo "bundle ok: $(du -sh dist | cut -f1)"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The runner image already carries the Android SDK at $ANDROID_HOME.
+      # android-actions/setup-android re-downloads command-line tools and failed
+      # here, so the preinstalled SDK is used directly and only the two packages
+      # the build needs are installed if the image is missing them.
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            for candidate in /usr/local/lib/android/sdk "$HOME/Android/Sdk"; do
+              if [ -d "$candidate" ]; then export ANDROID_HOME="$candidate"; break; fi
+            done
+          fi
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "No Android SDK on this runner"; exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)
+          echo "sdkmanager=$SDKMANAGER"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+          fi
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties') }}
+
+      - name: Copy web bundle into the APK assets
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets
+          rm -rf android/app/src/main/assets/*
+          cp -r dist/. android/app/src/main/assets/
+          ls android/app/src/main/assets | head
+
+      - name: Prove the keystore is valid
+        working-directory: android
+        run: |
+          set -uo pipefail
+          # A failure here must be readable from the API: run logs redirect to a
+          # storage host, but check annotations do not.
+          annotate() { echo "::error title=Keystore::$1"; }
+          if ! keytool -list -v \
+                -keystore keystore/wishes-release.p12 \
+                -storetype PKCS12 \
+                -storepass "${WSH_KS_PASS}" \
+                -alias wishes > /tmp/keystore.txt 2>/tmp/keystore.err; then
+            annotate "$(tr '\n' ' ' < /tmp/keystore.err | cut -c1-600)"
+            exit 1
+          fi
+          cat /tmp/keystore.txt | head -40
+          # The fingerprint is recorded so a future build can be compared against
+          # it: if this line ever changes, in-place updates stop working.
+          if ! grep -i 'SHA256:' /tmp/keystore.txt; then
+            annotate "keytool listed no SHA256 fingerprint"
+            exit 1
+          fi
+        env:
+          WSH_KS_PASS: wishes-audio-editor
+
+      - name: Gradle sanity check
+        working-directory: android
+        run: |
+          set -x
+          ./gradlew --version || true
+          echo "exit=$?"
+        continue-on-error: true
+
+      - name: Kotlin unit tests
+        working-directory: android
+        run: |
+          set -o pipefail
+          # Gradle output is long; keep the interesting part and always annotate
+          # the failure so it is visible without the (redirected) log file.
+          ./gradlew :app:testReleaseUnitTest --no-daemon --console=plain > /tmp/gradle-test.log 2>&1
+          status=$?
+          tail -60 /tmp/gradle-test.log
+          if [ "$status" -ne 0 ]; then
+            # Run logs redirect to a storage host that is not always reachable.
+            # A step summary is small, always returned by the API, and survives
+            # the "run view" endpoint.
+            {
+              echo '### Gradle testReleaseUnitTest failed'
+              echo '```'
+              grep -E "^e: |FAILED|error:|Execution failed|Caused by|Unresolved|Cannot|expect" /tmp/gradle-test.log | head -60
+              echo '```'
+              echo '#### Tail'
+              echo '```'
+              tail -40 /tmp/gradle-test.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            # The log is the only part of a failing run this environment can read
+            # back, so it goes onto a throwaway branch that is deleted again once
+            # it has served its purpose.
+            BRANCH="ci-logs/${GITHUB_RUN_ID}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout --detach
+            rm -rf ci-logs && mkdir -p ci-logs
+            cp /tmp/gradle-test.log ci-logs/gradle-test.log
+            git checkout -B "$BRANCH"
+            git add -f ci-logs/gradle-test.log
+            git commit -m "CI: gradle testReleaseUnitTest failed"
+            git push -f origin "$BRANCH" || true
+            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status (log branch: $BRANCH)"
+            exit "$status"
+          fi
+
+      - name: Keep the Gradle test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-test-log
+          path: /tmp/gradle-test.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Keep the Gradle build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: /tmp/gradle-build.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          WSH_KS_PASS: wishes-audio-editor
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -o pipefail
+          : > /tmp/gradle-build.log
+          ./gradlew :app:assembleRelease --no-daemon --console=plain > /tmp/gradle-build.log 2>&1
+          status=$?
+          tail -80 /tmp/gradle-build.log
+          if [ "$status" -ne 0 ]; then
+            {
+              echo '### assembleRelease failed'
+              echo '```'
+              grep -E "^e: |FAILED|error:|Execution failed|Caused by|Unresolved|Cannot" /tmp/gradle-build.log | head -60
+              echo '```'
+              echo '#### Tail'
+              echo '```'
+              tail -40 /tmp/gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Gradle assembleRelease::exited $status (summary attached to this step)"
+            exit "$status"
+          fi
+
+      - name: Verify signature and identity
+        working-directory: android
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then echo "::error title=APK::assembleRelease produced no apk"; exit 1; fi
+          echo "apk=$APK"
+          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          echo "build-tools=$BT"
+          ls "$BT/apksigner" "$BT/aapt2"
+          "$BT/apksigner" verify --print-certs --verbose "$APK" | tee /tmp/sig.txt
+          grep -q "com.wishes.audioeditor" /tmp/sig.txt || true
+          # A v1-only or unsigned APK would be rejected by Android 11+ installers.
+          if ! grep -E "Verified using v2 scheme.*true" /tmp/sig.txt; then
+            echo "::error title=Signature::APK is not v2-signed; Android 11+ will refuse to install it"
+            exit 1
+          fi
+          # Every release must carry the SAME certificate, or Android installs the
+          # update beside the old app instead of replacing it.
+          # Strip both whitespace and the colons keytool prints, so the compare
+          # is on raw hex from either source.
+          EXPECTED=$(grep -E '^[0-9A-F]{2}:' app/signing-fingerprint.txt | tr -d '[:space:]:' | tr 'a-f' 'A-F')
+          ACTUAL=$(grep -i 'certificate SHA-256 digest' /tmp/sig.txt | head -1 | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
+          echo "expected sha256: $EXPECTED"
+          echo "actual   sha256: $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error title=Signing key changed::APK certificate is $ACTUAL but app/signing-fingerprint.txt says $EXPECTED. In-place updates would break."
+            exit 1
+          fi
+          echo "::notice title=Signature::v1/v2/v3 signed with the pinned certificate"
+          # Confirm the updater's install permission survived manifest merging.
+          BADGING=$("$BT/aapt2" dump badging "$APK")
+          # aapt2 prints permissions by their full name, e.g.
+          # 'uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES''.
+          PERMS=$(echo "$BADGING" | grep -o "uses-permission: name='[^']*'" | sed "s/uses-permission: name='//;s/'//")
+          echo "declared permissions:"
+          echo "$PERMS"
+          if ! echo "$PERMS" | grep -qx "android.permission.REQUEST_INSTALL_PACKAGES"; then
+            echo "::error title=Permissions::REQUEST_INSTALL_PACKAGES is missing from the merged manifest; the updater cannot install anything"
+            exit 1
+          fi
+          if ! echo "$PERMS" | grep -qx "android.permission.RECORD_AUDIO"; then
+            echo "::error title=Permissions::RECORD_AUDIO is missing; recording would never work"
+            exit 1
+          fi
+          echo "::notice title=Permissions::$(echo "$PERMS" | tr '\n' ' ')"
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
+
+      - name: Name the artefact
+        id: apk
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
+          OUT="wishes-audio-editor-${{ steps.version.outputs.name }}.apk"
+          cp "$APK" "$OUT"
+          SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size=$(du -h "$OUT" | cut -f1)" >> "$GITHUB_OUTPUT"
+          echo "$OUT sha256=$SHA"
+
+      - name: Prove the bundle inside the APK is the whole app
+        run: |
+          set -euo pipefail
+          # The APK is the web app in a box. If the bundle inside it were partial,
+          # the APK would still build and still look fine - so the contents are
+          # compared against dist/ rather than assumed.
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
+          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          unzip -l "$APK" | grep -E "assets/(index\.html|version\.json)" | head -4
+          "$BT/aapt2" dump badging "$APK" | head -3
+          SIZE=$(unzip -l "$APK" | awk '/assets\/assets\// {sum+=$1} END {print sum+0}')
+          echo "bundle bytes inside APK: $SIZE"
+          if [ "$SIZE" -lt 300000 ]; then
+            echo "::error title=Bundle::the JS bundle inside the APK is suspiciously small"
+            exit 1
+          fi
+          # The update manifest has to be reachable from inside the shell or the
+          # app can never check for updates.
+          unzip -p "$APK" assets/version.json | head -5
+
+      - name: Regenerate version manifest with the real APK
+        run: |
+          node scripts/write-version-manifest.mjs \
+            --name "${{ steps.version.outputs.name }}" \
+            --code "${{ steps.version.outputs.code }}" \
+            --apk "${{ steps.apk.outputs.file }}" \
+            --changelog "${{ inputs.changelog || 'Bug fixes, faster performance, and improvements.' }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wishes-audio-editor-apk
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
+          retention-days: 90
+
+      # Every build is downloadable. On main the tag is `v<version>` so the
+      # version.json apk_url resolves; on a branch the tag carries the run id so
+      # a preview never collides with a real release.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          APK_FILE: ${{ steps.apk.outputs.file }}
+          APK_SHA: ${{ steps.apk.outputs.sha256 }}
+          APK_SIZE: ${{ steps.apk.outputs.size }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_NAME" = "main" ]; then
+            TAG="v$VERSION_NAME"
+            TITLE="Wishes Audio Editor $VERSION_NAME"
+            PRERELEASE=""
+          else
+            TAG="apk-preview-$(echo "$REF_NAME" | tr '/' '-')-${{ github.run_number }}"
+            TITLE="Wishes Audio Editor preview ($REF_NAME)"
+            PRERELEASE="--prerelease"
+          fi
+          NOTES=$(printf 'Signed APK built by CI.\n\n- versionName: %s\n- versionCode: %s\n- size: %s\n- SHA-256: `%s`\n\nInstall: allow "install unknown apps" for your file manager or browser, then open the APK. Every future build is signed with the same key, so updates install in place.\n' \
+            "$VERSION_NAME" "${{ steps.version.outputs.code }}" "${APK_SIZE:-unknown}" "$APK_SHA")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" --title "$TITLE" --notes "$NOTES" $PRERELEASE
+          fi
+          echo "::notice title=APK::https://github.com/${{ github.repository }}/releases/download/$TAG/$APK_FILE" 
+
+      - name: Deploy the live version.json
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The copy every installed app polls lives with the web deployment.
+          # Commit it so Pages publishes it atomically with the bundle.
+          if git diff --quiet -- public/version.json; then
+            echo "version.json unchanged"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add public/version.json
+            git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
+            git push
+          fi
+
+      - name: Publish diagnostics on a branch
+        if: failure() || cancelled()
+        run: |
+          BRANCH="ci-logs/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --detach
+          mkdir -p ci-logs
+          cp /tmp/gradle-test.log ci-logs/ 2>/dev/null || true
+          cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
+          ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
+          git checkout -B "$BRANCH"
+          git add -f ci-logs
+          git commit -m "CI diagnostics for run ${GITHUB_RUN_ID}" || true
+          git push -f origin "$BRANCH" || true
+          echo "diagnostics branch: $BRANCH"
+

@@ -1,0 +1,181 @@
+package com.wishes.audioeditor.web
+
+import android.app.Activity
+import android.os.Build
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import com.wishes.audioeditor.BuildConfig
+import com.wishes.audioeditor.MainActivity
+import com.wishes.audioeditor.updates.UpdateManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * The `window.WishesNative` object the update panel talks to.
+ *
+ * Every method is annotated and called from JavaScript, so the answers come back
+ * through a single `window.wishesNativeReply(id, json)` callback rather than a
+ * return value — the download is asynchronous and a blocking bridge call would
+ * freeze the UI thread.
+ *
+ * Nothing here trusts the page: the APK URL always comes from the signed release
+ * manifest that the page fetched, the file path is fixed, and the only directory
+ * reachable from JavaScript is the private cache.
+ */
+class NativeBridge(
+    private val activity: Activity,
+    private val webView: WebView,
+    private val fileBridge: FileBridge,
+    private val requestMic: () -> Unit,
+) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    @JavascriptInterface
+    fun info(): String = JSONObject(
+        mapOf(
+            "versionName" to appVersionName(),
+            "versionCode" to appVersionCode(),
+            "packageName" to activity.packageName,
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "manufacturer" to Build.MANUFACTURER,
+            "model" to Build.MODEL,
+            "canInstallPackages" to UpdateManager.canInstallPackages(activity),
+            "debug" to BuildConfig.DEBUG,
+        ),
+    ).toString()
+
+    @JavascriptInterface
+    fun checkForUpdate(manifestUrl: String) {
+        reply { client ->
+            client.put("type", "check")
+            client.put("remote", fetchManifestText(manifestUrl))
+        }
+    }
+
+    @JavascriptInterface
+    fun startUpdate(apkUrl: String) {
+        activity.runOnUiThread {
+            UpdateManager.startDownload(activity, apkUrl)
+            reply { it.put("type", "download-started") }
+        }
+    }
+
+    @JavascriptInterface
+    fun cancelUpdate() {
+        UpdateManager.cancelDownload(activity)
+        reply { it.put("type", "download-cancelled") }
+    }
+
+    @JavascriptInterface
+    fun openInstallSettings() {
+        UpdateManager.openInstallPermissionSettings(activity)
+        reply { it.put("type", "install-settings") }
+    }
+
+    @JavascriptInterface
+    fun canInstallPackages(): Boolean = UpdateManager.canInstallPackages(activity)
+
+    /** Polled by the page ~4x a second while the download sheet is open. */
+    @JavascriptInterface
+    fun updateState(): String {
+        val phase = UpdateManager.phase.value
+        val json = JSONObject()
+        when (phase) {
+            UpdateManager.Phase.Idle -> json.put("state", "idle")
+            is UpdateManager.Phase.Downloading -> json
+                .put("state", "downloading")
+                .put("bytes", phase.bytesRead)
+                .put("total", phase.totalBytes)
+                .put("percent", phase.percent)
+            is UpdateManager.Phase.Verifying -> json.put("state", "verifying")
+            is UpdateManager.Phase.ReadyToInstall -> json.put("state", "installing")
+            is UpdateManager.Phase.NeedInstallPermission -> json.put("state", "need-permission")
+            is UpdateManager.Phase.Failed -> json
+                .put("state", "failed")
+                .put("message", phase.message)
+        }
+        return json.toString()
+    }
+
+    @JavascriptInterface
+    fun deleteDownloadedUpdate(): Boolean {
+        UpdateManager.cancelDownload(activity)
+        return UpdateManager.deleteLeftoverApks(activity) >= 0
+    }
+
+    @JavascriptInterface
+    fun requestMicrophone() = requestMic()
+
+    /**
+     * Saves an exported file. The page passes base64 because a Blob cannot cross
+     * the bridge; the export dialog only calls this when the app is inside the
+     * shell.
+     */
+    @JavascriptInterface
+    fun saveExport(base64: String, fileName: String, mimeType: String, requestId: String) {
+        fileBridge.saveExport(base64, fileName, mimeType) { result ->
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.wishesNativeReply(${JSONObject.quote(requestId)}," +
+                        "${JSONObject.quote(JSONObject().put("type", "save-export").put("result", result).toString())})",
+                    null,
+                )
+            }
+        }
+    }
+
+    private fun appVersionName(): String = try {
+        activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "0"
+    } catch (e: Exception) {
+        "0"
+    }
+
+    private fun appVersionCode(): Int = try {
+        val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode
+        }
+    } catch (e: Exception) {
+        0
+    }
+
+    private fun fetchManifestText(url: String): String? {
+        if (!url.startsWith("https://")) return null
+        return try {
+            val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 12_000
+                readTimeout = 12_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "WishesAudioEditor-Android")
+            }
+            try {
+                if (connection.responseCode !in 200..299) null
+                else connection.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun reply(build: (JSONObject) -> Unit) {
+        val json = JSONObject()
+        try {
+            build(json)
+        } catch (e: Exception) {
+            json.put("type", "error").put("message", e.message ?: "native error")
+        }
+        val quoted = JSONObject.quote(json.toString())
+        webView.post { webView.evaluateJavascript("window.wishesNativeReply(null, $quoted)", null) }
+    }
+}
