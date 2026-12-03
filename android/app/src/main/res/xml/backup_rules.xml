@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the WebView's own data is backed up: that is where IndexedDB lives, and
+  IndexedDB is where every project, take and user-created style is stored. An
+  exclude for a domain that is not included is rejected by lint, so the default
+  "everything else is excluded once something is included" rule does the work.
+-->
 <full-backup-content>
-    <!-- Projects, recordings and user styles live in IndexedDB, which the
-         WebView stores under its own data directory. That is backed up so a new
-         phone keeps the user's work. The downloaded update APK is a cache
-         artefact and must never be backed up or restored. -->
     <include domain="database" path="." />
-    <exclude domain="file" path="app_webview/Default/Service Worker/CacheStorage" />
+    <include domain="file" path="app_webview/" />
 </full-backup-content>
