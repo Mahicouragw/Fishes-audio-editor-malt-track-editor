@@ -53,6 +53,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .btn-icon { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .btn-play { width: 52px; height: 52px; border-radius: 50%; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* Punch-in / rewind block: visually grouped so the record row stays the obvious
+   primary action, and every control keeps a 44px tap target on a phone. */
+.punch-row { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); }
+.punch-row > .row { gap: 8px; }
+.punch-row .field { min-width: 110px; }
 .wrap { flex-wrap: wrap; }
 .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 140px; }
 .field span { font-size: 0.85em; color: var(--muted); }

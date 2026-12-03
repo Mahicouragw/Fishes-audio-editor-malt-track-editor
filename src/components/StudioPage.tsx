@@ -867,7 +867,12 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             />
           )}
           {activeTab === 'record' && (
-            <RecordPanel store={store} position={position} onPrepareRecording={handleBeforeRecording} />
+            <RecordPanel
+              store={store}
+              position={position}
+              onPrepareRecording={handleBeforeRecording}
+              onSeek={(t) => { void handleSeek(t); }}
+            />
           )}
           {activeTab === 'silence' && <SilencePanel store={store} />}
           {activeTab === 'merge' && <MergePanel store={store} />}
