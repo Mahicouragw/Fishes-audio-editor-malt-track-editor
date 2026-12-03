@@ -182,7 +182,21 @@ jobs:
               tail -40 /tmp/gradle-test.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status"
+            BRANCH="ci-logs/${GITHUB_RUN_ID}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git push -f origin "HEAD:refs/heads/$BRANCH" || true
+            # The log is the only part of a failing run this environment can read
+            # back, so it is committed onto a throwaway branch first.
+            rm -rf ci-logs && mkdir -p ci-logs
+            cp /tmp/gradle-test.log ci-logs/gradle-test.log
+            git checkout --detach
+            git branch -D "$BRANCH" 2>/dev/null || true
+            git checkout -b "$BRANCH"
+            git add -f ci-logs/gradle-test.log
+            git commit -m "CI: gradle testReleaseUnitTest failed"
+            git push -f origin "$BRANCH" || true
+            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status (log branch: $BRANCH)"
             exit "$status"
           fi
 
