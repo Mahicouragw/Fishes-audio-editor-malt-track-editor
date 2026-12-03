@@ -62,6 +62,12 @@ android {
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Sign with every scheme Android understands. v2 is what modern
+            // installers check, v3 powers key rotation, and v1 is kept so an old
+            // device on API 24 can still verify the package.
+            signingConfig.enableV1Signing = true
+            signingConfig.enableV2Signing = true
+            signingConfig.enableV3Signing = true
         }
         debug {
             applicationIdSuffix = ".debug"

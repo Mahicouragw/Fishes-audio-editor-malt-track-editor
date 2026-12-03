@@ -1,9 +1,19 @@
 import { useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
 import { storageEstimate, clearAll } from '../storage/db';
+import { APP_VERSION, APP_VERSION_CODE } from '../updates/updateConfig';
+import { isNativeShell, nativeInfo } from '../updates/nativeBridge';
 
-export function SettingsPage({ store }: { store: ProjectStore }) {
+export function SettingsPage({
+  store,
+  onCheckForUpdates,
+}: {
+  store: ProjectStore;
+  /** Present only inside the Android shell; there is nothing to install in a browser. */
+  onCheckForUpdates?: () => void;
+}) {
   const [storageStatus, setStorageStatus] = useState('');
+  const native = isNativeShell() ? nativeInfo() : null;
   return (
     <div className="settings">
       <h1>Settings</h1>
@@ -47,38 +57,24 @@ export function SettingsPage({ store }: { store: ProjectStore }) {
         </div>
       </section>
 
+      {/*
+        The Demucs server URL, its /health, /docs and /jobs endpoints and the
+        Render dashboard are deliberately NOT shown. They are infrastructure, not
+        a user setting: exposing them invited users to poke a status page, and it
+        made the app look unfinished. Separation still runs against the
+        configured server; `store.settings.separationApiUrl` is unchanged and
+        the pipeline is untouched - only the developer surface is gone.
+      */}
       <section className="panel" aria-label="Vocal separation">
-        <h2>Vocal separation — Real Demucs Backend</h2>
-        <p className="hint">Backing (instrumental) uses <strong>real Demucs server</strong> with genuine health verification. No more fake Healthy — we verify Demucs installed, model ready, processing works.</p>
-        <label className="field">
-          <span>Demucs server URL (backing source)</span>
-          <input type="url" value={store.settings.separationApiUrl} placeholder="https://fishes-audio-editor-malt-track.onrender.com" aria-label="Demucs server URL" onChange={(e) => store.updateSettings({ separationApiUrl: e.target.value })} />
-        </label>
-        <div className="row">
-          <button type="button" className="btn btn-primary" aria-label="Run real Demucs health check" onClick={async () => {
-            const base = store.settings.separationApiUrl.replace(/\/$/, '');
-            const healthUrl = `${base}/health`;
-            const detailedUrl = `${base}/health?force=1`;
-            try {
-              const r = await fetch(healthUrl);
-              const j = await r.json();
-              const checks = j.checks ? Object.entries(j.checks).map(([k,v]) => `${k}: ${v ? '✅' : '❌'}`).join('\n') : JSON.stringify(j, null, 2);
-              alert(`Health: ${j.status}\n${checks}\n\nModel: ${j.model}\nBackend: ${j.backend_connected ? '✅' : '❌'}\nDemucs: ${j.demucs_installed ? '✅' : '❌'}\nModel Ready: ${j.model_ready ? '✅' : '❌'}\nProcessing: ${j.processing_available ? '✅' : '❌'}\n\nFor deep test: ${detailedUrl}`);
-            } catch (e) { alert(`❌ Server down/sleeping: ${(e as Error).message}\nTry: ${healthUrl} — Render sleeps after 15m, wake takes 60s.`); }
-          }}>Real Health Check (5 statuses)</button>
-          <button type="button" className="btn" aria-label="Deep processing test" onClick={async () => {
-            const base = store.settings.separationApiUrl.replace(/\/$/, '');
-            try { const r = await fetch(`${base}/health?force=1`); const j = await r.json(); alert(`Deep check: ${j.status}\nProcessing: ${j.processing_available ? 'OK' : j.processing_test_error}\nModel load: ${j.model_load_error || 'OK'}`); } catch (e) { alert(`Failed: ${(e as Error).message}`); }
-          }}>Deep Processing Test</button>
-        </div>
+        <h2>Vocal separation</h2>
         <p className="hint">
-          <a href="https://fishes-audio-editor-malt-track.onrender.com/health" target="_blank" rel="noopener">/health</a> —
-          <a href="https://fishes-audio-editor-malt-track.onrender.com/health?force=1" target="_blank" rel="noopener"> /health?force=1 (real test)</a> —
-          <a href="https://fishes-audio-editor-malt-track.onrender.com/docs" target="_blank" rel="noopener"> /docs</a> —
-          <a href="https://fishes-audio-editor-malt-track.onrender.com/jobs" target="_blank" rel="noopener"> /jobs</a> |
-          <a href="https://dashboard.render.com/" target="_blank" rel="noopener"> Render dashboard</a>
+          Removing the singer from a backing track runs on the app's own
+          separation service. Pick a track in the studio and choose
+          <strong> Separate vocals</strong>. The first run of the day can take up
+          to a minute while the service wakes up; the progress panel shows what is
+          happening, and your audio is deleted from the service once the stems are
+          returned.
         </p>
-        <p className="hint">Statuses shown: <strong>Backend Connected, Demucs Installed, Model Ready, Processing Available, Last Processing Result</strong> — never fake Healthy from just HTTP 200. When separation shows <em>Method: Demucs server</em> = real backing with jobId & progress.</p>
       </section>
 
       <section className="panel" aria-label="Theme and accessibility">
@@ -125,10 +121,37 @@ export function SettingsPage({ store }: { store: ProjectStore }) {
         <p className="hint">Large projects may hit browser storage limits. Save and export regularly.</p>
       </section>
 
-      <section className="panel" aria-label="Application information">
-        <h2>Application information</h2>
-        <p>Wishes Audio Editor — browser-based multitrack editor with real DSP, vocal isolation, and accessible transport.</p>
-        <p>Build: browser-first. Web Audio for synchronized playback, IndexedDB for projects, Web Workers for DSP, LAME for MP3, PCM worklet for recording, phase vocoder for pitch.</p>
+      <section className="panel" aria-label="About and updates">
+        <h2>About</h2>
+        <p>Wishes Audio Editor — a multitrack audio and vocal editor with real DSP, vocal isolation and an accessible transport.</p>
+        <dl className="version-list">
+          <div>
+            <dt>Version</dt>
+            <dd aria-label={`Version ${APP_VERSION}`}>{APP_VERSION}</dd>
+          </div>
+          <div>
+            <dt>Build</dt>
+            <dd aria-label={`Build number ${native?.versionCode ?? APP_VERSION_CODE}`}>
+              {native?.versionCode ?? APP_VERSION_CODE}
+            </dd>
+          </div>
+          <div>
+            <dt>Platform</dt>
+            <dd>{native ? 'Android app' : 'Web'}</dd>
+          </div>
+        </dl>
+        {onCheckForUpdates && (
+          <div className="row">
+            <button type="button" className="btn btn-primary" aria-label="Check for updates" onClick={onCheckForUpdates}>
+              Check for updates
+            </button>
+          </div>
+        )}
+        <p className="hint">
+          {onCheckForUpdates
+            ? 'Updates install over the top of this app and keep every project, take and style on this device.'
+            : 'You are using the browser build. Updates arrive automatically when you reload.'}
+        </p>
       </section>
 
       <section className="panel" aria-label="Privacy Policy">

@@ -268,6 +268,24 @@ jobs:
             echo "::error title=Signature::APK is not v2-signed; Android 11+ will refuse to install it"
             exit 1
           fi
+          # Every release must carry the SAME certificate, or Android installs the
+          # update beside the old app instead of replacing it.
+          EXPECTED=$(grep -E '^[0-9A-F]{2}:' app/signing-fingerprint.txt | tr -d '[:space:]')
+          ACTUAL=$(grep -i 'certificate SHA-256 digest' /tmp/sig.txt | head -1 | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
+          echo "expected sha256: $EXPECTED"
+          echo "actual   sha256: $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error title=Signing key changed::APK certificate is $ACTUAL but app/signing-fingerprint.txt says $EXPECTED. In-place updates would break."
+            exit 1
+          fi
+          echo "::notice title=Signature::v1/v2/v3 signed with the pinned certificate"
+          # Confirm the updater's install permission survived manifest merging.
+          BADGING=$("$BT/aapt2" dump badging "$APK")
+          if ! echo "$BADGING" | grep -q "request.install.packages"; then
+            echo "::error title=Permissions::REQUEST_INSTALL_PACKAGES is missing from the merged manifest; the updater cannot install anything"
+            exit 1
+          fi
+          echo "::notice title=Permissions::$(echo "$BADGING" | grep -o 'uses-permission: name=[^ ]*' | sed 's/uses-permission: name=//' | tr '\n' ' ')"
           "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
 
       - name: Name the artefact

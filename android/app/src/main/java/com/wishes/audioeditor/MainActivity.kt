@@ -177,22 +177,30 @@ class MainActivity : AppCompatActivity() {
 
     /** Serves the bundled app over https and keeps the page inside the app. */
     private inner class WishesWebViewClient : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            // Anything that is not the app's own origin is blocked outright. A
+            // user should never be thrown out of the editor into a browser tab
+            // showing a backend status page; there is no external page this app
+            // needs to navigate to.
+            return !url.startsWith(APP_ORIGIN)
+        }
+
         override fun shouldInterceptRequest(
             view: WebView,
             request: WebResourceRequest,
-        ): android.webkit.WebResourceResponse? = fileBridge.assetLoader.shouldInterceptRequest(request.url)
-
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url
-            return when {
-                url.toString().startsWith(APP_ORIGIN) -> false
-                // Anything else — a sample host, a docs link — opens in the browser
-                // so the user can always get back to their project with Back.
-                else -> {
-                    startActivity(Intent(Intent.ACTION_VIEW, url))
-                    true
-                }
+        ): android.webkit.WebResourceResponse? {
+            val url = request.url.toString()
+            // The app shell does not let the page reach a status or docs page:
+            // only the app origin (assets) and the sample/manifest hosts the
+            // editor genuinely needs. Everything else gets an empty 403.
+            if (url.startsWith(APP_ORIGIN)) {
+                return fileBridge.assetLoader.shouldInterceptRequest(request.url)
             }
+            if (isAllowedRemote(url)) return null
+            return android.webkit.WebResourceResponse(
+                "text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)),
+            ).apply { setStatusCodeAndReasonPhrase(403, "Blocked") }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -253,5 +261,29 @@ class MainActivity : AppCompatActivity() {
         private const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT
         const val APP_ORIGIN = "https://appassets.androidplatform.net"
         const val APP_URL = "$APP_ORIGIN/index.html"
+
+        /**
+         * The only remote hosts the editor may reach, and why:
+         *  * the three sample libraries, which the instrument studio streams from;
+         *  * GitHub, for release assets (the update APK) and the version manifest.
+         *
+         * Everything else is refused, so a page can never sneak the user onto a
+         * status page, an admin dashboard, or an arbitrary destination.
+         */
+        private val ALLOWED_HOSTS = listOf(
+            "gleitz.github.io",
+            "oramics.github.io",
+            "raw.githubusercontent.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "api.github.com",
+            "mahicouragw.github.io",
+        )
+
+        fun isAllowedRemote(url: String): Boolean {
+            if (!url.startsWith("https://")) return false
+            val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+            return ALLOWED_HOSTS.any { host == it || host.endsWith(".$it") }
+        }
     }
 }

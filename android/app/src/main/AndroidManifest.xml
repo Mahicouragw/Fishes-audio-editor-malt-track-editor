@@ -1,17 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Update manifest + APK download. -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Android 8.0+ uses the per-app "install unknown apps" grant instead of
-         this permission, but it is still needed on 7.x devices (minSdk 24). -->
-    <uses-permission
-        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
-        android:maxSdkVersion="25" />
+    <!-- ── Permissions ────────────────────────────────────────────────────────
+         Exactly four, each one load-bearing. Anything not used is deliberately
+         absent: a short list is both safer and easier to trust. -->
 
-    <!-- Microphone recording works in the WebView, but the app has to ask. -->
+    <!-- Streams instrument samples and reaches the separation service. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the app tell "you are offline" apart from "the server is down", and
+         avoids a pointless update check with no connection. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- The in-app updater hands its APK to the package installer.
+         NO maxSdkVersion: this permission is what makes the Android 8+ per-app
+         "install unknown apps" toggle appear in system settings at all. Limiting
+         it to SDK 25 silently removed that toggle on every modern phone and made
+         the updater impossible to complete. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Recording. Requested from the app (not just the WebView) because Android
+         11+ refuses getUserMedia before the app-level grant exists. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Web Audio reassigns the audio route (speaker / headset) while the app is
+         in the foreground. Normal permission, no prompt. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.audio.output" android:required="false" />
     <!-- No touchscreen requirement: a Bluetooth pedal or an external MIDI keyboard

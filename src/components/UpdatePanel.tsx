@@ -46,11 +46,21 @@ export function UpdatePanel({
   store,
   manifestUrl,
   autoCheck = true,
+  showEntry = true,
+  openRequest,
 }: {
   store: ProjectStore;
   /** Where `version.json` is fetched from. Overridable so a fork works unchanged. */
   manifestUrl: string;
   autoCheck?: boolean;
+  /**
+   * Whether to render the "Check for updates" button next to the panel.
+   * Settings turns this off and drives the check itself, so there is exactly one
+   * update control in the whole app rather than one floating around every screen.
+   */
+  showEntry?: boolean;
+  /** Opening the panel without the button: a parent can request a check. */
+  openRequest?: number;
 }) {
   const [phase, setPhase] = useState<UpdatePhase>({ kind: 'idle' });
   const [open, setOpen] = useState(false);
@@ -103,6 +113,16 @@ export function UpdatePanel({
     // the server and could re-open a panel the user just dismissed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [native, autoCheck]);
+
+  // A parent (Settings) can ask for a check without owning the panel's state.
+  useEffect(() => {
+    if (openRequest === undefined || openRequest === 0) return;
+    triggerRef.current = document.activeElement;
+    setOpen(true);
+    void runCheck(true);
+    // Only a change of the request should re-trigger the check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
 
   // Focus management: move into the dialog when it opens, restore on close.
   useEffect(() => {
@@ -200,7 +220,7 @@ export function UpdatePanel({
 
   return (
     <>
-      {!open && (
+      {showEntry && !open && (
         <button
           type="button"
           className="btn btn-xs update-open"

@@ -8,6 +8,7 @@ import { InstrumentStudio } from './components/InstrumentStudio';
 import { UpdatePanel } from './components/UpdatePanel';
 import { useProjectStore } from './store/projectStore';
 import { isNativeShell } from './updates/nativeBridge';
+import { MANIFEST_URL } from './updates/updateConfig';
 
 export type View = 'home' | 'studio' | 'library' | 'settings' | 'instruments';
 
@@ -15,6 +16,9 @@ export default function App() {
   const store = useProjectStore();
   const [view, setView] = useState<View>('home');
   const [studioTab, setStudioTab] = useState<StudioTab>('effects');
+  // Bumped by Settings when the user asks for an update check; the update panel
+  // watches the number, so the check button never has to live outside Settings.
+  const [updateRequest, setUpdateRequest] = useState(0);
 
   useEffect(() => {
     const theme = store.settings.theme === 'system'
@@ -37,14 +41,30 @@ export default function App() {
         {view === 'home' && <HomePage store={store} onOpenStudio={(tab) => { if (tab) setStudioTab(tab); setView('studio'); }} onOpenInstruments={() => setView('instruments')} />}
         {view === 'studio' && <StudioPage key={store.project.id} store={store} initialTab={studioTab} onOpenInstruments={() => setView('instruments')} />}
         {view === 'library' && <LibraryPage store={store} onOpen={() => setView('studio')} />}
-        {view === 'settings' && <SettingsPage store={store} />}
+        {view === 'settings' && (
+          <SettingsPage store={store} onCheckForUpdates={() => setUpdateRequest((n) => n + 1)} />
+        )}
         {view === 'instruments' && <InstrumentStudio store={store} onBack={() => setView('studio')} />}
       </main>
-      {/* Only renders inside the Android shell; a browser has nothing to install. */}
+      {/*
+        One update surface, and it lives in Settings. The panel keeps its own
+        launch-time check (so a mandatory update can still interrupt), but there
+        is no "Check for updates" button floating on every screen.
+      */}
       {isNativeShell() && (
         <UpdatePanel
           store={store}
-          manifestUrl="https://mahicouragw.github.io/Fishes-audio-editor-malt-track-editor/version.json"
+          manifestUrl={MANIFEST_URL}
+          showEntry={false}
+        />
+      )}
+      {isNativeShell() && view === 'settings' && (
+        <UpdatePanel
+          store={store}
+          manifestUrl={MANIFEST_URL}
+          autoCheck={false}
+          showEntry={false}
+          openRequest={updateRequest}
         />
       )}
       <div className="live-region" role="status" aria-live="polite" aria-atomic="true">

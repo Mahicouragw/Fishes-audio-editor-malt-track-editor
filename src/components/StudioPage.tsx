@@ -429,7 +429,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             if (h.ok) return true;
           } catch {}
           // Render cold start 30-60s — wait and retry, show progress
-          store.setVocalState(trackId, { status: 'processing', warning: `Waking backing server (${i + 1}/3)… check https://fishes-audio-editor-malt-track.onrender.com/health` });
+          store.setVocalState(trackId, { status: 'processing', warning: `Waking the separation service (${i + 1}/3)… this can take up to a minute the first time.` });
           await new Promise(r => setTimeout(r, 2000 * (i + 1)));
         }
         return false;
@@ -438,14 +438,15 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       if (apiUrl) {
         const base = apiUrl.replace(/\/$/, '');
         // Ask to upload to server BEFORE processing - user clicks OK to use real server
+        // No host, port, endpoint or status page is shown to the user: the
+        // service is an implementation detail. The confirmation only says what
+        // will happen to their audio.
         const serverOk = window.confirm(
-          `Upload to server for REAL vocal separation?\n\n` +
-          `Clip: ${checkedDur.toFixed(1)}s (${trackName})\n` +
-          `Server: ${base}/separate\n\n` +
-          `OK = Upload to server (real Demucs backing, no chipmunk)\n` +
-          `Cancel = Use local fallback (37%, may chipmunk)\n\n` +
-          `Server will be woken if sleeping (30-60s). You can check:\n` +
-          `${base}/health`
+          `Upload this clip for vocal separation?\n\n` +
+          `Clip: ${checkedDur.toFixed(1)}s (${trackName})\n\n` +
+          `OK = upload and separate (best quality)\n` +
+          `Cancel = keep everything on this device (lower quality)\n\n` +
+          `The service can take up to a minute to wake up the first time.`
         );
         if (!serverOk) {
           store.setVocalState(trackId, { status: 'not-run', error: undefined, warning: `Cancelled — no separation run. Click Run again and OK to use REAL server.` });
@@ -475,7 +476,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
         }
         if (!response) {
           console.warn('Server unreachable after retry:', lastErr);
-          throw new Error(`Demucs server unreachable after wake retries (${base}/health). Check https://fishes-audio-editor-malt-track.onrender.com/health — Render free tier sleeps, first request takes 60s. Not falling back to local: you requested REAL server only. Fix: open health link, wait until {\"status\":\"ok\"}, then retry OK.`);
+          throw new Error('The separation service could not be reached. It may still be waking up — wait a minute and try again. Nothing was changed on your track.');
         }
         if (!response.ok) {
           const text = await response.text();

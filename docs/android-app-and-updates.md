@@ -236,3 +236,69 @@ capture through the WebView. Those need a phone, not a runner.
 * **`sha256` in the manifest is published but not enforced by the app**, which
   relies on Android's own signature check at install time — that is the check
   that actually matters, and it cannot be spoofed by a modified manifest.
+
+---
+
+## 9. "Play Protect says this app may be harmful"
+
+That warning is **not** a bug in the app and it cannot be switched off from code.
+
+Play Protect trusts an app for one of two reasons: it came from the Play Store,
+or Google has seen that exact signing certificate many times before. A brand-new
+app distributed as a direct APK download has neither, so the first install on a
+device shows
+
+> Unsafe app blocked … This app may be harmful
+
+The reliable fixes, in order of how well they work:
+
+1. **Publish on Google Play.** Nothing beats it — no warning at all. The AAB is
+   built by the same workflow (`bundleRelease` instead of `assembleRelease`) and
+   uploaded with the same key.
+2. **Tell users the two taps** (already in the release notes): tap
+   *More details* → *Install anyway*. Once the certificate is known to Google,
+   later updates of the same signed app are far less likely to be flagged.
+3. **Submit the app for review** at <https://support.google.com/googleplay/android-developer/contact/abuseform>
+   — this is the official route to ask Google to stop flagging a specific
+   certificate.
+
+What does **not** work, and is not worth trying: renaming the package, changing
+the signing key, or shipping a "cleaner" build. Each of those makes the new APK a
+stranger to Google *and* to the installed copy, so it would break updates without
+removing the warning.
+
+### Why the key is now pinned
+
+`android/app/signing-fingerprint.txt` records the release certificate's SHA-256.
+CI compares it against `apksigner verify --print-certs` and **fails the build** if
+they differ. That is what makes "the same signing key for every APK" a guarantee
+rather than a hope: a replacement keystore could be generated, but it could never
+produce a shippable APK. APKs are signed with v1, v2 and v3 schemes.
+
+If you ever intentionally rotate the key, rotate it through Android's official
+key-rotation API (v3 lineage) so an installed copy still accepts the update, then
+update this file in the same commit.
+
+## 10. What a user can see
+
+Everything that looked like a backend console is gone:
+
+| removed from the UI | still working behind the scenes |
+|---|---|
+| Demucs server URL field | `settings.separationApiUrl` (unchanged default) |
+| `/health`, `/health?force=1`, `/docs`, `/jobs` links | the same endpoints, called by the app |
+| "Real Health Check" / "Deep Processing Test" buttons | the wake-and-retry logic |
+| "Render dashboard" link | — |
+| host names inside progress and error text | plain-language messages |
+
+The WebView enforces it as well: `MainActivity.isAllowedRemote` only permits the
+app's own assets plus the sample libraries and GitHub release hosts. The
+separation host, any status page and every other destination is blocked at the
+network layer, so it cannot appear even if a message somehow contained a link.
+A user-facing test (`SettingsAndUpdateEntry.test.tsx`) asserts that no host,
+endpoint or admin link appears in Settings.
+
+**Version and updates live in one place:** Settings → About shows the version and
+build number, and the only *Check for updates* button in the app sits under it.
+The dialog itself still opens automatically when a newer build is published, so a
+mandatory update is not missed.
