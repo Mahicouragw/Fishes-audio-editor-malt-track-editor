@@ -333,12 +333,23 @@ jobs:
           unzip -p "$APK" assets/version.json | head -5
 
       - name: Regenerate version manifest with the real APK
+        env:
+          # Written with printf so the newlines are real newlines in the JSON,
+          # not the two characters backslash-n (which is what a YAML/GitHub
+          # expression escape produced, and what users saw in the panel).
+          CHANGELOG: ${{ inputs.changelog }}
         run: |
+          if [ -z "${CHANGELOG:-}" ]; then
+            CHANGELOG=$(printf '%s\n%s\n%s' \
+              '- Check for updates now always finishes, even on a slow connection' \
+              '- The update panel can always be closed, so the editor is never blocked' \
+              '- Same signing key as before: updates install in place')
+          fi
           node scripts/write-version-manifest.mjs \
             --name "${{ steps.version.outputs.name }}" \
             --code "${{ steps.version.outputs.code }}" \
             --apk "${{ steps.apk.outputs.file }}" \
-            --changelog "${{ inputs.changelog || '- Check for updates now always finishes, even on a slow connection\n- The update panel can always be closed, so the editor is never blocked\n- Same signing key as before: updates install in place' }}"
+            --changelog "$CHANGELOG"
 
       - uses: actions/upload-artifact@v4
         with:
