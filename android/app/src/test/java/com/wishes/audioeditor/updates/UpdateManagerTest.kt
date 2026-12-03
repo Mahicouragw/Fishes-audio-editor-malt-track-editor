@@ -34,7 +34,8 @@ class UpdateManagerTest {
 
         val removed = UpdateManager.deleteLeftoverApksIn(dir)
 
-        assertEquals(2, removed)
+        // update.apk, update-old.apk and the half-written update.apk.part.
+        assertEquals(3, removed)
         assertFalse(apk.exists())
         assertFalse(older.exists())
         assertTrue("a partial download is not an APK but must still be cleaned", !part.exists())

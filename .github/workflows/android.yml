@@ -29,7 +29,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -183,24 +182,7 @@ jobs:
               tail -40 /tmp/gradle-test.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            # Everything this environment can read back from a run is the code
-            # itself, so the log is pushed to a side branch and opened as a pull
-            # request. Nothing is merged; it is a readable channel, deleted after.
-            BRANCH="ci-logs/${GITHUB_REF_NAME}-${GITHUB_RUN_ID}"
-            mkdir -p ci-logs
-            cp /tmp/gradle-test.log ci-logs/gradle-test.log
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git checkout -b "$BRANCH"
-            git add -f ci-logs/gradle-test.log
-            git commit -m "CI: gradle testReleaseUnitTest failed"
-            git push -f origin "$BRANCH"
-            if command -v gh >/dev/null 2>&1; then
-              GH_TOKEN="${GITHUB_TOKEN}" gh pr create --base "${GITHUB_REF_NAME}" --head "$BRANCH" \
-                --title "CI log: gradle testReleaseUnitTest failed (${GITHUB_RUN_ID})" \
-                --body "Automatic diagnostic pull request. Contains ci-logs/gradle-test.log only. Not for merging." || true
-            fi
-            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status; log in branch $BRANCH"
+            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status"
             exit "$status"
           fi
 
