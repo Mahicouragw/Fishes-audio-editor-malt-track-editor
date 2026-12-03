@@ -165,11 +165,21 @@ jobs:
           set -o pipefail
           # Gradle output is long; keep the interesting part and always annotate
           # the failure so it is visible without the (redirected) log file.
-          ./gradlew :app:testReleaseUnitTest --no-daemon --console=plain 2>&1 | tail -60
-          status=${PIPESTATUS[0]}
+          ./gradlew :app:testReleaseUnitTest --no-daemon --console=plain > /tmp/gradle-test.log 2>&1
+          status=$?
+          tail -60 /tmp/gradle-test.log
           if [ "$status" -ne 0 ]; then
-            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status"
-            find app/build/test-results -name '*.xml' -exec sh -c 'grep -hoE "<failure[^>]*message=\"[^\"]{0,300}" "$1"' _ {} \; 2>/dev/null | head -10
+            # Run logs redirect to a storage host that is not always reachable,
+            # so the interesting part is committed to the branch as well.
+            mkdir -p ci-logs
+            cp /tmp/gradle-test.log ci-logs/gradle-test.log
+            ( find app/build/test-results -name '*.xml' -print0 2>/dev/null | xargs -0 -r grep -l failure | head -5 | xargs -r -I{} cp {} ci-logs/ ) || true
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -f ci-logs
+            git commit -m "CI log: gradle testReleaseUnitTest failed [skip ci]" || true
+            git push || true
+            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status; log committed to ci-logs/"
             exit "$status"
           fi
 
