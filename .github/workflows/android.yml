@@ -178,7 +178,9 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -f ci-logs
             git commit -m "CI log: gradle testReleaseUnitTest failed [skip ci]" || true
-            git push || true
+            # actions/checkout leaves a detached HEAD, so the push must name the
+            # branch explicitly.
+            git push origin "HEAD:${GITHUB_REF_NAME}" || true
             echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status; log committed to ci-logs/"
             exit "$status"
           fi
