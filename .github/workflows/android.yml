@@ -137,14 +137,24 @@ jobs:
       - name: Prove the keystore is valid
         working-directory: android
         run: |
-          set -euo pipefail
-          keytool -list -v \
-            -keystore keystore/wishes-release.jks \
-            -storepass "${WSH_KS_PASS}" \
-            -alias wishes | tee /tmp/keystore.txt
+          set -uo pipefail
+          # A failure here must be readable from the API: run logs redirect to a
+          # storage host, but check annotations do not.
+          annotate() { echo "::error title=Keystore::$1"; }
+          if ! keytool -list -v \
+                -keystore keystore/wishes-release.jks \
+                -storepass "${WSH_KS_PASS}" \
+                -alias wishes > /tmp/keystore.txt 2>/tmp/keystore.err; then
+            annotate "$(tr '\n' ' ' < /tmp/keystore.err | cut -c1-600)"
+            exit 1
+          fi
+          cat /tmp/keystore.txt | head -40
           # The fingerprint is recorded so a future build can be compared against
           # it: if this line ever changes, in-place updates stop working.
-          grep -i 'SHA256:' /tmp/keystore.txt
+          if ! grep -i 'SHA256:' /tmp/keystore.txt; then
+            annotate "keytool listed no SHA256 fingerprint"
+            exit 1
+          fi
         env:
           WSH_KS_PASS: wishes-audio-editor
 
