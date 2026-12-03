@@ -43,9 +43,12 @@ android {
             // Committed on purpose: see android/tools/gen_keystore.py. Android
             // only installs an update in place when the signing key matches the
             // installed app, so this key must outlive every release.
-            val ksFile = rootProject.file("keystore/wishes-release.jks")
+            val ksFile = rootProject.file("keystore/wishes-release.p12")
             if (ksFile.exists()) {
                 storeFile = ksFile
+                // PKCS#12 is a public standard that this machine can write
+                // without keytool; see android/tools/gen_keystore.py.
+                storeType = "PKCS12"
                 storePassword = System.getenv("WSH_KS_PASS") ?: "wishes-audio-editor"
                 keyAlias = System.getenv("WSH_KS_ALIAS") ?: "wishes"
                 keyPassword = System.getenv("WSH_KS_PASS") ?: "wishes-audio-editor"

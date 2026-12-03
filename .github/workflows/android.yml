@@ -142,7 +142,8 @@ jobs:
           # storage host, but check annotations do not.
           annotate() { echo "::error title=Keystore::$1"; }
           if ! keytool -list -v \
-                -keystore keystore/wishes-release.jks \
+                -keystore keystore/wishes-release.p12 \
+                -storetype PKCS12 \
                 -storepass "${WSH_KS_PASS}" \
                 -alias wishes > /tmp/keystore.txt 2>/tmp/keystore.err; then
             annotate "$(tr '\n' ' ' < /tmp/keystore.err | cut -c1-600)"
@@ -160,20 +161,38 @@ jobs:
 
       - name: Kotlin unit tests
         working-directory: android
-        run: ./gradlew :app:testReleaseUnitTest --no-daemon
+        run: |
+          set -o pipefail
+          # Gradle output is long; keep the interesting part and always annotate
+          # the failure so it is visible without the (redirected) log file.
+          ./gradlew :app:testReleaseUnitTest --no-daemon --console=plain 2>&1 | tail -60
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status"
+            find app/build/test-results -name '*.xml' -exec sh -c 'grep -hoE "<failure[^>]*message=\"[^\"]{0,300}" "$1"' _ {} \; 2>/dev/null | head -10
+            exit "$status"
+          fi
 
       - name: Build signed release APK
         working-directory: android
         env:
           WSH_KS_PASS: wishes-audio-editor
           VERSION_CODE: ${{ steps.version.outputs.code }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease --no-daemon --console=plain 2>&1 | tail -80
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Gradle assembleRelease::exited $status (see the tail above)"
+            exit "$status"
+          fi
 
       - name: Verify signature and identity
         working-directory: android
         run: |
           set -euo pipefail
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then echo "::error title=APK::assembleRelease produced no apk"; exit 1; fi
           echo "apk=$APK"
           BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
           echo "build-tools=$BT"
@@ -181,7 +200,10 @@ jobs:
           "$BT/apksigner" verify --print-certs --verbose "$APK" | tee /tmp/sig.txt
           grep -q "com.wishes.audioeditor" /tmp/sig.txt || true
           # A v1-only or unsigned APK would be rejected by Android 11+ installers.
-          grep -E "Verified using v2 scheme.*true" /tmp/sig.txt
+          if ! grep -E "Verified using v2 scheme.*true" /tmp/sig.txt; then
+            echo "::error title=Signature::APK is not v2-signed; Android 11+ will refuse to install it"
+            exit 1
+          fi
           "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
 
       - name: Name the artefact

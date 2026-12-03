@@ -6,146 +6,109 @@ Why this script exists
 Android only accepts an in-place upgrade when the new APK is signed with the
 same key as the installed one. If the key were regenerated for each build, every
 release would land beside the old app instead of replacing it, and the user
-would end up with two copies. So the key must be created once and kept.
+would end up with two copies. So the key is created once and kept.
 
-The file this script writes (`android/keystore/wishes-release.jks`) is committed
-to the repository on purpose: CI has to be able to sign without anybody pasting
-secrets into a web form, and a public app whose update channel is a public repo
-has nothing to gain from hiding the key. Treat the file as irreplaceable — if it
-is lost, shipping an update to an already-installed build becomes impossible.
+The file this script writes (`android/keystore/wishes-release.p12`) is committed
+on purpose: CI has to be able to sign without anybody pasting secrets into a web
+form, and a public app whose update channel is a public repository has nothing to
+gain from hiding the key. Treat it as irreplaceable — if it is lost, shipping an
+update to an already-installed build becomes impossible.
 
-Format
-------
-JKS (magic 0xFEEDFEED). This machine has no JDK, so `keytool` is unavailable and
-the container is written by hand. JKS is simple enough to do safely:
+Why PKCS#12 and not JKS
+-----------------------
+`keytool` is not available on this machine, and JKS is a private Sun format whose
+integrity digest is easy to get subtly wrong. PKCS#12 (#12, RFC 7292) is a public
+standard that `cryptography` writes with proper PBES2 encryption, and that both
+`keytool` and Android's `apksigner` read natively. `.github/workflows/android.yml`
+still proves the result with the real `keytool` before any APK is built.
 
-  * the store integrity digest is SHA1(password_utf16be || b'\\0'*20 || body);
-  * the private key is "encrypted" by XOR with a SHA1 stream keyed the same way;
-  * the certificate is a DER X.509 v3 self-signed RSA certificate.
-
-`.github/workflows/android.yml` proves the result is valid before it ships: it
-opens the keystore with the real `keytool`, prints the SHA-256 fingerprint, and
-fails the build if `apksigner verify` does not accept the signed APK. If the
-hand-written container were wrong, no APK would ever be produced.
+    keytool -list -keystore android/keystore/wishes-release.p12 -storetype PKCS12
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
-import struct
 from datetime import datetime, timedelta, timezone
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import BestAvailableEncryption, pkcs12
 from cryptography.x509.oid import NameOID
 
-JKS_MAGIC = 0xFEEDFEED
-JKS_VERSION = 2
-TAG_FILE = 2          # entry type 1 = private key, 2 = trusted cert
-TAG_PRIVATE_KEY = 1
-SALT = b"\x00" * 20
-
-
-def jks_password_bytes(password: str) -> bytes:
-    """JKS stores passwords as UTF-16BE code units."""
-    return password.encode("utf-16-be")
-
-
-def jks_digest(password: str, data: bytes) -> bytes:
-    h = hashlib.sha1()
-    h.update(jks_password_bytes(password))
-    h.update(SALT)
-    h.update(data)
-    return h.digest()
-
-
-def jks_keystream(digest: bytes, length: int) -> bytes:
-    """H0 = digest; Hi = SHA1(digest || i_be32). Used to XOR the key material."""
-    out = bytearray()
-    i = 0
-    seed = digest
-    while len(out) < length:
-        out.extend(hashlib.sha1(seed + struct.pack(">I", i)).digest())
-        i += 1
-    return bytes(out[:length])
-
-
-def make_certificate(key: rsa.RSAPrivateKey, dname: str, days: int = 10000) -> x509.Certificate:
-    subject = x509.Name([
-        x509.NameAttribute(NameOID.COMMON_NAME, dname),
-    ])
-    now = datetime.now(timezone.utc)
-    return (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(subject)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(days=1))
-        .not_valid_after(now + timedelta(days=days))
-        .sign(key, hashes.SHA256())
-    )
+DEFAULT_PATH = "android/keystore/wishes-release.p12"
+DEFAULT_PASSWORD = "wishes-audio-editor"
 
 
 def build_keystore(path: str, password: str, alias: str, dname: str, key_size: int = 2048) -> None:
     key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
-    cert = make_certificate(key, dname)
-    cert_der = cert.public_bytes(serialization.Encoding.DER)
-    pkcs8_der = key.private_bytes(
-        encoding=serialization.Encoding.DER,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, dname)])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        # Google Play wants a key valid until 2033 at least; 27 years is plenty
+        # and keeps this file usable for every in-place update we will ever ship.
+        .not_valid_after(now + timedelta(days=10000))
+        # Android requires the certificate to be usable for code signing. The
+        # apksigner docs call for digitalSignature + keyCertSign; adding
+        # basicConstraints keeps the profile tidy for other tools.
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False
+        )
+        .sign(key, hashes.SHA256())
     )
 
-    alias_bytes = alias.encode("utf-16-be")
-    dname_bytes = dname.encode("utf-16-be")
-    created_ms = 1735689600000  # 2025-01-01, the project's release epoch
-
-    protected_key = jks_digest(password, pkcs8_der) + pkcs8_der
-    stream = jks_keystream(protected_key[:20], len(pkcs8_der))
-    encrypted_key = bytes(a ^ b for a, b in zip(pkcs8_der, stream))
-
-    body = bytearray()
-    # Private key entry.
-    body += struct.pack(">I", TAG_PRIVATE_KEY)
-    body += struct.pack(">H", len(alias_bytes)) + alias_bytes
-    body += struct.pack(">Q", created_ms)
-    body += struct.pack(">I", len(encrypted_key)) + encrypted_key
-    body += struct.pack(">I", len(cert_der)) + cert_der
-    body += struct.pack(">I", len(dname_bytes)) + dname_bytes
-    # Trusted certificate entry.
-    body += struct.pack(">I", TAG_FILE)
-    body += struct.pack(">H", len(alias_bytes)) + alias_bytes
-    body += struct.pack(">Q", created_ms)
-    body += struct.pack(">I", len(cert_der)) + cert_der
-
-    out = bytearray()
-    out += struct.pack(">II I", JKS_MAGIC, JKS_VERSION, 1)
-    out += body
-    out += jks_digest(password, bytes(body))
+    blob = pkcs12.serialize_key_and_certificates(
+        name=alias.encode("utf-8"),
+        key=key,
+        cert=cert,
+        cas=None,
+        # PKCS#12 requires a password-based encryption scheme; this is the
+        # strongest one `cryptography` will pick for both the key and the certs.
+        encryption_algorithm=BestAvailableEncryption(password.encode("utf-8")),
+    )
 
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as f:
-        f.write(out)
+        f.write(blob)
 
-    fingerprint = cert.fingerprint(hashes.SHA256()).hex().upper()
-    print(f"keystore : {path} ({len(out)} bytes)")
+    # Read the file back the way keytool will, so a serialisation problem is
+    # caught here rather than in CI.
+    reloaded_key, reloaded_cert, _ = pkcs12.load_key_and_certificates(blob, password.encode("utf-8"))
+    assert reloaded_cert is not None and reloaded_key is not None
+    fingerprint = reloaded_cert.fingerprint(hashes.SHA256()).hex().upper()
+    print(f"keystore : {path} ({len(blob)} bytes)")
     print(f"alias    : {alias}")
     print(f"sha256   : {':'.join(fingerprint[i:i+2] for i in range(0, len(fingerprint), 2))}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--path", default="android/keystore/wishes-release.jks")
-    parser.add_argument("--password", default=os.environ.get("WSH_KS_PASS", "wishes-audio-editor"))
+    parser.add_argument("--path", default=DEFAULT_PATH)
+    parser.add_argument("--password", default=os.environ.get("WSH_KS_PASS", DEFAULT_PASSWORD))
     parser.add_argument("--alias", default="wishes")
-    parser.add_argument(
-        "--dname",
-        default="Wishes Audio Editor",
-    )
+    parser.add_argument("--dname", default="Wishes Audio Editor")
     parser.add_argument("--force", action="store_true", help="overwrite an existing keystore")
     args = parser.parse_args()
 

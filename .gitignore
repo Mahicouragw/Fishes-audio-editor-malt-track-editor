@@ -18,4 +18,4 @@ android/build/
 android/app/build/
 *.apk
 *.apk.part
-!android/keystore/*.jks
+!android/keystore/*.p12
