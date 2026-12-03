@@ -270,7 +270,9 @@ jobs:
           fi
           # Every release must carry the SAME certificate, or Android installs the
           # update beside the old app instead of replacing it.
-          EXPECTED=$(grep -E '^[0-9A-F]{2}:' app/signing-fingerprint.txt | tr -d '[:space:]')
+          # Strip both whitespace and the colons keytool prints, so the compare
+          # is on raw hex from either source.
+          EXPECTED=$(grep -E '^[0-9A-F]{2}:' app/signing-fingerprint.txt | tr -d '[:space:]:' | tr 'a-f' 'A-F')
           ACTUAL=$(grep -i 'certificate SHA-256 digest' /tmp/sig.txt | head -1 | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
           echo "expected sha256: $EXPECTED"
           echo "actual   sha256: $ACTUAL"
