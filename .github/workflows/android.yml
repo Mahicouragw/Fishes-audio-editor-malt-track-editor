@@ -296,7 +296,7 @@ jobs:
             echo "::error title=Permissions::RECORD_AUDIO is missing; recording would never work"
             exit 1
           fi
-          echo "::notice title=Permissions::$(" echo "$PERMS" | tr '\n' ' ')"
+          echo "::notice title=Permissions::$(echo "$PERMS" | tr '\n' ' ')"
           "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
 
       - name: Name the artefact
