@@ -298,22 +298,36 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish release (main only)
-        if: github.ref == 'refs/heads/main'
+      # Every build is downloadable. On main the tag is `v<version>` so the
+      # version.json apk_url resolves; on a branch the tag carries the run id so
+      # a preview never collides with a real release.
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
           APK_FILE: ${{ steps.apk.outputs.file }}
           APK_SHA: ${{ steps.apk.outputs.sha256 }}
+          APK_SIZE: ${{ steps.apk.outputs.size }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          TAG="v$VERSION_NAME"
-          NOTES=$(printf 'Automated build.\n\nSHA-256: `%s`\n' "$APK_SHA")
+          if [ "$REF_NAME" = "main" ]; then
+            TAG="v$VERSION_NAME"
+            TITLE="Wishes Audio Editor $VERSION_NAME"
+            PRERELEASE=""
+          else
+            TAG="apk-preview-$(echo "$REF_NAME" | tr '/' '-')-${{ github.run_number }}"
+            TITLE="Wishes Audio Editor preview ($REF_NAME)"
+            PRERELEASE="--prerelease"
+          fi
+          NOTES=$(printf 'Signed APK built by CI.\n\n- versionName: %s\n- versionCode: %s\n- size: %s\n- SHA-256: `%s`\n\nInstall: allow "install unknown apps" for your file manager or browser, then open the APK. Every future build is signed with the same key, so updates install in place.\n' \
+            "$VERSION_NAME" "${{ steps.version.outputs.code }}" "${APK_SIZE:-unknown}" "$APK_SHA")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_FILE" --clobber
           else
-            gh release create "$TAG" "$APK_FILE" --title "Wishes Audio Editor $VERSION_NAME" --notes "$NOTES"
+            gh release create "$TAG" "$APK_FILE" --title "$TITLE" --notes "$NOTES" $PRERELEASE
           fi
+          echo "::notice title=APK::https://github.com/${{ github.repository }}/releases/download/$TAG/$APK_FILE" 
 
       - name: Deploy the live version.json
         if: github.ref == 'refs/heads/main'
