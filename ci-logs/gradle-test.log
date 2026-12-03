@@ -1,0 +1,34 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+e: file:///home/runner/work/Fishes-audio-editor-malt-track-editor/Fishes-audio-editor-malt-track-editor/android/app/build.gradle.kts:68:13: Smart cast to 'SigningConfig!' is impossible, because 'signingConfig' is a mutable property that could have been changed by this time
+e: file:///home/runner/work/Fishes-audio-editor-malt-track-editor/Fishes-audio-editor-malt-track-editor/android/app/build.gradle.kts:69:13: Smart cast to 'SigningConfig!' is impossible, because 'signingConfig' is a mutable property that could have been changed by this time
+e: file:///home/runner/work/Fishes-audio-editor-malt-track-editor/Fishes-audio-editor-malt-track-editor/android/app/build.gradle.kts:70:13: Smart cast to 'SigningConfig!' is impossible, because 'signingConfig' is a mutable property that could have been changed by this time
+
+FAILURE: Build failed with an exception.
+
+* Where:
+Build file '/home/runner/work/Fishes-audio-editor-malt-track-editor/Fishes-audio-editor-malt-track-editor/android/app/build.gradle.kts' line: 68
+
+* What went wrong:
+Script compilation errors:
+
+  Line 68:             signingConfig.enableV1Signing = true
+                       ^ Smart cast to 'SigningConfig!' is impossible, because 'signingConfig' is a mutable property that could have been changed by this time
+
+  Line 69:             signingConfig.enableV2Signing = true
+                       ^ Smart cast to 'SigningConfig!' is impossible, because 'signingConfig' is a mutable property that could have been changed by this time
+
+  Line 70:             signingConfig.enableV3Signing = true
+                       ^ Smart cast to 'SigningConfig!' is impossible, because 'signingConfig' is a mutable property that could have been changed by this time
+
+3 errors
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 51s
