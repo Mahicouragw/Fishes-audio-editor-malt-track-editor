@@ -198,9 +198,20 @@ Verified, on a real GitHub runner:
   confirms the package id, version and SDK levels.
 * The APK is published as a downloadable release asset.
 
-A signed APK from this pipeline is attached to the `apk-preview-…` release for
-this branch. Install it, then run the update check: the panel appears only when
-the published `version_code` is higher than the installed one.
+### Download the current APK
+
+Every build is published as a release asset (a plain `github.com` URL, no login):
+
+```
+https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases
+```
+
+Main builds are tagged `v<version>` — that is exactly the URL `version.json`
+points at. Branch builds are tagged `apk-preview-<branch>-<run>` and marked
+pre-release, so a preview can never collide with a real release.
+
+Install it, then open **Check for updates**: the panel appears only when the
+published `version_code` is higher than the installed one.
 
 Not verified from the development machine (it has no JDK, no Android SDK, and its
 network cannot reach Google's SDK or Gradle hosts): everything Gradle does. That
