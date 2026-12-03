@@ -182,9 +182,27 @@ jobs:
               tail -40 /tmp/gradle-test.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status (summary attached to this step)"
+            echo "::error title=Kotlin tests::gradle testReleaseUnitTest exited $status"
             exit "$status"
           fi
+
+      - name: Keep the Gradle test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-test-log
+          path: /tmp/gradle-test.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Keep the Gradle build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: /tmp/gradle-build.log
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Build signed release APK
         working-directory: android
