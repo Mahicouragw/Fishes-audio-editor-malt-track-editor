@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 
 /**
@@ -48,11 +50,28 @@ class NativeBridge(
         ),
     ).toString()
 
+    /**
+     * Fetches the version manifest and answers the page.
+     *
+     * The network call happens on an IO coroutine, NOT inside the bridge call:
+     * `@JavascriptInterface` runs on the WebView's JavaBridge thread, and a
+     * blocking HTTP request there (up to 24 s with the old timeouts) stalled the
+     * bridge and could drop the answer entirely, which is what left the update
+     * panel stuck on "Checking for updates…".
+     *
+     * The reply carries [requestId] so the page can route it to the check that
+     * asked for it, even when several are in flight.
+     */
     @JavascriptInterface
-    fun checkForUpdate(manifestUrl: String) {
-        reply { client ->
-            client.put("type", "check")
-            client.put("remote", fetchManifestText(manifestUrl))
+    fun checkForUpdate(manifestUrl: String, requestId: String) {
+        scope.launch {
+            val remote = runCatching { withContext(Dispatchers.IO) { fetchManifestText(manifestUrl) } }
+                .getOrNull()
+            reply(requestId) { client ->
+                client.put("type", "check")
+                client.put("requestId", requestId)
+                if (remote == null) client.put("remote", JSONObject.NULL) else client.put("remote", remote)
+            }
         }
     }
 
@@ -168,14 +187,16 @@ class NativeBridge(
         }
     }
 
-    private fun reply(build: (JSONObject) -> Unit) {
+    private fun reply(requestId: String? = null, build: (JSONObject) -> Unit) {
         val json = JSONObject()
         try {
             build(json)
         } catch (e: Exception) {
             json.put("type", "error").put("message", e.message ?: "native error")
         }
+        if (requestId != null) json.put("requestId", requestId)
         val quoted = JSONObject.quote(json.toString())
-        webView.post { webView.evaluateJavascript("window.wishesNativeReply(null, $quoted)", null) }
+        val id = if (requestId == null) "null" else JSONObject.quote(requestId)
+        webView.post { webView.evaluateJavascript("window.wishesNativeReply($id, $quoted)", null) }
     }
 }
