@@ -29,9 +29,21 @@ WRAPPER_DIR="$GRADLE_USER_HOME/wrapper/dists"
 DIST_NAME=$(basename "$DIST_URL")
 DIST_HASH=$(printf '%s' "$DIST_URL" | cksum | cut -d' ' -f1)
 TARGET_DIR="$WRAPPER_DIR/$DIST_HASH"
-GRADLE_BIN="$TARGET_DIR/gradle/bin/gradle"
 
-if [ ! -x "$GRADLE_BIN" ]; then
+# The distribution unpacks as gradle-<version>/ and the folder name is not part
+# of the contract, so it is located rather than assumed.
+find_gradle_bin() {
+  for candidate in \
+    "$TARGET_DIR/gradle/bin/gradle" \
+    "$TARGET_DIR"/*/bin/gradle \
+    "$TARGET_DIR"/*/*/bin/gradle; do
+    if [ -x "$candidate" ]; then printf '%s' "$candidate"; return 0; fi
+  done
+  return 1
+}
+GRADLE_BIN=$(find_gradle_bin || true)
+
+if [ -z "$GRADLE_BIN" ]; then
   echo "Downloading $DIST_NAME" >&2
   mkdir -p "$TARGET_DIR"
   ZIP="$TARGET_DIR/$DIST_NAME"
@@ -47,7 +59,8 @@ if [ ! -x "$GRADLE_BIN" ]; then
   fi
   unzip -q -o "$ZIP" -d "$TARGET_DIR"
   rm -f "$ZIP"
-  if [ ! -x "$GRADLE_BIN" ]; then
+  GRADLE_BIN=$(find_gradle_bin || true)
+  if [ -z "$GRADLE_BIN" ]; then
     echo "Gradle did not unpack as expected. Contents of $TARGET_DIR:" >&2
     ls -la "$TARGET_DIR" >&2
     exit 1
