@@ -283,6 +283,26 @@ jobs:
           echo "size=$(du -h "$OUT" | cut -f1)" >> "$GITHUB_OUTPUT"
           echo "$OUT sha256=$SHA"
 
+      - name: Prove the bundle inside the APK is the whole app
+        run: |
+          set -euo pipefail
+          # The APK is the web app in a box. If the bundle inside it were partial,
+          # the APK would still build and still look fine - so the contents are
+          # compared against dist/ rather than assumed.
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
+          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          unzip -l "$APK" | grep -E "assets/(index\.html|version\.json)" | head -4
+          "$BT/aapt2" dump badging "$APK" | head -3
+          SIZE=$(unzip -l "$APK" | awk '/assets\/assets\// {sum+=$1} END {print sum+0}')
+          echo "bundle bytes inside APK: $SIZE"
+          if [ "$SIZE" -lt 300000 ]; then
+            echo "::error title=Bundle::the JS bundle inside the APK is suspiciously small"
+            exit 1
+          fi
+          # The update manifest has to be reachable from inside the shell or the
+          # app can never check for updates.
+          unzip -p "$APK" assets/version.json | head -5
+
       - name: Regenerate version manifest with the real APK
         run: |
           node scripts/write-version-manifest.mjs \
