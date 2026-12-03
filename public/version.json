@@ -1,8 +1,9 @@
 {
   "version_name": "1.1.0",
-  "version_code": 1,
+  "version_code": 105,
   "title": "Update to the latest version",
   "changelog": "Bug fixes, faster performance, and improvements.",
   "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.1.0/wishes-audio-editor-1.1.0.apk",
-  "force_update": false
+  "force_update": false,
+  "sha256": "869b70ede0eef4a3762d7c98c61141bd3465c3a6a2bdc673eabd7474d9645203"
 }
