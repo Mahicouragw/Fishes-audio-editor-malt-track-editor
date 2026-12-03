@@ -3,16 +3,16 @@ import { audioData, peak } from './dsp';
 import { decodeWav, encodeWavBlob } from './wav';
 import { ensurePcmWorklet } from './worklet';
 import type { ProgressFn } from './dsp';
+import { getSharedAudioContext } from './audioContext';
 
 export const AUDIO_EXTENSIONS = ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'flac', 'webm'];
 export const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov'];
 
-let decodingContext: AudioContext | null = null;
-
 function getDecodingContext(): AudioContext {
-  if (!globalThis.AudioContext) throw new Error('Web Audio decoding is not available in this browser.');
-  if (!decodingContext || decodingContext.state === 'closed') decodingContext = new AudioContext();
-  return decodingContext;
+  // Decode on the app's one context. Buffers are only guaranteed to be usable on
+  // the context that decoded them, and a second decoding context was another
+  // entry in the browser's small budget.
+  return getSharedAudioContext();
 }
 
 export function extensionOf(name: string): string {

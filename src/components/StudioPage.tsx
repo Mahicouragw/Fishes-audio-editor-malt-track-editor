@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
+import { getSharedAudioContext } from '../audio/audioContext';
 import { Transport } from './Transport';
 import { Timeline } from './Timeline';
 import { CreateTrackMenu } from './CreateTrackMenu';
@@ -82,9 +83,11 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
   }, []);
 
   const getAudioContext = useCallback((): AudioContext => {
-    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-      audioCtxRef.current = new AudioContext();
-    }
+    // The studio plays on the same context as the instrument keyboard, the
+    // backing monitor and the decoder. Browsers cap how many a page may hold and
+    // suspend the rest, which used to silence a held note as soon as playback
+    // started. One context also means one clock for every scheduled sound.
+    audioCtxRef.current = getSharedAudioContext();
     return audioCtxRef.current;
   }, []);
 
@@ -105,8 +108,9 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
   }, [projectId, getEngine]);
 
   useEffect(() => () => {
+    // The shared app context is not ours to close: the instrument keyboard and
+    // the backing monitor may still be sounding through it.
     void getEngine().dispose().catch(() => undefined);
-    void audioCtxRef.current?.close().catch(() => undefined);
     audioCtxRef.current = null;
   }, [getEngine]);
 
@@ -863,7 +867,12 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             />
           )}
           {activeTab === 'record' && (
-            <RecordPanel store={store} position={position} onPrepareRecording={handleBeforeRecording} />
+            <RecordPanel
+              store={store}
+              position={position}
+              onPrepareRecording={handleBeforeRecording}
+              onSeek={(t) => { void handleSeek(t); }}
+            />
           )}
           {activeTab === 'silence' && <SilencePanel store={store} />}
           {activeTab === 'merge' && <MergePanel store={store} />}

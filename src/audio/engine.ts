@@ -1,4 +1,5 @@
 import { clamp } from '../types';
+import { getSharedAudioContext } from './audioContext';
 
 export interface ScheduledClip {
   id: string;
@@ -45,12 +46,27 @@ export class PlaybackEngine {
   private token = 0;
   private volume = 0.85;
   private ducked = false;
+  /**
+   * True only when this engine created its own context. The shared app context
+   * outlives any one engine, and closing it here would silence the keyboard (or
+   * the backing bed) mid-note.
+   */
+  private ownsContext = false;
 
-  constructor(private readonly contextFactory: () => AudioContext = () => new AudioContext()) {}
+  constructor(
+    private readonly contextFactory: () => AudioContext = getSharedAudioContext,
+    /**
+     * Declares whether `contextFactory` hands back a context this engine owns.
+     * Defaults to "own it" for an injected factory so tests keep their teardown;
+     * the shared app context is explicitly not owned.
+     */
+    private readonly factoryOwnsContext: boolean = true,
+  ) {}
 
   private ensureContext(): AudioContext {
     if (this.context && this.context.state !== 'closed') return this.context;
     const context = this.contextFactory();
+    this.ownsContext = this.factoryOwnsContext;
     const master = context.createGain();
     master.gain.value = this.volume;
     const limiter = context.createDynamicsCompressor();
@@ -176,7 +192,11 @@ export class PlaybackEngine {
       return this.play(clips, from, duration, callbacks);
     }
     const context = this.ensureContext();
-    if (context.state === 'suspended') await context.resume();
+    // `interrupted` is iOS's way of saying suspended; both would schedule
+    // sources on a clock that never advances, i.e. total silence.
+    if (context.state === 'suspended' || context.state === 'interrupted') {
+      await context.resume().catch(() => undefined);
+    }
     const lead = Math.max(0, originContextTime - context.currentTime);
     return this.play(clips, from, duration, callbacks, { scheduleLeadSeconds: lead });
   }
@@ -281,6 +301,12 @@ export class PlaybackEngine {
       this.paused = false;
       return;
     }
+    // A resume after a pause is still the first gesture some users give the
+    // page, so the clock may be asleep. Resuming it is what makes sound.
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      await ctx.resume().catch(() => undefined);
+    }
     // No lead-in: capture resumed at the same instant, so the backing must resume now.
     await this.play(this.clips, this.position, this.duration, this.callbacks, { scheduleLeadSeconds: 0 });
   }
@@ -337,7 +363,10 @@ export class PlaybackEngine {
     this.context = null;
     this.master = null;
     this.limiterNode = null;
-    if (context && context.state !== 'closed') await context.close();
+    if (this.ownsContext && context && context.state !== 'closed') {
+      await context.close().catch(() => undefined);
+    }
+    this.ownsContext = false;
   }
 }
 

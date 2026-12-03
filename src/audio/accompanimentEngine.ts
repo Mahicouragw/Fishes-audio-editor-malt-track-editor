@@ -28,6 +28,64 @@ export interface RecordedChordEvent {
   style: string;
 }
 
+
+/**
+ * The instruments each style family actually plays.
+ *
+ * Styles shared one fixed palette before (always the same grand piano,
+ * electric bass, steel guitar and string section), which is why a rock style and
+ * a Bollywood style sounded like the same band playing different rhythms. The
+ * palette also drives preloading, so the first chord of a new style is not
+ * silent while its samples download.
+ */
+interface StyleVoice {
+  piano: string;
+  guitar: string;
+  bass: string;
+  strings: string;
+  drums: string;
+}
+
+const DEFAULT_VOICE: StyleVoice = {
+  piano: 'grand-piano',
+  guitar: 'acoustic-guitar',
+  bass: 'electric-bass',
+  strings: 'string-ensemble',
+  drums: 'acoustic-kit',
+};
+
+export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
+  worship: { piano: 'soft-piano', guitar: 'acoustic-guitar', strings: 'warm-strings', bass: 'fingerstyle-bass' },
+  'slow-worship': { piano: 'soft-piano', strings: 'warm-strings', bass: 'fingerstyle-bass' },
+  'contemporary-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'warm-strings', drums: 'acoustic-kit' },
+  'piano-ballad': { piano: 'concert-piano', strings: 'warm-strings', bass: 'acoustic-bass' },
+  ballad: { piano: 'concert-piano', strings: 'string-quartet', bass: 'acoustic-bass' },
+  classical: { piano: 'concert-piano', strings: 'string-quartet', guitar: 'nylon-guitar' },
+  cinematic: { piano: 'concert-piano', strings: 'epic-orchestra', drums: 'acoustic-kit', guitar: 'acoustic-guitar' },
+  ambient: { piano: 'tine-piano', strings: 'epic-orchestra', guitar: 'clean-electric-guitar' },
+  gospel: { piano: 'bright-piano', bass: 'pick-bass', drums: 'acoustic-kit' },
+  pop: { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass' },
+  rock: { piano: 'bright-piano', guitar: 'overdrive-guitar', bass: 'pick-bass' },
+  'rock-anthem': { piano: 'bright-piano', guitar: 'overdrive-guitar', bass: 'pick-bass', strings: 'ostinato-strings', drums: 'acoustic-kit' },
+  'soft-rock': { piano: 'upright-piano', guitar: 'clean-electric-guitar', bass: 'fingerstyle-bass' },
+  country: { piano: 'upright-piano', guitar: 'steel-guitar', bass: 'fingerstyle-bass' },
+  acoustic: { piano: 'soft-piano', guitar: 'nylon-guitar', bass: 'acoustic-bass' },
+  jazz: { piano: 'jazz-guitar', guitar: 'jazz-guitar', bass: 'acoustic-bass', drums: 'jazz-kit', strings: 'string-quartet' },
+  'jazz-waltz': { piano: 'upright-piano', guitar: 'jazz-guitar', bass: 'acoustic-bass', drums: 'jazz-kit', strings: 'string-quartet' },
+  funk: { piano: 'tine-piano', guitar: 'muted-guitar', bass: 'slap-bass', drums: 'acoustic-kit' },
+  edm: { piano: 'digital-stage-piano', guitar: 'clean-electric-guitar', bass: 'synth-bass', strings: 'epic-orchestra', drums: 'dj-kit' },
+  'hip-hop': { piano: 'tine-piano', guitar: 'muted-guitar', bass: 'synth-bass', strings: 'cinematic-strings', drums: 'house-kit' },
+  bollywood: { piano: 'bright-piano', guitar: 'acoustic-guitar', strings: 'orchestral-strings', bass: 'fingerstyle-bass', drums: 'dholak' },
+  'indian-classical': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'indian-keherwa': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'indian-jhaptal': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'indian-rupak': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'indian-dadra': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'indian-kaherva-fast': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'indian-tilwada': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  christmas: { piano: 'grand-piano', strings: 'warm-strings', guitar: 'acoustic-guitar', drums: 'acoustic-kit' },
+};
+
 const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
   kick: { instrumentId: 'kick', midi: 36 },
   snare: { instrumentId: 'snare', midi: 38 },
@@ -177,27 +235,44 @@ export class AccompanimentEngine {
     this.transpose = semi;
   }
 
+  /** The instruments this style plays. */
+  private voice(): StyleVoice {
+    return { ...DEFAULT_VOICE, ...(STYLE_VOICES[this.style] ?? {}) };
+  }
+
   private preloadChordSamples(chord: DetectedChord): void {
     const tones = chordTones(chord);
-    if (this.style === 'indian-classical') {
+    const voice = this.voice();
+    // Every style warms the exact samples it is about to play. Previously only
+    // two styles preloaded anything, so the first bar of any other style was
+    // silent (or its first chord arrived late) while the samples downloaded.
+    if (this.usesTabla()) {
       void this.engine.preloadNotes('tabla', Object.values(TABLA_BOL_MIDI)).catch(() => undefined);
       void this.engine.preloadNotes('tanpura', tones.tanpura).catch(() => undefined);
-      return;
     }
     if (this.style === 'christmas') {
       // Christmas preset: bells, sleigh bells, soft shaker and warm strings.
       void this.engine.preloadNotes('tubular-bells', tones.piano.map((m) => clamp(m + 12, 48, 96))).catch(() => undefined);
-      void this.engine.preloadNotes('warm-strings', tones.strings).catch(() => undefined);
       void this.engine.preloadNotes('sleigh-bells', [60, 61]).catch(() => undefined);
       void this.engine.preloadNotes('shaker', [60, 61]).catch(() => undefined);
-      if (this.volumes.piano > 0.001) {
-        void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
-      }
-      return;
     }
-    void this.engine.preloadNotes('grand-piano', tones.piano).catch(() => undefined);
-    void this.engine.preloadNotes('string-ensemble', tones.strings).catch(() => undefined);
-    void this.engine.preloadNotes('electric-bass', [tones.bass]).catch(() => undefined);
+    if (this.volumes.piano > 0.001) {
+      void this.engine.preloadNotes(voice.piano, tones.piano).catch(() => undefined);
+    }
+    if (this.volumes.strings > 0.001) {
+      void this.engine.preloadNotes(voice.strings, tones.strings).catch(() => undefined);
+    }
+    if (this.volumes.guitar > 0.001) {
+      void this.engine.preloadNotes(voice.guitar, tones.guitar).catch(() => undefined);
+    }
+    if (this.volumes.bass > 0.001) {
+      void this.engine.preloadNotes(voice.bass, [tones.bass]).catch(() => undefined);
+    }
+  }
+
+  /** True when the style's rhythm is carried by tabla bols. */
+  private usesTabla(): boolean {
+    return getPattern(this.style, this.section).some((step) => (step.tabla ?? []).length > 0);
   }
 
   setChord(chord: DetectedChord | null) {
@@ -392,6 +467,7 @@ export class AccompanimentEngine {
     const master = this.accompanimentVolume;
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
+    const voice = this.voice();
 
     if (stepData.drums && this.volumes.drums > 0.001) {
       const velocity = clamp(0.85 * master * this.volumes.drums, 0, 1);
@@ -441,7 +517,7 @@ export class AccompanimentEngine {
       const bassMidi = bassMidiForStep(chord, stepData.bass);
       const bassDuration = Math.max(stepSec * (stepData.bassHoldSteps ?? 4), 0.55);
       events.push({
-        instrumentId: 'electric-bass',
+        instrumentId: voice.bass,
         midi: bassMidi,
         velocity: clamp(0.8 * master * this.volumes.bass, 0, 1),
         startTime,
@@ -456,7 +532,7 @@ export class AccompanimentEngine {
       for (const idx of stepData.guitar) {
         const midi = tones.guitar[idx % tones.guitar.length];
         events.push({
-          instrumentId: 'acoustic-guitar',
+          instrumentId: voice.guitar,
           midi,
           velocity,
           startTime,
@@ -473,7 +549,7 @@ export class AccompanimentEngine {
       for (const idx of stepData.piano) {
         const midi = tones.piano[idx % tones.piano.length];
         events.push({
-          instrumentId: 'grand-piano',
+          instrumentId: voice.piano,
           midi,
           velocity,
           startTime,
@@ -488,7 +564,7 @@ export class AccompanimentEngine {
       const stringsDuration = Math.max(stepSec * (stepData.stringsHoldSteps ?? 12), 2.0);
       // The Christmas preset uses the warm legato string ensemble; every other
       // style keeps its existing orchestral string section.
-      const stringsInstrument = this.style === 'christmas' ? 'warm-strings' : 'string-ensemble';
+      const stringsInstrument = voice.strings;
       for (const idx of stepData.strings) {
         const midi = tones.strings[idx % tones.strings.length];
         events.push({

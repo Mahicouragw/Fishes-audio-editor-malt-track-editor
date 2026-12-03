@@ -11,6 +11,7 @@ import { clamp } from '../types';
 import { prepareClipData, harmonyClipFactor } from './mixdown';
 import { audioDataToAudioBuffer } from './decode';
 import { PlaybackEngine, type ScheduledClip } from './engine';
+import { getSharedAudioContext } from './audioContext';
 
 /** Default background ducking level during recording (38%, right inside the 35–40% target). */
 export const DEFAULT_RECORDING_DUCK_LEVEL = 0.38;
@@ -102,7 +103,7 @@ export class BackgroundPlaybackMonitor {
   private readonly prepareClipFn: (track: Track, clip: Clip) => Promise<AudioData>;
 
   constructor(options: Pick<BackgroundMonitorOptions, 'contextFactory' | 'engineFactory' | 'prepareClip'> = {}) {
-    this.contextFactory = options.contextFactory ?? (() => new AudioContext());
+    this.contextFactory = options.contextFactory ?? getSharedAudioContext;
     // Resolve the context lazily so a context handed to start() is picked up.
     this.engineFactory = options.engineFactory ?? (() => new PlaybackEngine(() => this.decodeCtx ?? this.contextFactory()));
     this.prepareClipFn = options.prepareClip ?? ((track, clip) => prepareClipData(track, clip));

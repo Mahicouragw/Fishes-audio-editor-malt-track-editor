@@ -119,6 +119,57 @@ describe('every accompaniment style has its own distinct pattern', () => {
     expect(getPattern('ballad', 'mainA').some((s) => (s.strings ?? []).length > 0)).toBe(true);
   });
 
+  it('offers a DJ / club style family that is rhythmically its own', () => {
+    const club = ['edm', 'hip-hop'] as const;
+    for (const id of club) {
+      const pattern = getPattern(id, 'mainA');
+      expect(pattern.some((s) => (s.drums ?? []).length > 0), `${id} has no beat`).toBe(true);
+    }
+    // EDM is four-on-the-floor: a kick on every beat of the bar.
+    const kicks = getPattern('edm', 'mainA').filter((s) => (s.drums ?? []).includes('kick')).length;
+    expect(kicks).toBe(4);
+    // Hip-hop is half-time: the snare lands on 2 and 4 only, and the kick is
+    // sparse, which is the defining contrast with EDM.
+    const snares = getPattern('hip-hop', 'mainA').filter((s) => (s.drums ?? []).includes('snare')).length;
+    expect(snares).toBe(2);
+    const hipHopKicks = getPattern('hip-hop', 'mainA').filter((s) => (s.drums ?? []).includes('kick')).length;
+    expect(hipHopKicks).toBeLessThan(kicks);
+  });
+
+  it('adds a rock-anthem, funk and jazz-waltz that each have their own identity', () => {
+    // Rock anthem drives guitars on the backbeat and never plays a ride.
+    const rock = getPattern('rock-anthem', 'mainA');
+    expect(rock.some((s) => (s.guitar ?? []).length > 0)).toBe(true);
+    expect(rock.some((s) => (s.drums ?? []).includes('ride'))).toBe(false);
+    expect(getPattern('rock', 'mainA')).not.toEqual(rock);
+
+    // Funk is a 16th-note groove: more than half the steps carry a guitar chop.
+    const funkChops = getPattern('funk', 'mainA').filter((s) => (s.guitar ?? []).length > 0).length;
+    expect(funkChops).toBeGreaterThan(8);
+
+    // Jazz waltz swings on the ride but places it differently from the 4/4 jazz style.
+    const waltzRide = getPattern('jazz-waltz', 'mainA').map((s) => (s.drums ?? []).includes('ride'));
+    const jazzRide = getPattern('jazz', 'mainA').map((s) => (s.drums ?? []).includes('ride'));
+    expect(waltzRide).not.toEqual(jazzRide);
+    expect(waltzRide.some(Boolean)).toBe(true);
+  });
+
+  it('adds Bollywood and three more tabla taals, each with its own cycle', () => {
+    const bollywood = getPattern('bollywood', 'mainA');
+    // Filmi groove: tabla carries the rhythm and a string pad is present.
+    expect(bollywood.some((s) => (s.tabla ?? []).length > 0)).toBe(true);
+    expect(bollywood.some((s) => (s.strings ?? []).length > 0)).toBe(true);
+
+    // Dadra is a 6-beat lilting cycle, so its strokes are sparser than the
+    // rolling fast-keherwa, and neither repeats another taal.
+    const dadraHits = getPattern('indian-dadra', 'mainA').filter((s) => (s.tabla ?? []).length > 0).length;
+    const fastHits = getPattern('indian-kaherva-fast', 'mainA').filter((s) => (s.tabla ?? []).length > 0).length;
+    expect(fastHits).toBeGreaterThan(dadraHits);
+    // Tilwada's bayan-heavy opening is a full Dha+Ge, unlike Rupak's khali Tin.
+    expect(getPattern('indian-tilwada', 'mainA')[0].tabla).toEqual(['dha', 'ge']);
+    expect(getPattern('indian-rupak', 'mainA')[0].tabla).toEqual(['tin']);
+  });
+
   it('every style is selectable in the UI and has a tempo and description', () => {
     for (const style of STYLES) {
       expect(style.name.length).toBeGreaterThan(0);

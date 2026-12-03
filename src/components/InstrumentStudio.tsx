@@ -219,7 +219,11 @@ export function InstrumentStudio({
   useEffect(() => () => {
     if (recordTimerRef.current) clearInterval(recordTimerRef.current);
     accompanimentEngine.stop();
-    instrumentEngine.stopAll();
+    // Only the keys this studio actually started. `stopAll()` also stops voices
+    // on the accompaniment and studio-playback channels, and because the whole
+    // app now shares one AudioContext, a blanket stop here could cut a backing
+    // bed that is still being listened to.
+    instrumentEngine.stopChannel('live');
     if (bgMonitorRef.current) void bgMonitorRef.current.dispose().catch(() => undefined);
   }, []);
 

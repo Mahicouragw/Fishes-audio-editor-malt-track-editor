@@ -185,7 +185,7 @@ export function AutomationPanel({
       preset,
     });
     const newId = store.addAutomationRegion(track.id, region);
-    onSelectRegion(newId);
+    if (newId) onSelectRegion(newId);
     store.announce(
       scope === 'whole-track'
         ? `Added whole-track automation ${region.name}`
@@ -383,7 +383,7 @@ export function AutomationPanel({
                         className="btn"
                         aria-label={`Duplicate ${region.name}`}
                         onClick={() => {
-                          const newId = store.duplicateAutomationRegionOnTrack(track.id, region.id, Math.max(5, region.end - region.start));
+                          const newId = store.duplicateAutomationRegionOnTrack(track.id, region.id);
                           if (newId) onSelectRegion(newId);
                         }}
                       >

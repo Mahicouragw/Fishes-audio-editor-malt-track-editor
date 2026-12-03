@@ -13,6 +13,7 @@ import type { AudioData } from '../types';
 import { clamp } from '../types';
 import { audioData } from './dsp';
 import { decodeWav } from './wav';
+import { getSharedAudioContext, keepContextAwake } from './audioContext';
 import {
   getArticulation,
   getInstrument,
@@ -123,14 +124,20 @@ const RELEASE_TC_DIVISOR = 3;
 const RELEASE_STOP_DELAY_MS = 100;
 const RENDER_RELEASE_SEC = 0.06;
 
+/**
+ * How many passes of the recording's own decayed tail a held `natural` note may
+ * ring through before its damper takes over. Three keeps a held key musical
+ * without letting repeated chords build a drone out of the loop.
+ */
+const NATURAL_TAIL_CYCLES = 3;
+
 function defaultContextFactory(): AudioContext {
-  const Ctx =
-    globalThis.AudioContext ||
-    (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) {
-    throw new Error('Web Audio API (AudioContext) is not available in this browser.');
-  }
-  return new Ctx();
+  // One context for the whole app. The keyboard, the backing monitor and studio
+  // playback used to open a context each; once the browser's small budget is
+  // spent it suspends the older ones, and a held note dies mid-sound the moment
+  // a backing track starts. Sharing the context also puts every sound on one
+  // clock, so the backing bed and the keys are sample-aligned.
+  return getSharedAudioContext();
 }
 
 /**
@@ -181,7 +188,13 @@ export class InstrumentEngine {
   }
 
   private ensureContext(): AudioContext {
-    if (this.ctx && this.ctx.state !== 'closed') return this.ctx;
+    if (this.ctx && this.ctx.state !== 'closed') {
+      // The browser may have woken this context from a suspend without telling
+      // anyone (tab return, an interruption). A suspended clock schedules notes
+      // that never sound, so heal it before every note rather than once.
+      keepContextAwake(this.ctx);
+      return this.ctx;
+    }
     const ctx = this.contextFactory();
     const masterGain = ctx.createGain();
     masterGain.gain.value = this.masterVolume;
@@ -509,19 +522,34 @@ export class InstrumentEngine {
       );
 
       // A bowed/blown instrument keeps sounding while the key is held. Loop the
-      // steady middle of the real recording so a hold is not limited by how long
-      // the sampled note happens to be. Percussion and struck/plucked bodies are
-      // never looped: their natural decay is the instrument.
+      // steady body of the real recording so a hold is not limited by how long
+      // the sampled note happens to be.
+      //
+      // Loop points are positions INSIDE the recording, so they must be computed
+      // from `buffer.duration` alone. They used to be derived from
+      // `duration / playbackRate` — the length the note lasts once shifted — and
+      // then compared against the unshifted buffer. Every pitch that reuses a
+      // sample at another rate (any note but the recorded key) therefore asked
+      // for a loop past the end of the buffer, the loop was rejected, and the
+      // held note died when the recording ran out. High notes lost their loop
+      // window entirely and low notes fell off the end: the "strings sound like
+      // a plucked guitar / the note stops while I hold it" report.
+      //
+      // `natural` instruments may carry a loop too. A real piano does not go
+      // silent when its sampled decay ends while the key is still down; the tail
+      // keeps ringing quietly. Looping a late, low-amplitude window of the real
+      // recording reproduces that without inventing any sound, and because the
+      // seam sits in the decayed part it is inaudible.
       let looping = false;
-      if (articulation.mode === 'sustained' && articulation.loop) {
-        const span = buffer.duration / Math.max(0.1, playbackRate);
-        const loopStart = Math.max(0.02, span * articulation.loop.start);
-        const loopEnd = Math.max(loopStart + 0.05, span * articulation.loop.end);
-        if (loopEnd > loopStart && loopEnd <= buffer.duration) {
+      if (articulation.loop) {
+        const bufferDur = buffer.duration;
+        const loopStart = Math.max(0.02, bufferDur * articulation.loop.start);
+        const loopEnd = Math.min(bufferDur * articulation.loop.end, bufferDur - 0.005);
+        if (loopEnd > loopStart + 0.03) {
           try {
             source.loop = true;
             source.loopStart = loopStart;
-            source.loopEnd = Math.min(loopEnd, buffer.duration);
+            source.loopEnd = loopEnd;
             looping = true;
           } catch {
             // A source that cannot loop simply plays its recording once.
@@ -583,10 +611,30 @@ export class InstrumentEngine {
       // Percussion is the one exception: a drum/tabla one-shot has no key
       // release at all, so the only way to honour a short `duration` (e.g. a
       // closed hi-hat choked by an open one) is to end that exact voice.
+      // A held `natural` note (a piano key held down) is not allowed to ring for
+      // ever either. It gets the whole real recording PLUS its own recorded tail
+      // cycled a few times, then it damps itself — long enough to feel like a
+      // held key, short enough that a chord cannot build into a drone.
+      if (
+        looping &&
+        articulation.mode === 'natural' &&
+        (options.duration === undefined || !Number.isFinite(options.duration) || options.duration <= 0)
+      ) {
+        const effectiveBufferDur = buffer.duration / Math.max(0.1, playbackRate);
+        const tailHoldSec = effectiveBufferDur * NATURAL_TAIL_CYCLES;
+        const startOffsetMs = Math.max(0, (startSec - ctx.currentTime) * 1000);
+        voice.autoStopTimer = setTimeout(() => {
+          voice.autoStopTimer = undefined;
+          this.stopVoice(token);
+        }, Math.max(20, startOffsetMs + tailHoldSec * 1000));
+      }
+
       if (options.duration !== undefined && Number.isFinite(options.duration) && options.duration > 0) {
         const effectiveBufferDur = buffer.duration / Math.max(0.1, playbackRate);
         const percussive = articulation.mode === 'percussive';
-        const needsStop = percussive || options.duration < effectiveBufferDur - 0.05;
+        // A looped voice has no end of its own, so a hold longer than the
+        // recording is still a real hold; only a SHORTER duration needs a stop.
+        const needsStop = percussive || (!looping && options.duration < effectiveBufferDur - 0.05);
         if (needsStop) {
           const startOffsetMs = Math.max(0, (startSec - ctx.currentTime) * 1000);
           const stopDelayMs = startOffsetMs + options.duration * 1000;
@@ -851,8 +899,15 @@ export class InstrumentEngine {
       const maxSourceOutSamples = Math.floor(srcLeft.length / ratio);
 
       const percussive = isDrumInstrument(ev.instrumentId);
+      const articulation = getArticulation(ev.instrumentId);
       const hasExplicitDuration = ev.duration !== undefined && Number.isFinite(ev.duration) && ev.duration > 0;
-      const evReleaseSamples = Math.max(1, Math.round((ev.releaseSec ?? RENDER_RELEASE_SEC) * safeRate));
+      // The saved take must use the same release the live performance used, or
+      // a bowed cello decays in 60 ms on the timeline while sounding correctly
+      // under the fingers. A caller may still override it per event.
+      const evReleaseSamples = Math.max(
+        1,
+        Math.round((ev.releaseSec ?? articulation.releaseSec ?? RENDER_RELEASE_SEC) * safeRate),
+      );
 
       // One-shot drums/tabla play their natural recorded decay rather than cutting off on brief key taps.
       // Melodic notes hold for `event.duration` then fade out cleanly over evReleaseSamples.
@@ -863,7 +918,10 @@ export class InstrumentEngine {
         totalNoteSamples = maxSourceOutSamples;
       } else {
         holdSamples = Math.max(1, Math.round(ev.duration! * safeRate));
-        totalNoteSamples = Math.min(maxSourceOutSamples, holdSamples + evReleaseSamples);
+        // The fade is ADDED to the hold, never clamped by how long the recording
+        // happens to be. Clamping was why a held string note stopped dead in the
+        // saved track: the release had nowhere to run.
+        totalNoteSamples = holdSamples + evReleaseSamples;
       }
 
       const startIdx = Math.max(0, start);
@@ -882,14 +940,29 @@ export class InstrumentEngine {
           env = Math.max(0, (1 - relProgress) * (1 - relProgress));
         }
 
+        // A sustained instrument keeps sounding past the end of its recording:
+        // the render holds the real sample's steady body in a loop, exactly as
+        // the live engine does, instead of falling silent mid-note.
+        const sustainLoop = articulation.loop;
+        const canWrap = !percussive && !!sustainLoop;
+        const rawPos = i * ratio;
+        let srcPos = rawPos;
+        if (canWrap) {
+          const loopFrom = srcLeft.length * sustainLoop!.start;
+          const loopTo = srcLeft.length * sustainLoop!.end;
+          const loopSpan = loopTo - loopFrom;
+          if (loopSpan > 1 && rawPos >= loopTo) {
+            srcPos = loopFrom + ((rawPos - loopFrom) % loopSpan);
+          }
+        }
+
         let sL: number;
         let sR: number;
-        if (sameRate) {
+        if (sameRate && !canWrap) {
           if (i >= srcLeft.length) break;
           sL = srcLeft[i];
           sR = srcRight[i];
         } else {
-          const srcPos = i * ratio;
           if (srcPos >= srcLeft.length) break;
           sL = sampleCubic(srcLeft, srcPos);
           sR = sampleCubic(srcRight, srcPos);

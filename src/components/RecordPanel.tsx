@@ -23,11 +23,14 @@ export function RecordPanel({
   store,
   position,
   onPrepareRecording,
+  onSeek,
 }: {
   store: ProjectStore;
   position: number;
   /** Called before the mic opens so the transport can stop a second playback copy. */
   onPrepareRecording?: () => void;
+  /** Moves the transport playhead (used by Rewind so the next take starts there). */
+  onSeek?: (seconds: number) => void;
 }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState('');
@@ -46,6 +49,16 @@ export function RecordPanel({
   const [replaceTake, setReplaceTake] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  /**
+   * Punch-in: record over one window of an existing take and keep the rest.
+   * `punchFrom`/`punchTo` are timeline seconds; `punchArmed` is what the singer
+   * sees. Off by default so ordinary recording is unchanged.
+   */
+  const [punchIn, setPunchIn] = useState(false);
+  const [punchFrom, setPunchFrom] = useState(0);
+  const [punchTo, setPunchTo] = useState(10);
+  const [rewindSeconds, setRewindSeconds] = useState(5);
+  const punchRef = useRef<{ from: number; to: number; trackId: string } | null>(null);
   const recorderRef = useRef<PcmRecorder | null>(null);
   const monitorRef = useRef<BackgroundPlaybackMonitor | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -126,7 +139,16 @@ export function RecordPanel({
     onPrepareRecording?.();
     const recorder = new PcmRecorder();
     recorderRef.current = recorder;
-    const intendedStart = Math.max(0, Number(startPosition.toFixed(3)) || 0);
+    // A punch-in always starts at its in-point, on the track it will punch, and
+    // its out-point is frozen here so a mid-take slider move cannot change what
+    // gets replaced.
+    const punch = punchIn && punchFrom < punchTo
+      ? { from: Math.max(0, punchFrom), to: Math.max(0, punchTo), trackId: targetTrackId }
+      : null;
+    punchRef.current = punch;
+    const intendedStart = punch
+      ? Math.max(0, punch.from)
+      : Math.max(0, Number(startPosition.toFixed(3)) || 0);
     intendedStartRef.current = intendedStart;
     targetTrackRef.current = targetTrackId;
     playbackOriginRef.current = null;
@@ -251,6 +273,32 @@ export function RecordPanel({
         });
         const data = trimAudioHead(result.data, alignment.trimStartSeconds);
         const at = alignment.clipStart;
+        const punch = punchRef.current;
+        punchRef.current = null;
+        if (punch) {
+          // Punch-in: replace exactly that window of the existing take and keep
+          // everything else. `at` is the take's MEASURED start on the timeline,
+          // so the window is applied where the audio really landed rather than
+          // where the singer was told it would land.
+          const punchTo = punch.to;
+          const result2 = await store.punchInRecording(
+            target,
+            data,
+            `Punch ${new Date().toLocaleTimeString()}`,
+            at,
+            punchTo,
+            { silent: true },
+          );
+          if (!mountedRef.current) return;
+          setStatus('');
+          const latencyMs = Math.round(alignment.latencyCompensationSeconds * 1000);
+          setSavedNotice(
+            `Punched in ${formatTime(result2 ? Math.max(0, punchTo - at) : 0)} at ${formatTime(at)}`
+            + ` · ${formatTime(punch.from)}–${formatTime(punchTo)}`
+            + (latencyMs > 0 ? ` · aligned for ${latencyMs} ms device latency` : ''),
+          );
+          return;
+        }
         if (replaceTake) {
           // Only previous takes on the target track are replaced: imported
           // karaoke clips are never in `recordings`, so they are never touched.
@@ -410,7 +458,92 @@ export function RecordPanel({
         </p>
       )}
 
+      {/* Punch-in window and the rewind that puts the playhead in it. */}
+      <div className="punch-row" role="group" aria-label="Punch-in recording">
+        <label className="field checkbox">
+          <input
+            type="checkbox"
+            checked={punchIn}
+            aria-label="Punch in over part of the take"
+            onChange={(e) => {
+              setPunchIn(e.target.checked);
+              if (e.target.checked) setStartPosition(Number(punchFrom.toFixed(3)));
+            }}
+            disabled={recording}
+          />
+          <span>Punch in (re-record one part, keep the rest)</span>
+        </label>
+        {punchIn && (
+          <div className="row">
+            <label className="field">
+              <span>In (s)</span>
+              <input
+                type="number"
+                min={0}
+                step={0.1}
+                value={punchFrom}
+                aria-label="Punch-in start time in seconds"
+                disabled={recording}
+                onChange={(e) => {
+                  const v = Math.max(0, Number(e.target.value) || 0);
+                  setPunchFrom(v);
+                  setPunchTo((t) => Math.max(v + 0.2, t));
+                  setStartPosition(v);
+                  onSeek?.(v);
+                }}
+              />
+            </label>
+            <label className="field">
+              <span>Out (s)</span>
+              <input
+                type="number"
+                min={0}
+                step={0.1}
+                value={punchTo}
+                aria-label="Punch-in end time in seconds"
+                disabled={recording}
+                onChange={(e) => setPunchTo(Math.max(punchFrom + 0.2, Number(e.target.value) || 0))}
+              />
+            </label>
+          </div>
+        )}
+        <label className="field">
+          <span>Rewind by (s)</span>
+          <input
+            type="number"
+            min={0.5}
+            step={0.5}
+            value={rewindSeconds}
+            aria-label="Rewind amount in seconds"
+            disabled={recording}
+            onChange={(e) => setRewindSeconds(Math.max(0.5, Number(e.target.value) || 5))}
+          />
+        </label>
+      </div>
+
       <div className="row">
+        <button
+          type="button"
+          className="btn"
+          aria-label="Rewind"
+          aria-disabled={saving || undefined}
+          onClick={() => {
+            // Move the transport back so the singer can come in before the line.
+            // Punch-in mode also moves the punch window with the playhead, so
+            // Rewind → Record really does start where they are listening.
+            const target = Math.max(0, position - rewindSeconds);
+            if (punchIn) {
+              const length = Math.max(0.2, punchTo - punchFrom);
+              setPunchFrom(target);
+              setPunchTo(target + length);
+              setStartPosition(Number(target.toFixed(3)));
+            }
+            onSeek?.(target);
+            setSavedNotice('');
+          }}
+        >
+          Rewind
+        </button>
         <button
           type="button"
           className="btn btn-primary record-toggle"

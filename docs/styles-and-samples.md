@@ -130,6 +130,62 @@ build if any two styles share a groove.
 | Indian Keherwa | 8-matra Keherwa (Dha Ge Na Ti / Na Ka Dhi Na) — bhajan & film taal |
 | Indian Jhaptal | 10-matra Jhaptal (2+3+2+3) |
 | Indian Rupak | 7-matra Rupak, opening on the khali Tin |
+| Indian Dadra | 6-matra Dadra (Dha Dhin Na / Dha Tin Na), lilting thumri cycle |
+| Indian Fast Keherwa | double-time Keherwa, rolling te/ke between the main bols |
+| Indian Tilwada | 16-matra Tilwada, heavier bayan than Teental |
+| Rock Anthem | overdriven power chords, hard backbeat, eighth-note bass |
+| Funk | 16th-note guitar chops, popping slap bass, tight hats |
+| EDM / Dance | four-on-the-floor kick, off-beat hats, digital-piano hook |
+| Hip-Hop | half-time boom-bap, sparse minor piano loop, sub bass |
+| Jazz Waltz | 3-feel ride and walking bass across the bar |
+| Bollywood | dholak-driven filmi groove, tabla accents, string pad |
+
+### Each style plays its own instruments
+
+Styles used to share one fixed band — always the same grand piano, electric
+bass, steel guitar and string ensemble. That is why a rock style and a Bollywood
+style sounded like the same group playing different rhythms.
+
+`STYLE_VOICES` in `src/audio/accompanimentEngine.ts` gives every style its own
+palette:
+
+| family | piano | guitar | bass | strings | drums |
+|---|---|---|---|---|---|
+| Worship | soft piano | acoustic | fingerstyle bass | warm strings | acoustic kit |
+| Jazz / Jazz Waltz | jazz/upright piano | jazz guitar | acoustic bass | string quartet | jazz kit |
+| Rock / Rock Anthem | bright piano | overdrive guitar | pick bass | ostinato strings | acoustic kit |
+| EDM | digital stage piano | clean electric | synth bass | epic orchestra | DJ / club kit |
+| Hip-Hop | tine piano | muted guitar | synth bass | cinematic strings | house kit |
+| Bollywood | bright piano | acoustic | fingerstyle bass | orchestral strings | dholak |
+| Indian * | harmonium | — | tanpura | string quartet | tabla |
+
+The same palette drives **preloading**. Only two styles used to warm their
+samples, so the first bar of every other style could be silent while its
+instruments downloaded. Now a style loads exactly the samples it is about to
+play.
+
+### Instrument families
+
+83 instruments across seven families. Adding one means adding a definition to
+`src/audio/instruments.ts` and, if it behaves in a special way, an articulation.
+
+| family | examples |
+|---|---|
+| Keyboards | grand / bright / studio / concert grand, upright, soft, tine, reed, digital stage, harpsichord, organs, bells |
+| Strings | solo violin, violin section, viola, cello, double bass, string quartet, orchestral / warm / cinematic / epic strings, ostinato, pizzicato |
+| Guitars | acoustic, classical/nylon, steel, 12-string, jazz, clean, overdrive, distorted, muted |
+| Basses | fingerstyle, pick, slap, acoustic, synth |
+| Drums | acoustic kit, **jazz kit**, electronic, **DJ / club kit (TR-808)**, **house kit (TR-909)**, **dholak**, **tabla**, kick/snare/hat/cymbals/toms/percussion/shaker/woodblock |
+| Orchestral | oboe, clarinet, bassoon, English horn, piccolo, flute, trumpet, trombone, French horn, saxes, timpani, brass section, choir |
+| Indian | tabla, dholak, harmonium, tanpura, sitar, flute |
+
+**About the Dholak.** No dholak recordings are available under an open licence
+in the collections this project uses, and inventing one from a synth would be
+dishonest. The Dholak instrument is therefore voiced from two genuine Indian
+hand-drum sources the project already licenses — loofa's acoustic tabla strokes
+(CC Sampling Plus 1.0, via `tidalcycles/Dirt-Samples`) for the treble Na/Ta/Tin
+strokes, and Philharmonia Orchestra's djembe for the open bass strokes. Its
+description says exactly that.
 
 ---
 
@@ -235,7 +291,32 @@ correct if you re-record a longer take.
 
 ---
 
-## 5. Finger-drag playing (glissando)
+## 5. Punch-in re-record (Rewind + Record)
+
+To re-sing one line of an existing take:
+
+1. Press **Rewind** (next to Record) to move the transport back. The "Rewind by"
+   field sets how far — 5 s by default. It never goes below 0:00.
+2. Tick **Punch in**. Set **In** and **Out** in seconds. The In point also moves
+   the playhead there, so you hear the line you are about to replace.
+3. Press **Record**. The take starts at the In point with the backing bed
+   ducked as usual.
+4. Press **Record** again to stop and save.
+
+Only the audio you actually re-recorded is replaced. The old take is split at
+the In and Out points and its head and tail keep their original asset offsets,
+so nothing shifts in time and nothing outside the window is lost. If you stop
+early, the remainder of the old take stays intact — you never punch a silent
+hole into a performance.
+
+Under the hood this is `store.punchInRecording(trackId, data, name, from, to)`,
+which returns the ids it replaced. `src/components/punchInRecording.test.tsx`
+guards the guarantees above, including the case where the new take is shorter
+than the window.
+
+---
+
+## 6. Finger-drag playing (glissando)
 
 You do not have to lift your finger between notes. Keys capture the pointer and
 map `pointermove` back to the key under your finger, so:
@@ -250,7 +331,7 @@ map `pointermove` back to the key under your finger, so:
 
 ---
 
-## 6. Honest limitations
+## 7. Honest limitations
 
 - Samples are streamed from the public soundfont / sample repositories listed in
   `instruments.ts`. The first time you play a pitch it has to download; the app

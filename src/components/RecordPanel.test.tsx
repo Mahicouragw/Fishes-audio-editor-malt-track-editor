@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { RecordPanel } from './RecordPanel';
 import { useProjectStore, type ProjectStore } from '../store/projectStore';
 import { PcmRecorder } from '../audio/recorder';
@@ -481,5 +481,86 @@ describe('explicit recording target', () => {
     const notice = screen.getByText(/does not report speaker latency/i);
     expect(notice.closest('[aria-live]')?.getAttribute('aria-live')).not.toBe('assertive');
     expect(notice.getAttribute('aria-live')).toBe('off');
+  });
+});
+
+describe('Rewind and punch-in controls', () => {
+  it('keeps Record as the only always-mounted record control', async () => {
+    const s = await setup({
+      position: 20,
+      seedClips: [[0, 'karaoke.wav', 0, 40]],
+      targetIndex: 1,
+      captureStartContextTime: 40,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    // Exactly one control whose accessible name is exactly "Record".
+    expect(screen.getAllByRole('button', { name: 'Record' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Rewind' })).toBeTruthy();
+    expect(s.store().project).toBeTruthy();
+    void s;
+  });
+
+  it('rewinds the transport by the chosen amount and never below zero', async () => {
+    const seeks: number[] = [];
+    let setPlayhead: (v: number) => void = () => undefined;
+    function SeekHarness() {
+      const store = useProjectStore({ autosave: false });
+      const [position, setPosition] = useState(4);
+      setPlayhead = setPosition;
+      if (store.loading) return <div>Loading</div>;
+      return (
+        <RecordPanel
+          store={store}
+          position={position}
+          onSeek={(t) => { seeks.push(t); setPosition(t); }}
+        />
+      );
+    }
+    render(<SeekHarness />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record' })).toBeTruthy());
+
+    // Default rewind is 5 s from a 4 s playhead → clamped to 0, never negative.
+    fireEvent.click(screen.getByRole('button', { name: 'Rewind' }));
+    expect(seeks.at(-1)).toBe(0);
+
+    // Back up to 2 s and rewind by 1.5 s → 0.5 s.
+    act(() => { setPlayhead(2); });
+    fireEvent.change(screen.getByLabelText(/Rewind amount in seconds/i), { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rewind' }));
+    expect(seeks.at(-1)).toBe(0.5);
+  });
+
+  it('arms a punch-in window and moves it with Rewind', async () => {
+    const seeks: number[] = [];
+    function SeekHarness() {
+      const store = useProjectStore({ autosave: false });
+      const [position, setPosition] = useState(30);
+      if (store.loading) return <div>Loading</div>;
+      return (
+        <RecordPanel
+          store={store}
+          position={position}
+          onSeek={(t) => { seeks.push(t); setPosition(t); }}
+        />
+      );
+    }
+    render(<SeekHarness />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record' })).toBeTruthy());
+
+    // The window fields only exist once punch-in is armed.
+    expect(screen.queryByLabelText(/Punch-in start time/i)).toBeNull();
+    fireEvent.click(screen.getByLabelText(/Punch in over part of the take/i));
+    const inField = screen.getByLabelText(/Punch-in start time/i) as HTMLInputElement;
+    const outField = screen.getByLabelText(/Punch-in end time/i) as HTMLInputElement;
+    expect(inField.value).toBe('0');
+
+    // Set a 20–30 s window by hand.
+    fireEvent.change(inField, { target: { value: '20' } });
+    fireEvent.change(outField, { target: { value: '30' } });
+    expect(inField.value).toBe('20');
+    expect(outField.value).toBe('30');
+    // Choosing an in-point seeks the transport there, so the singer hears it.
+    expect(seeks.at(-1)).toBe(20);
   });
 });

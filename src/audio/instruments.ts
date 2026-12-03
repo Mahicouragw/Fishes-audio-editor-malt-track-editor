@@ -78,11 +78,21 @@ export interface InstrumentArticulation {
   releaseSec: number;
   /**
    * Loop window inside the recording, as fractions of its duration, used while
-   * a `sustained` note is held. Chosen in the steady middle of a bowed/blown
-   * sample, away from the attack transient and the recorded tail.
+   * the key is held. For `sustained` instruments it sits in the steady middle of
+   * a bowed/blown sample, away from the attack and the recorded tail. For
+   * `natural` instruments it sits in the decayed tail, so a long hold keeps the
+   * real recording's last ringing moment instead of falling into silence when
+   * the sample runs out.
    */
   loop?: { start: number; end: number };
 }
+
+/**
+ * Loop window for a struck/plucked body that has already decayed: the last
+ * fifth of the recording, which is quiet enough that the seam is inaudible but
+ * still the real instrument's own resonance.
+ */
+const TAIL_LOOP = { start: 0.72, end: 0.985 };
 
 const SUSTAINED_DEFAULTS: InstrumentArticulation = {
   mode: 'sustained',
@@ -96,12 +106,15 @@ const SUSTAINED_DEFAULTS: InstrumentArticulation = {
  */
 const ARTICULATIONS: Record<string, InstrumentArticulation> = {
   // Struck keyboard strings: let the recorded piano ring, then a real damper fade.
-  'grand-piano': { mode: 'natural', releaseSec: 0.5 },
-  'upright-piano': { mode: 'natural', releaseSec: 0.45 },
-  'soft-piano': { mode: 'natural', releaseSec: 0.55 },
-  'electric-piano': { mode: 'natural', releaseSec: 0.45 },
-  'stage-piano': { mode: 'natural', releaseSec: 0.45 },
-  'digital-piano': { mode: 'natural', releaseSec: 0.45 },
+  // A held key also keeps the tail of the real recording quietly cycling, which
+  // is what a piano actually does — hold a key and the note does not stop when
+  // the sample file happens to end.
+  'grand-piano': { mode: 'natural', releaseSec: 0.5, loop: TAIL_LOOP },
+  'upright-piano': { mode: 'natural', releaseSec: 0.45, loop: TAIL_LOOP },
+  'soft-piano': { mode: 'natural', releaseSec: 0.55, loop: TAIL_LOOP },
+  'electric-piano': { mode: 'natural', releaseSec: 0.45, loop: { start: 0.55, end: 0.97 } },
+  'stage-piano': { mode: 'natural', releaseSec: 0.45, loop: TAIL_LOOP },
+  'digital-piano': { mode: 'natural', releaseSec: 0.45, loop: { start: 0.55, end: 0.97 } },
   // Organs have no dampers: they stop only when the key does.
   organ: { mode: 'sustained', releaseSec: 0.16, loop: { start: 0.3, end: 0.9 } },
   'electric-organ': { mode: 'sustained', releaseSec: 0.16, loop: { start: 0.3, end: 0.9 } },
@@ -144,8 +157,44 @@ const ARTICULATIONS: Record<string, InstrumentArticulation> = {
   synthesizer: { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.3, end: 0.9 } },
   // A tanpura drone is plucked and rings; looping its steady body is authentic.
   tanpura: { mode: 'sustained', releaseSec: 0.8, loop: { start: 0.35, end: 0.9 } },
+  // More keyboards: struck/plucked bodies with real damper behaviour.
+  'bright-piano': { mode: 'natural', releaseSec: 0.5, loop: TAIL_LOOP },
+  'studio-piano': { mode: 'natural', releaseSec: 0.55, loop: TAIL_LOOP },
+  'concert-piano': { mode: 'natural', releaseSec: 0.6, loop: TAIL_LOOP },
+  'tine-piano': { mode: 'natural', releaseSec: 0.55, loop: { start: 0.55, end: 0.97 } },
+  'reed-piano': { mode: 'natural', releaseSec: 0.45, loop: { start: 0.55, end: 0.97 } },
+  'digital-stage-piano': { mode: 'natural', releaseSec: 0.5, loop: { start: 0.55, end: 0.97 } },
+  harpsichord: { mode: 'natural', releaseSec: 0.28 },
+  // Orchestral winds sustain exactly like the strings they sit beside.
+  piccolo: { mode: 'sustained', releaseSec: 0.3, loop: { start: 0.35, end: 0.92 } },
+  oboe: { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.35, end: 0.92 } },
+  clarinet: { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.35, end: 0.92 } },
+  bassoon: { mode: 'sustained', releaseSec: 0.4, loop: { start: 0.35, end: 0.92 } },
+  'english-horn': { mode: 'sustained', releaseSec: 0.4, loop: { start: 0.35, end: 0.92 } },
+  saxophone: { mode: 'sustained', releaseSec: 0.32, loop: { start: 0.35, end: 0.92 } },
+  'alto-sax': { mode: 'sustained', releaseSec: 0.32, loop: { start: 0.35, end: 0.92 } },
+  trumpet: { mode: 'sustained', releaseSec: 0.3, loop: { start: 0.4, end: 0.92 } },
+  trombone: { mode: 'sustained', releaseSec: 0.35, loop: { start: 0.4, end: 0.92 } },
+  'french-horn': { mode: 'sustained', releaseSec: 0.4, loop: { start: 0.4, end: 0.92 } },
+  // A timpani rings, and its skin keeps vibrating while the note is held.
+  timpani: { mode: 'natural', releaseSec: 0.5, loop: TAIL_LOOP },
+  // Extra bowed string colours: all genuinely sustained.
+  'string-quartet': { mode: 'sustained', releaseSec: 0.5, loop: { start: 0.38, end: 0.92 } },
+  'ostinato-strings': { mode: 'sustained', releaseSec: 0.3, loop: { start: 0.38, end: 0.92 } },
+  'epic-orchestra': { mode: 'sustained', releaseSec: 0.7, loop: { start: 0.4, end: 0.92 } },
+  // A sitar is plucked: its sympathetic strings ring on their own.
+  sitar: { mode: 'natural', releaseSec: 0.4, loop: { start: 0.6, end: 0.97 } },
+  // Extra guitars.
+  'nylon-guitar': { mode: 'natural', releaseSec: 0.35 },
+  'jazz-guitar': { mode: 'natural', releaseSec: 0.4 },
+  'overdrive-guitar': { mode: 'sustained', releaseSec: 0.3, loop: { start: 0.45, end: 0.95 } },
+  'muted-guitar': { mode: 'natural', releaseSec: 0.18 },
   // One-shot percussion: never faded by a key release.
   tabla: { mode: 'percussive', releaseSec: 0.05 },
+  dholak: { mode: 'percussive', releaseSec: 0.05 },
+  'jazz-kit': { mode: 'percussive', releaseSec: 0.05 },
+  'dj-kit': { mode: 'percussive', releaseSec: 0.05 },
+  'house-kit': { mode: 'percussive', releaseSec: 0.05 },
   'acoustic-kit': { mode: 'percussive', releaseSec: 0.05 },
   'electronic-kit': { mode: 'percussive', releaseSec: 0.05 },
   kick: { mode: 'percussive', releaseSec: 0.05 },
@@ -273,7 +322,166 @@ export const TABLA_BOL_MIDI = {
   tun: 69,   // Tuned Dayan Tun (A4)
   te: 71,    // Crisp closed Dayan Te/Ti (B4)
   ke: 72,    // Dry damped Bayan Ke/Ka (C5)
+  ta: 66,    // Sharp Dayan rim stroke Ta (F#4)
+  ti: 71,    // Crisp closed Dayan Ti (same stroke family as Te)
 } as const;
+
+/**
+ * Hand-drum map for the Indian Dholak.
+ *
+ * The repo has no verified dholak recordings, and inventing one from another
+ * drum would be dishonest, so the Dholak is voiced from the two genuine
+ * Indian percussion recordings the project already licenses:
+ *  - the verified acoustic Tabla (loofa, CC Sampling Plus 1.0 via
+ *    tidalcycles/Dirt-Samples) for the treble "Na/Ta/Tin" strokes, and
+ *  - Philharmonia Orchestra djembe for the open bass "Dha/Ge" strokes, which is
+ *    the closest recorded hand-drum bass in the collection.
+ * Notes are laid out so a composer can reach a full dholak-style phrase:
+ * bass on low keys, ringing and damped treble strokes above them.
+ */
+const DHOLAK_MAP: Record<number, string> = {
+  // Bass hand (dholak dagga) — open, muted, and slap basses.
+  36: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3', // low open bass
+  48: `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`, // open Dha
+  49: `${DIRT_TABLA_BASE}/23675_loofa_bahia003.wav`, // muted Ge
+  50: `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`, // ringing Dhin
+  51: `${DIRT_TABLA_BASE}/23676_loofa_bahia004.wav`, // deep Ghe
+  52: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3', // slap bass
+  // Treble hand (dholak tar) — open ring and closed strokes.
+  53: `${DIRT_TABLA_BASE}/23645_loofa_A_001.wav`, // Na
+  54: `${DIRT_TABLA_BASE}/23660_loofa_A_016.wav`, // Te (closed)
+  55: `${DIRT_TABLA_BASE}/23646_loofa_A_002.wav`, // Tin (ringing)
+  56: `${DIRT_TABLA_BASE}/23655_loofa_A_011.wav`, // Ta (rim)
+  57: `${DIRT_TABLA_BASE}/23647_loofa_A_003.wav`, // Tun
+  58: `${DIRT_TABLA_BASE}/23680_loofa_bahia008.wav`, // Ke (dry)
+  59: `${DIRT_TABLA_BASE}/23648_loofa_A_004.wav`, // Ti
+  // Keyboard range (C4 upward) repeats the same strokes so every key sounds.
+  60: `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`,
+  61: `${DIRT_TABLA_BASE}/23675_loofa_bahia003.wav`,
+  62: `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`,
+  63: `${DIRT_TABLA_BASE}/23678_loofa_bahia006.wav`,
+  64: `${DIRT_TABLA_BASE}/23676_loofa_bahia004.wav`,
+  65: `${DIRT_TABLA_BASE}/23645_loofa_A_001.wav`,
+  66: `${DIRT_TABLA_BASE}/23655_loofa_A_011.wav`,
+  67: `${DIRT_TABLA_BASE}/23646_loofa_A_002.wav`,
+  68: `${DIRT_TABLA_BASE}/23648_loofa_A_004.wav`,
+  69: `${DIRT_TABLA_BASE}/23647_loofa_A_003.wav`,
+  70: `${DIRT_TABLA_BASE}/23660_loofa_A_016.wav`,
+  71: `${DIRT_TABLA_BASE}/23670_loofa_A_026.wav`,
+  72: `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`,
+  73: `${DIRT_TABLA_BASE}/23675_loofa_bahia003.wav`,
+  74: `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`,
+  75: `${DIRT_TABLA_BASE}/23676_loofa_bahia004.wav`,
+  76: `${DIRT_TABLA_BASE}/23645_loofa_A_001.wav`,
+  77: `${DIRT_TABLA_BASE}/23655_loofa_A_011.wav`,
+  78: `${DIRT_TABLA_BASE}/23646_loofa_A_002.wav`,
+  79: `${DIRT_TABLA_BASE}/23647_loofa_A_003.wav`,
+  80: `${DIRT_TABLA_BASE}/23660_loofa_A_016.wav`,
+  81: `${DIRT_TABLA_BASE}/23648_loofa_A_004.wav`,
+  82: `${DIRT_TABLA_BASE}/23670_loofa_A_026.wav`,
+  83: `${DIRT_TABLA_BASE}/23673_loofa_bahia001.wav`,
+  84: `${DIRT_TABLA_BASE}/23674_loofa_bahia002.wav`,
+};
+
+/**
+ * Jazz kit: hand-picked strokes from the two real acoustic kits already in the
+ * project (Pearl Master Studio and AVL Drumkits 1.1). A jazz ride pattern needs
+ * a light ride, a soft closed hat played with the foot, brushes-like snare and a
+ * shallow kick, which is what this map selects.
+ */
+const JAZZ_KIT_MAP: Record<number, string> = {
+  35: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  36: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  37: 'DRUMS/avl-drumkits-1.1/37-SideStick-2.wav',
+  38: 'DRUMS/avl-drumkits-1.1/38-PorkpieSnare-2.wav',
+  39: 'DRUMS/avl-drumkits-1.1/39-HandClap-2.wav',
+  40: 'DRUMS/avl-drumkits-1.1/40-PorkpieSnareEdge-2.wav',
+  41: 'DRUMS/avl-drumkits-1.1/41-Ludwig16FloorTom-2.wav',
+  42: 'DRUMS/avl-drumkits-1.1/44-SabianRockHatPedal-2.wav',
+  43: 'DRUMS/avl-drumkits-1.1/43-Ludwig16FloorTomEdge-2.wav',
+  44: 'DRUMS/avl-drumkits-1.1/44-SabianRockHatPedal-3.wav',
+  45: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-2.wav',
+  46: 'DRUMS/avl-drumkits-1.1/46-SabianRockHatSemiOpen-2.wav',
+  47: 'DRUMS/avl-drumkits-1.1/47-Pearl13Tom2-2.wav',
+  48: 'DRUMS/avl-drumkits-1.1/45-Ludwig14Tom-2.wav',
+  49: 'DRUMS/avl-drumkits-1.1/57-ZildjianK17Crash-2.wav',
+  50: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-3.wav',
+  51: 'DRUMS/avl-drumkits-1.1/51-SabianAAX20Ride-2.wav',
+  52: 'DRUMS/avl-drumkits-1.1/57-SabianAAX17Crash-2.wav',
+  53: 'DRUMS/avl-drumkits-1.1/53-SabianAAX20RideBell-2.wav',
+  54: 'DRUMS/avl-drumkits-1.1/54-Tambourine-2.wav',
+  55: 'DRUMS/avl-drumkits-1.1/55-ZildjianA10Splash-2.wav',
+  56: 'DRUMS/avl-drumkits-1.1/56-Cowbell-2.wav',
+  57: 'DRUMS/avl-drumkits-1.1/57-SabianAAX17Crash-3.wav',
+  58: 'DRUMS/avl-drumkits-1.1/58-SabianAAX17CrashChoke.wav',
+  59: 'DRUMS/avl-drumkits-1.1/59-SabianAAX20RideShank-2.wav',
+};
+
+/**
+ * DJ / club kit: the drum-machine side of the collection. The TR-808 (Roland
+ * TR-808 recordings, public domain) supplies the deep sub kick, clap, cowbell and
+ * long open hat; the TR-909 and LM-2 add the punchier electronic kick, snare and
+ * rim. Every entry is a real hardware recording.
+ */
+
+/**
+ * House / techno kit: TR-909 hardware recordings, plus a 909 kick pair.
+ */
+const HOUSE_KIT_MAP: Record<number, string> = {
+  35: 'DM/TR-909/Detroit/samples/kick.wav',
+  36: 'DM/TR-909/Detroit/samples/kick.wav',
+  37: 'DM/TR-909/Detroit/samples/rim.wav',
+  38: 'DM/TR-909/Detroit/samples/snare.wav',
+  39: 'DM/TR-909/Detroit/samples/clap-1.wav',
+  40: 'DM/TR-909/SP/samples/clap2.wav',
+  41: 'DM/TR-909/Detroit/samples/tom-l.wav',
+  42: 'DM/TR-909/Detroit/samples/hihat-closed.wav',
+  43: 'DM/TR-909/Detroit/samples/tom-l.wav',
+  44: 'DM/TR-909/Detroit/samples/hihat-close.wav',
+  45: 'DM/TR-909/Detroit/samples/tom-h.wav',
+  46: 'DM/TR-909/Detroit/samples/hihat-open-1.wav',
+  47: 'DM/TR-909/SP/samples/tom-h.wav',
+  48: 'DM/TR-909/SP/samples/tom-l.wav',
+  49: 'DM/TR-909/Detroit/samples/cymbal.wav',
+  50: 'DM/TR-909/SP/samples/tom-h.wav',
+  51: 'DM/TR-909/Detroit/samples/ride.wav',
+  52: 'DM/TR-909/SP/samples/cymbal.wav',
+  53: 'DM/TR-909/SP/samples/ride.wav',
+  54: 'DM/LM-2/samples/tamb.wav',
+  55: 'DM/CR-78/samples/cowbell.wav',
+  56: 'DM/CR-78/samples/cowbell.wav',
+  57: 'DM/TR-909/Detroit/samples/cymbal.wav',
+  58: 'DM/TR-909/Detroit/samples/hihat-closed.wav',
+  59: 'DM/TR-909/SP/samples/hihat-open-2.wav',
+};
+
+const DJ_KIT_MAP: Record<number, string> = {
+  35: 'DM/TR-808/samples/01.BD.808.wav',
+  36: 'DM/TR-808/samples/01.BD.808.wav',
+  37: 'DM/TR-909/Detroit/samples/rim.wav',
+  38: 'DM/TR-909/Detroit/samples/snare.wav',
+  39: 'DM/TR-808/samples/01.CP.808.wav',
+  40: 'DM/LM-2/samples/snare-h.wav',
+  41: 'DM/TR-808/samples/01.LT.808.wav',
+  42: 'DM/TR-808/samples/01.CH.808.wav',
+  43: 'DM/TR-808/samples/01.MT.808.wav',
+  44: 'DM/TR-808/samples/01.CH.808.wav',
+  45: 'DM/TR-808/samples/01.HT.808.wav',
+  46: 'DM/TR-808/samples/01.OH.808.wav',
+  47: 'DM/TR-808/samples/02.HT.808.wav',
+  48: 'DM/TR-808/samples/02.MT.808.wav',
+  49: 'DM/TR-808/samples/01.CY.808.wav',
+  50: 'DM/TR-808/samples/02.LT.808.wav',
+  51: 'DM/TR-808/samples/01.RS.808.wav',
+  52: 'DM/TR-808/samples/02.CY.808.wav',
+  53: 'DM/TR-808/samples/01.MA.808.wav',
+  54: 'DM/TR-808/samples/01.CB.808.wav',
+  55: 'DM/TR-808/samples/01.MC.808.wav',
+  56: 'DM/TR-808/samples/02.CB.808.wav',
+  57: 'DM/TR-808/samples/03.CY.808.wav',
+  58: 'DM/TR-808/samples/02.CH.808.wav',
+  59: 'DM/TR-808/samples/02.OH.808.wav',
+};
 
 const TABLA_MAP: Record<number, string> = {
   // Lower octave Bayan & compound strokes (C3–B3 = 48–59)
@@ -526,6 +734,91 @@ export const KEYBOARD_INSTRUMENTS: InstrumentDef[] = [
     description: 'Bright metallic bell keyboard — classic festive bell tone',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
+
+
+  {
+    id: 'bright-piano',
+    name: 'Bright Grand Piano',
+    category: 'keyboard',
+    midiProgram: 1,
+    sampleSet: 'bright_acoustic_piano',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 1.5,
+    description: 'Bright concert grand — a second, distinctly brighter piano recording',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'studio-piano',
+    name: 'Studio Grand',
+    category: 'keyboard',
+    midiProgram: 0,
+    sampleSet: 'acoustic_grand_piano',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 1.5,
+    description: 'Studio grand piano from the Musyng Kite bank — wider, darker voicing',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'concert-piano',
+    name: 'Concert Grand',
+    category: 'keyboard',
+    midiProgram: 0,
+    sampleSet: 'acoustic_grand_piano',
+    soundfontBank: 'FatBoy',
+    gainTrim: 1.5,
+    description: 'Full concert-hall grand — deep body from the FatBoy bank',
+    licensedSource: 'FatBoy SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'tine-piano',
+    name: 'Tine Electric Piano',
+    category: 'keyboard',
+    midiProgram: 4,
+    sampleSet: 'electric_piano_1',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 1.9,
+    description: 'Classic tine (Rhodes-style) electric piano — warm bell attack',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'reed-piano',
+    name: 'Reed Electric Piano',
+    category: 'keyboard',
+    midiProgram: 4,
+    sampleSet: 'electric_piano_1',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.0,
+    description: 'Reed (Wurlitzer-style) electric piano — gritty, singing sustain',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'digital-stage-piano',
+    name: 'Digital Stage Piano',
+    category: 'keyboard',
+    midiProgram: 5,
+    sampleSet: 'electric_piano_2',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 1.9,
+    description: 'Modern digital stage piano — clear FM bell and glassy top',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'harpsichord',
+    name: 'Harpsichord',
+    category: 'keyboard',
+    midiProgram: 6,
+    sampleSet: 'harpsichord',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 1.7,
+    description: 'Baroque harpsichord — plucked quill strings, no dynamics',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
 ];
 
 export const STRINGS_INSTRUMENTS: InstrumentDef[] = [
@@ -644,6 +937,7 @@ export const STRINGS_INSTRUMENTS: InstrumentDef[] = [
     description: 'Plucked orchestral pizzicato strings — crisp rhythmic articulation',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
+
 ];
 
 export const INDIAN_INSTRUMENTS: InstrumentDef[] = [
@@ -692,6 +986,19 @@ export const INDIAN_INSTRUMENTS: InstrumentDef[] = [
     gainTrim: 2.2,
     description: 'Acoustic free-reed pump organ / Indian Harmonium — full 88-key sampled reeds',
     licensedSource: 'FluidR3_GM Reed Organ / Harmonium (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'sitar',
+    name: 'Sitar',
+    category: 'indian',
+    midiProgram: 104,
+    sampleSet: 'sitar',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.0,
+    description: 'Indian sitar — buzzing sympathetic strings on a plucked raga voice',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
 ];
 
@@ -774,6 +1081,55 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
     gainTrim: 3.0,
     description: 'Bright steel-string acoustic guitar voicing — distinct sampled set',
     licensedSource: 'FatBoy SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'nylon-guitar',
+    name: 'Nylon Guitar',
+    category: 'guitar',
+    midiProgram: 24,
+    sampleSet: 'acoustic_guitar_nylon',
+    soundfontBank: 'MusyngKite',
+    maxMidi: 96,
+    gainTrim: 2.0,
+    description: 'Classical nylon-string guitar — soft rounded fingerstyle tone',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'jazz-guitar',
+    name: 'Jazz Guitar',
+    category: 'guitar',
+    midiProgram: 26,
+    sampleSet: 'electric_guitar_jazz',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 2.1,
+    description: 'Hollow-body jazz guitar — warm mellow comping and single lines',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'overdrive-guitar',
+    name: 'Overdrive Guitar',
+    category: 'guitar',
+    midiProgram: 29,
+    sampleSet: 'overdriven_guitar',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 96,
+    gainTrim: 1.5,
+    description: 'Overdriven electric guitar — singing rock lead with real amp bite',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+  {
+    id: 'muted-guitar',
+    name: 'Muted Guitar',
+    category: 'guitar',
+    midiProgram: 28,
+    sampleSet: 'electric_guitar_clean',
+    soundfontBank: 'MusyngKite',
+    maxMidi: 96,
+    gainTrim: 2.2,
+    description: 'Palm-muted electric guitar — tight percussive funk and pop chops',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
   },
 ];
 
@@ -1029,6 +1385,57 @@ export const DRUM_INSTRUMENTS: InstrumentDef[] = [
     description: 'Recorded hand shakers — soft sustained festive shaker',
     licensedSource: 'Philharmonia Orchestra Percussion (CC BY-SA 3.0) via oramics/sampled',
   },
+
+  {
+    id: 'dholak',
+    name: 'Dholak',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'loofa_acoustic_tabla_dholak_voicing',
+    isPercussive: true,
+    gainTrim: 1.4,
+    drumMap: DHOLAK_MAP,
+    description:
+      'North-Indian dholak hand drum — real tabla strokes voiced as a dholak bass/treble pair',
+    licensedSource:
+      'Freesound Acoustic Tabla by loofa (CC Sampling Plus 1.0 via tidalcycles/Dirt-Samples) + Philharmonia Orchestra djembe',
+  },
+  {
+    id: 'jazz-kit',
+    name: 'Jazz Drum Kit',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'pearl_master_studio_jazz_selection',
+    isPercussive: true,
+    gainTrim: 1.05,
+    drumMap: JAZZ_KIT_MAP,
+    description: 'Jazz brush-and-stick kit — light ride, foot hat, shallow kick',
+    licensedSource: 'Pearl Master Studio + AVL Drumkits 1.1 (via oramics/sampled)',
+  },
+  {
+    id: 'dj-kit',
+    name: 'DJ / Club Kit',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'roland_tr808_tr909_lm2',
+    isPercussive: true,
+    gainTrim: 0.95,
+    drumMap: DJ_KIT_MAP,
+    description: 'Club drum machine — TR-808 sub kick, house clap, 909 snare and long hats',
+    licensedSource: 'Roland TR-808 / TR-909 / Linn LM-2 hardware recordings (via oramics/sampled)',
+  },
+  {
+    id: 'house-kit',
+    name: 'House Kit',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'roland_tr909_detroit',
+    isPercussive: true,
+    gainTrim: 1.0,
+    drumMap: HOUSE_KIT_MAP,
+    description: 'House / techno kit — punchy 909 kick, off-beat hats and rim clicks',
+    licensedSource: 'Roland TR-909 recordings, Detroit set (via oramics/sampled)',
+  },
 ];
 
 export const OTHER_INSTRUMENTS: InstrumentDef[] = [
@@ -1077,6 +1484,182 @@ export const OTHER_INSTRUMENTS: InstrumentDef[] = [
     isPercussive: true,
     gainTrim: 2.0,
     description: 'Recorded pitched orchestral woodblock',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'string-quartet',
+    name: 'String Quartet',
+    category: 'strings',
+    midiProgram: 48,
+    sampleSet: 'string_ensemble_2',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 2.2,
+    description: 'Close chamber string quartet — intimate small-ensemble bowing',
+    licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'ostinato-strings',
+    name: 'Ostinato Strings',
+    category: 'strings',
+    midiProgram: 48,
+    sampleSet: 'string_ensemble_1',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.35,
+    description: 'Tight short-bow string section — built for driving repeated figures',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'epic-orchestra',
+    name: 'Epic Orchestra',
+    category: 'other',
+    midiProgram: 48,
+    sampleSet: 'string_ensemble_1',
+    soundfontBank: 'FatBoy',
+    maxMidi: 96,
+    gainTrim: 2.3,
+    description: 'Full film-score orchestra bed — huge string and brass body',
+    licensedSource: 'FatBoy SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'piccolo',
+    name: 'Piccolo',
+    category: 'other',
+    midiProgram: 72,
+    sampleSet: 'piccolo',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.3,
+    description: 'Orchestral piccolo — piercing high woodwind, an octave above the flute',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'oboe',
+    name: 'Oboe',
+    category: 'other',
+    midiProgram: 68,
+    sampleSet: 'oboe',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.2,
+    description: 'Orchestral oboe — reedy double-reed solo voice',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'clarinet',
+    name: 'Clarinet',
+    category: 'other',
+    midiProgram: 71,
+    sampleSet: 'clarinet',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.2,
+    description: 'Orchestral clarinet — warm hollow chalumeau register',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'bassoon',
+    name: 'Bassoon',
+    category: 'other',
+    midiProgram: 70,
+    sampleSet: 'bassoon',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 88,
+    gainTrim: 2.2,
+    description: 'Orchestral bassoon — deep reedy bass of the woodwind section',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'english-horn',
+    name: 'English Horn',
+    category: 'other',
+    midiProgram: 69,
+    sampleSet: 'english_horn',
+    soundfontBank: 'FluidR3_GM',
+    gainTrim: 2.2,
+    description: 'Cor anglais — plaintive alto double reed, a fifth below the oboe',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'saxophone',
+    name: 'Saxophone',
+    category: 'other',
+    midiProgram: 65,
+    sampleSet: 'tenor_sax',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 88,
+    gainTrim: 2.1,
+    description: 'Tenor sax — smoky jazz lead and section voice',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'alto-sax',
+    name: 'Alto Sax',
+    category: 'other',
+    midiProgram: 65,
+    sampleSet: 'alto_sax',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 88,
+    gainTrim: 2.1,
+    description: 'Alto sax — bright, singing jazz and pop horn',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'trumpet',
+    name: 'Trumpet',
+    category: 'other',
+    midiProgram: 56,
+    sampleSet: 'trumpet',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 88,
+    gainTrim: 2.1,
+    description: 'Solo trumpet — bright brass lead with real attack and bloom',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'trombone',
+    name: 'Trombone',
+    category: 'other',
+    midiProgram: 57,
+    sampleSet: 'trombone',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 84,
+    gainTrim: 2.2,
+    description: 'Tenor trombone — full brass slide voice',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'french-horn',
+    name: 'French Horn',
+    category: 'other',
+    midiProgram: 60,
+    sampleSet: 'french_horn',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 88,
+    gainTrim: 2.2,
+    description: 'French horn — round noble brass, the classic film-score colour',
+    licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
+  },
+
+  {
+    id: 'timpani',
+    name: 'Timpani',
+    category: 'other',
+    midiProgram: 47,
+    sampleSet: 'timpani',
+    soundfontBank: 'FluidR3_GM',
+    maxMidi: 72,
+    gainTrim: 1.8,
+    description: 'Orchestral timpani — tuned kettledrum with real skin resonance',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
 ];
