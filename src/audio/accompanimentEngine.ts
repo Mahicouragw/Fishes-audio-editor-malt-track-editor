@@ -418,6 +418,7 @@ export class AccompanimentEngine {
           channel: 'accompaniment',
           duration: ev.duration,
           releaseSec: ev.releaseSec,
+          group: ev.group,
         })
         .catch((err) => {
           this.onError?.(err instanceof Error ? err : new Error(String(err)));
@@ -464,6 +465,10 @@ export class AccompanimentEngine {
   ): Array<NoteEvent & { instrumentId: string }> {
     const events: Array<NoteEvent & { instrumentId: string }> = [];
     const tones = chordTones(chord);
+    // Every sustained chord voice belongs to the chord currently sounding. When
+    // the next chord starts, its voices release these through their own musical
+    // release — instead of the old harmony looping on under the new one.
+    const chordGroup = `chord:${chord.root}:${chord.type}`;
     const master = this.accompanimentVolume;
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
@@ -499,7 +504,13 @@ export class AccompanimentEngine {
 
     if (stepData.tanpura && this.volumes.strings > 0.001) {
       const velocity = clamp(0.55 * master * this.volumes.strings, 0, 1);
-      const tanpuraDuration = Math.max(stepSec * 16, 3.2);
+      // A tanpura is a drone: it is meant to ring across the chord change, but
+      // NOT to overlap itself. Each note now holds just under two bars and every
+      // note of the same drone re-plucks into the same small group, replacing
+      // the one before. The old version held a full bar with no way to stop a
+      // looped voice, so a chord change left the previous drone ringing under
+      // the new chord forever.
+      const tanpuraDuration = Math.min(Math.max(stepSec * 15, 2.2), 6);
       for (const idx of stepData.tanpura) {
         const midi = tones.tanpura[idx % tones.tanpura.length];
         events.push({
@@ -508,7 +519,9 @@ export class AccompanimentEngine {
           velocity,
           startTime,
           duration: tanpuraDuration,
-          releaseSec: 0.35,
+          releaseSec: 0.6,
+          // Notes sharing a group replace each other, so a drone cannot stack.
+          group: 'tanpura-drone',
         });
       }
     }
@@ -538,6 +551,7 @@ export class AccompanimentEngine {
           startTime,
           duration: guitarDuration,
           releaseSec: 0.18,
+          group: chordGroup,
         });
       }
     }
@@ -555,6 +569,7 @@ export class AccompanimentEngine {
           startTime,
           duration: pianoDuration,
           releaseSec: 0.24,
+          group: chordGroup,
         });
       }
     }
@@ -574,6 +589,7 @@ export class AccompanimentEngine {
           startTime,
           duration: stringsDuration,
           releaseSec: 0.35,
+          group: chordGroup,
         });
       }
     }
@@ -591,6 +607,7 @@ export class AccompanimentEngine {
           startTime,
           duration: bellDuration,
           releaseSec: 0.32,
+          group: chordGroup,
         });
       }
     }
@@ -625,6 +642,7 @@ export class AccompanimentEngine {
           startTime,
           duration: brassDuration,
           releaseSec: 0.2,
+          group: chordGroup,
         });
       }
     }
@@ -640,6 +658,7 @@ export class AccompanimentEngine {
           channel: 'accompaniment',
           duration: ev.duration,
           releaseSec: ev.releaseSec,
+          group: ev.group,
         })
         .catch((err) => {
           this.onError?.(err instanceof Error ? err : new Error(String(err)));

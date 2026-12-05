@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InstrumentEngine, SampleUnavailableError } from './instrumentEngine';
+import { InstrumentEngine, SampleUnavailableError, VOICE_NET_GAIN } from './instrumentEngine';
 import { getArticulation } from './instruments';
 import { getInstrument, getSampleUrl } from './instruments';
 import { audioData } from './dsp';
@@ -386,6 +386,61 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     expect(harness.sources[0].buffer?.getChannelData(1)[10]).toBeCloseTo(-0.5, 2);
   });
 
+  it('keeps every real ensemble under the limiter ceiling instead of clipping at full scale', async () => {
+    // Round 7: every voice summed to ~17x full scale into a 2 ms compressor, and
+    // the audible result was crackle. The fix is two-part: per-voice headroom so
+    // a stack is not absurdly hot, and a soft-knee limiter that is the last thing
+    // in the chain. This test reads the compressor the engine ACTUALLY builds and
+    // applies its static curve, so tuning one without the other fails here.
+    const harness = createTestAudioHarness();
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch({}),
+    });
+    // Touch the bus so the compressor node is created.
+    await engine.playNote(60, 0.5, 'acoustic-guitar', { channel: 'live' }).catch(() => {});
+    const limiter = (harness.ctx.createDynamicsCompressor as unknown as { mock: { results: Array<{ value: Record<string, { value: number }> }> } })
+      .mock.results[0]?.value;
+    expect(limiter, 'engine must build a limiter on the master bus').toBeTruthy();
+    const thresholdDb = limiter.threshold.value;
+    const kneeDb = limiter.knee.value;
+    const ratio = limiter.ratio.value;
+    expect(kneeDb).toBeGreaterThan(0);
+
+    // Static transfer of a soft-knee downward compressor (the standard curve).
+    const limited = (x: number) => {
+      const xDb = 20 * Math.log10(x);
+      const over = xDb - thresholdDb;
+      if (over <= -kneeDb / 2) return xDb;
+      if (over >= kneeDb / 2) return thresholdDb + over / ratio;
+      const t = over + kneeDb / 2;
+      return xDb + (1 / ratio - 1) * ((t * t) / (2 * kneeDb));
+    };
+    const peakFs = (x: number) => 10 ** (limited(x) / 20);
+
+    const loudestTrim = Math.max(
+      ...['string-ensemble', 'warm-strings', 'grand-piano', 'soft-piano', 'tanpura', 'brass-section'].map(
+        (id) => getInstrument(id)?.gainTrim ?? 0,
+      ),
+    );
+    // A real four-part accompaniment at DEFAULT_VOLUMES: strings pad, piano
+    // chord, bass and guitar sounding together. Measured at 10.5x full scale
+    // before the fix.
+    const denseEnsemble = 10.5 * VOICE_NET_GAIN;
+    expect(peakFs(denseEnsemble)).toBeLessThan(1);
+    // A pathological stack must still be bounded — no >0 dBFS sample can escape.
+    const worstCase = loudestTrim * 1.0 * VOICE_NET_GAIN * 12;
+    expect(peakFs(worstCase)).toBeLessThan(1);
+    // A single loud note must stay clearly audible rather than being squashed.
+    const singleLoudNote = 0.85 * 2.4 * VOICE_NET_GAIN;
+    expect(peakFs(singleLoudNote)).toBeGreaterThan(0.25);
+    // And the limiter should not be doing heavy gain reduction on a normal note:
+    // it is a safety net, not the sound.
+    expect(limited(singleLoudNote)).toBeGreaterThan(-6);
+
+    engine.stopAll();
+  });
+
   it('renderToAudioData renders genuine stereo samples with exact timing, velocity, release fade, SRC, and clipping prevention', async () => {
     const harness = createTestAudioHarness(44100);
     const guitarUrl = getSampleUrl('acoustic-guitar', 60);
@@ -415,9 +470,11 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     expect(rendered.sampleRate).toBe(44100);
     // Silence before startTime (0.1s = sample 4410)
     expect(rendered.channels[0][1000]).toBe(0);
-    // Exact stereo ratio & velocity * gainTrim during hold window [0.1s..0.25s]
-    const expectedL = 0.15 * 0.5 * guitarTrim;
-    const expectedR = 0.05 * 0.5 * guitarTrim;
+    // Exact stereo ratio & velocity * gainTrim during hold window [0.1s..0.25s].
+    // The render shares the live bus's staging: per-voice headroom, then one
+    // master makeup. Assert against that same product, not a loose guess.
+    const expectedL = 0.15 * 0.5 * guitarTrim * VOICE_NET_GAIN;
+    const expectedR = 0.05 * 0.5 * guitarTrim * VOICE_NET_GAIN;
     expect(rendered.channels[0][6000]).toBeCloseTo(expectedL, 2);
     expect(rendered.channels[1][6000]).toBeCloseTo(expectedR, 2);
     // Smooth release tail decays after hold end (0.25s = sample 11025) and finishes silent
@@ -451,8 +508,11 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
       0.4,
       44100,
     );
-    // Still audible at 0.2s even though key-tap duration was 0.05s
-    expect(Math.abs(renderedKick.channels[0][Math.round(0.2 * 44100)])).toBeGreaterThan(0.1);
+    // Still audible at 0.2s even though key-tap duration was 0.05s. Compared
+    // against its own expected peak so a gain-staging change cannot make this
+    // pass or fail by accident.
+    const kickPeak = 0.6 * 0.8 * getInstrument('kick')!.gainTrim! * VOICE_NET_GAIN;
+    expect(Math.abs(renderedKick.channels[0][Math.round(0.2 * 44100)])).toBeGreaterThan(kickPeak * 0.1);
 
     // Polyphonic dense chord clipping prevention: peak stays <= 0.95 (never clips > 1.0)
     const loudMix = await engine.renderEventsToAudioData(

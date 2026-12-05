@@ -100,6 +100,63 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
     expect(popMainA[0].brass).toBeUndefined();
   });
 
+  it('releases the previous chord when the harmony changes instead of stacking it underneath', async () => {
+    const { engine } = createHarnessWithAllSamples();
+    const accomp = new AccompanimentEngine(engine);
+    accomp.setStyle('worship'); // strings + soft piano, the reported case
+    accomp.setTempo(120);
+    accomp.setChord(detectChord([48], true)!); // C major
+
+    const events = accomp.buildStepEvents(
+      { strings: [0, 1, 2], piano: [0, 1, 2], stringsHoldSteps: 12, pianoHoldSteps: 8 },
+      detectChord([48], true)!,
+      0,
+    );
+    const fEvents = accomp.buildStepEvents(
+      { strings: [0, 1, 2], piano: [0, 1, 2], stringsHoldSteps: 12, pianoHoldSteps: 8 },
+      detectChord([53], true)!, // F major — the chord the user moved to
+      0,
+    );
+
+    // The two chords must not share a voice group, or the change would be no-op.
+    const cGroup = events.find((e) => e.instrumentId.includes('string'))!.group;
+    const fGroup = fEvents.find((e) => e.instrumentId.includes('string'))!.group;
+    expect(cGroup).toBeTruthy();
+    expect(fGroup).toBeTruthy();
+    expect(cGroup).not.toBe(fGroup);
+
+    // Sound C major, then move to F major the way the transport does.
+    for (const ev of events) {
+      await engine.playNote(ev.midi, ev.velocity, ev.instrumentId, {
+        channel: 'accompaniment',
+        duration: ev.duration,
+        releaseSec: ev.releaseSec,
+        group: ev.group,
+      });
+    }
+    const afterC = engine.getActiveVoiceCount();
+    expect(afterC).toBeGreaterThanOrEqual(3);
+
+    for (const ev of fEvents) {
+      await engine.playNote(ev.midi, ev.velocity, ev.instrumentId, {
+        channel: 'accompaniment',
+        duration: ev.duration,
+        releaseSec: ev.releaseSec,
+        group: ev.group,
+      });
+    }
+
+    // Only the new chord is left sounding; the C major strings were released
+    // rather than held under F major. Measured after the release tail, since a
+    // releasing voice is still audible while it fades.
+    await new Promise((r) => setTimeout(r, 700));
+    const afterF = engine.getActiveVoiceCount();
+    expect(afterF).toBeLessThanOrEqual(fEvents.length);
+    expect(afterF).toBeLessThan(afterC + fEvents.length);
+
+    engine.stopAll();
+  });
+
   it('plays genuine drums, bass, guitar, piano, strings, brass, and woodblock metronome on isolated channels without stopping live melody', async () => {
     const { engine } = createHarnessWithAllSamples();
     const playSpy = vi.spyOn(engine, 'playNote');

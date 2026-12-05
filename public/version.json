@@ -1,9 +1,8 @@
 {
-  "version_name": "1.2.0",
-  "version_code": 113,
+  "version_name": "1.2.1",
+  "version_code": 114,
   "title": "Update to the latest version",
-  "changelog": "- Check for updates now always finishes, even on a slow connection\n- The update panel can always be closed, so the editor is never blocked\n- Same signing key as before: updates install in place",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.2.0/wishes-audio-editor-1.2.0.apk",
-  "force_update": false,
-  "sha256": "ef530c058a9774760f315a07597e498d36b8a7d57e994b24c0b83a30bbce791c"
+  "changelog": "Bug fixes, faster performance, and improvements.",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.2.1/wishes-audio-editor-1.2.1.apk",
+  "force_update": false
 }
