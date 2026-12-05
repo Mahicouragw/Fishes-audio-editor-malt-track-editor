@@ -44,7 +44,16 @@ export interface InstrumentDef {
   isPercussive?: boolean; // true for one-shot drums / tabla / percussion
   minMidi?: number; // lowest audible recorded MIDI note
   maxMidi?: number; // highest audible recorded MIDI note
-  gainTrim?: number; // static loudness calibration applied identically in live + offline render
+  /**
+   * Loudness calibration, applied identically in live and offline render.
+   *
+   * Values ABOVE 1 exist because some soundfonts are recorded very quietly
+   * (the FatBoy upright needs 3.4x to sit at the same level as the others).
+   * They are safe only because the engine divides every voice by a fixed headroom
+   * factor before summing — see `VOICE_HEADROOM` in instrumentEngine.ts. On their
+   * own they would sum to 1700% of full scale on a dense chord and clip hard.
+   */
+  gainTrim?: number;
   /** Relative paths under oramics/sampled OR full https:// URLs for per-MIDI percussion maps. */
   drumMap?: Record<number, string>;
   /** Ordered sample paths (relative to oramics/sampled or full https:// URLs) for cycling across keys. */

@@ -20,6 +20,9 @@ import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
 import { buildSongEvents, songDurationSeconds, type SongId, type SongNoteEvent } from './songs';
 
+/** Sustained accompaniment parts that are released together on a harmony change. */
+const CHORD_PARTS = ['strings', 'piano', 'guitar', 'bells', 'brass'] as const;
+
 export interface RecordedChordEvent {
   time: number;
   chord: DetectedChord | null;
@@ -418,6 +421,7 @@ export class AccompanimentEngine {
           channel: 'accompaniment',
           duration: ev.duration,
           releaseSec: ev.releaseSec,
+          group: ev.group,
         })
         .catch((err) => {
           this.onError?.(err instanceof Error ? err : new Error(String(err)));
@@ -436,6 +440,15 @@ export class AccompanimentEngine {
     if (this.pendingChord && (this.step === 0 || this.step % 4 === 0)) {
       this.currentChord = this.pendingChord;
       this.pendingChord = null;
+      // The harmony is changing: release the sustained parts of the chord that
+      // was sounding. Each fades through its own instrument release, so the old
+      // chord does not keep holding under the new one — and does not stop dead.
+      for (const part of CHORD_PARTS) {
+        this.engine.releaseGroup(`chord-${part}`, 'accompaniment');
+      }
+      // The drone is released too: its notes are re-plucked against the new
+      // chord's tonic rather than left ringing against the new harmony.
+      this.engine.releaseGroup('tanpura-drone', 'accompaniment');
     }
 
     if (this.currentChord) {
@@ -464,6 +477,10 @@ export class AccompanimentEngine {
   ): Array<NoteEvent & { instrumentId: string }> {
     const events: Array<NoteEvent & { instrumentId: string }> = [];
     const tones = chordTones(chord);
+    // Sustained voices are grouped by PART, not by chord. A part re-struck in
+    // the next bar replaces its own previous chord instead of layering on it,
+    // and moving to a new harmony releases every part at once (see `tick`).
+    const groupFor = (part: string) => `chord-${part}`;
     const master = this.accompanimentVolume;
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
@@ -499,7 +516,13 @@ export class AccompanimentEngine {
 
     if (stepData.tanpura && this.volumes.strings > 0.001) {
       const velocity = clamp(0.55 * master * this.volumes.strings, 0, 1);
-      const tanpuraDuration = Math.max(stepSec * 16, 3.2);
+      // A tanpura is a drone: it is meant to ring across the chord change, but
+      // NOT to overlap itself. Each note now holds just under two bars and every
+      // note of the same drone re-plucks into the same small group, replacing
+      // the one before. The old version held a full bar with no way to stop a
+      // looped voice, so a chord change left the previous drone ringing under
+      // the new chord forever.
+      const tanpuraDuration = Math.min(Math.max(stepSec * 15, 2.2), 6);
       for (const idx of stepData.tanpura) {
         const midi = tones.tanpura[idx % tones.tanpura.length];
         events.push({
@@ -508,7 +531,9 @@ export class AccompanimentEngine {
           velocity,
           startTime,
           duration: tanpuraDuration,
-          releaseSec: 0.35,
+          releaseSec: 0.6,
+          // Notes sharing a group replace each other, so a drone cannot stack.
+          group: 'tanpura-drone',
         });
       }
     }
@@ -538,6 +563,7 @@ export class AccompanimentEngine {
           startTime,
           duration: guitarDuration,
           releaseSec: 0.18,
+          group: groupFor('guitar'),
         });
       }
     }
@@ -555,6 +581,7 @@ export class AccompanimentEngine {
           startTime,
           duration: pianoDuration,
           releaseSec: 0.24,
+          group: groupFor('piano'),
         });
       }
     }
@@ -574,6 +601,7 @@ export class AccompanimentEngine {
           startTime,
           duration: stringsDuration,
           releaseSec: 0.35,
+          group: groupFor('strings'),
         });
       }
     }
@@ -591,6 +619,7 @@ export class AccompanimentEngine {
           startTime,
           duration: bellDuration,
           releaseSec: 0.32,
+          group: groupFor('bells'),
         });
       }
     }
@@ -625,6 +654,7 @@ export class AccompanimentEngine {
           startTime,
           duration: brassDuration,
           releaseSec: 0.2,
+          group: groupFor('brass'),
         });
       }
     }
@@ -640,6 +670,7 @@ export class AccompanimentEngine {
           channel: 'accompaniment',
           duration: ev.duration,
           releaseSec: ev.releaseSec,
+          group: ev.group,
         })
         .catch((err) => {
           this.onError?.(err instanceof Error ? err : new Error(String(err)));

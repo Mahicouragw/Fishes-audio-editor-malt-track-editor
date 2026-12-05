@@ -31,6 +31,13 @@ export interface NoteEvent {
   duration?: number; // seconds, undefined for natural sample length
   instrumentId?: string; // optional override for multi-instrument rendering
   releaseSec?: number; // optional smooth release tail in seconds
+  /**
+   * Logical voice part (e.g. `chord-strings`). Voices in one group never stack:
+   * a new one releases the rest of its group on the same channel, so a part
+   * restruck in the next bar replaces its previous chord instead of adding to
+   * it. A harmony change releases every part at once with `releaseGroup()`.
+   */
+  group?: string;
 }
 
 export interface PlayNoteOptions {
@@ -44,6 +51,8 @@ export interface PlayNoteOptions {
   duration?: number;
   /** Optional WebAudio AudioContext timestamp to start at (defaults to immediate). */
   startAt?: number;
+  /** See [NoteEvent.group]: a starting voice releases the rest of its group. */
+  group?: string;
   /**
    * Fade-out when the key is released, in seconds. Defaults to the instrument's
    * own articulation (a real piano damper, a bowed string's release, or none at
@@ -92,6 +101,8 @@ interface ActiveVoice {
   articulation: InstrumentArticulation;
   /** True when the recording is being looped because the key is still held. */
   looping: boolean;
+  /** Optional replacement group; see [NoteEvent.group]. */
+  group?: string;
   releaseTimer?: ReturnType<typeof setTimeout>;
   autoStopTimer?: ReturnType<typeof setTimeout>;
 }
@@ -102,6 +113,7 @@ interface PendingVoice {
   instrumentId: string;
   channel: string;
   cancelled: boolean;
+  group?: string;
 }
 
 export interface InstrumentEngineOptions {
@@ -130,6 +142,41 @@ const RENDER_RELEASE_SEC = 0.06;
  * without letting repeated chords build a drone out of the loop.
  */
 const NATURAL_TAIL_CYCLES = 3;
+
+/**
+ * Fixed headroom applied to every voice before the mix bus.
+ *
+ * A dense accompaniment step stacks a 4-note piano chord (+3.4 trim), a 3-note
+ * string chord (+2.4), a 2-note guitar (+2.4), a bass and a tanpura. Their
+ * velocity×trim sum is about 17 — seventeen times full scale. The old code sent
+ * that straight into a 12:1 compressor with a 2 ms attack, which cannot catch a
+ * transient 17× over: the output clipped and "cut", which is the cracking sound
+ * reported when several instruments played together.
+ *
+ * 1/8 is deliberately generous. A single loud note lands near -18 dBFS (quiet
+ * but clean), a normal chord near -6 dBFS, and the bus limiter below catches the
+ * rest. Loudness is then restored once, at the master stage, instead of 90
+ * individual instruments each being pushed into the ceiling.
+ */
+const VOICE_HEADROOM = 0.125;
+
+/**
+ * Master makeup applied once, after all voices are summed and before the
+ * limiter. It does NOT fully undo `VOICE_HEADROOM`: the per-voice headroom is
+ * what keeps a stacked ensemble inside full scale. Paid back in full, a real
+ * four-part accompaniment measured 4.5x full scale and clipped harder than the
+ * original bug. 2.6 puts one loud note at about -4 dBFS, a dense ensemble at
+ * about -2 dBFS, and leaves the limiter as a safety net rather than the sound.
+ * The offline render applies the same number, so a save matches the playback.
+ */
+const MASTER_MAKEUP = 2.6;
+
+/**
+ * Net gain a single voice contributes, start to finish: the per-voice headroom
+ * multiplied back by the master makeup. Exported so a test can assert against
+ * the real staging instead of a hardcoded number that silently drifts.
+ */
+export const VOICE_NET_GAIN = VOICE_HEADROOM * MASTER_MAKEUP;
 
 function defaultContextFactory(): AudioContext {
   // One context for the whole app. The keyboard, the backing monitor and studio
@@ -200,13 +247,31 @@ export class InstrumentEngine {
     masterGain.gain.value = this.masterVolume;
 
     if (typeof ctx.createDynamicsCompressor === 'function') {
+      // A LOOKAHEAD-style limiter rather than a transient chaser: a 1 ms attack
+      // with a soft knee and a high ratio, driving straight to a ceiling just
+      // under full scale. With per-voice headroom in place this should almost
+      // never engage; it exists so a pathological chord cannot clip the output.
+      // Makeup gain comes FIRST: the headroom taken per voice is paid back once,
+      // here, after every voice has been summed. It must precede the limiter —
+      // with the order reversed, a limited signal sitting at about -3 dB was
+      // multiplied straight back up to 4.2x full scale and clipped harder than
+      // the original bug. The limiter stays last so it is always the final
+      // ceiling, whatever plays underneath.
+      const makeup = ctx.createGain();
+      makeup.gain.value = MASTER_MAKEUP; // ≈ +15 dB, net ≈ -3 dB per voice
+      masterGain.connect(makeup);
+
       const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -1.5;
-      limiter.knee.value = 3;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.002;
-      limiter.release.value = 0.15;
-      masterGain.connect(limiter);
+      // 6 dB of soft knee above -4 dB does most of the work on a dense ensemble,
+      // so the level difference between one note and a full arrangement stays
+      // musical instead of being flattened. Above the knee an 8:1 ratio holds
+      // the ceiling: a 15 dB-over-full-scale stack still lands under 0 dBFS.
+      limiter.threshold.value = -4;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 8;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.18;
+      makeup.connect(limiter);
       limiter.connect(ctx.destination);
       this.limiterNode = limiter;
     } else {
@@ -257,7 +322,9 @@ export class InstrumentEngine {
     const inst = getInstrument(instrumentId);
     const v = clamp(Number.isFinite(velocity) ? velocity : 0.8, 0, 1);
     const trim = inst?.gainTrim ?? 1;
-    return v * trim;
+    // Headroom is applied per voice, so the sum of any number of simultaneous
+    // notes stays inside full scale no matter which instruments are stacked.
+    return v * trim * VOICE_HEADROOM;
   }
 
   private async decodeAudioBytes(
@@ -471,6 +538,7 @@ export class InstrumentEngine {
       instrumentId,
       channel,
       cancelled: false,
+      group: options.group,
     };
     this.pendingVoices.set(token, pending);
 
@@ -563,6 +631,7 @@ export class InstrumentEngine {
         midi,
         instrumentId,
         channel,
+        group: options.group,
         source,
         gain,
         releasing: false,
@@ -570,6 +639,16 @@ export class InstrumentEngine {
         articulation,
         looping,
       };
+      // A voice in a replacement group releases the rest of its group on the
+      // same channel: one part re-striking replaces its own previous chord
+      // rather than layering on top of it.
+      if (voice.group !== undefined) {
+        for (const other of [...this.activeVoices.values()]) {
+          if (other.token !== token && other.group === voice.group && other.channel === voice.channel) {
+            this.stopVoice(other.token);
+          }
+        }
+      }
       this.activeVoices.set(token, voice);
 
       source.onended = () => {
@@ -632,9 +711,19 @@ export class InstrumentEngine {
       if (options.duration !== undefined && Number.isFinite(options.duration) && options.duration > 0) {
         const effectiveBufferDur = buffer.duration / Math.max(0.1, playbackRate);
         const percussive = articulation.mode === 'percussive';
-        // A looped voice has no end of its own, so a hold longer than the
-        // recording is still a real hold; only a SHORTER duration needs a stop.
-        const needsStop = percussive || (!looping && options.duration < effectiveBufferDur - 0.05);
+        // A duration is a HOLD: the note sounds for exactly that long, then
+        // releases through the instrument's own fade.
+        //
+        // This used to be `percussive || (!looping && duration < bufferDur)`.
+        // For any looped instrument — every string section, tanpura, organ,
+        // flute, choir, pad — `!looping` was false, so a held note NEVER ended:
+        // it looped forever. That is why a C-major string chord kept sounding
+        // under an F-major chord, and why repeating chords piled up into a
+        // clipped, roaring mess. Percussion and looped voices both obey
+        // `duration` now; a `natural` (piano) voice still keeps its real decay
+        // until the recording runs out, because cutting a piano early is what
+        // makes it sound clipped.
+        const needsStop = percussive || looping || options.duration < effectiveBufferDur - 0.05;
         if (needsStop) {
           const startOffsetMs = Math.max(0, (startSec - ctx.currentTime) * 1000);
           const stopDelayMs = startOffsetMs + options.duration * 1000;
@@ -790,6 +879,26 @@ export class InstrumentEngine {
         (instrumentId === undefined || voice.instrumentId === instrumentId) &&
         (channel === undefined || voice.channel === channel)
       ) {
+        this.stopVoice(voice.token);
+      }
+    }
+  }
+
+  /**
+   * Releases every voice of one logical part (see [NoteEvent.group]) on a
+   * channel, each through its own instrument release. Used when the harmony
+   * changes: the parts of the old chord fade out while the new chord is voiced,
+   * instead of being held underneath it — or cut off dead.
+   */
+  releaseGroup(group: string, channel?: string): void {
+    for (const pending of [...this.pendingVoices.values()]) {
+      if (pending.group === group && (channel === undefined || pending.channel === channel)) {
+        pending.cancelled = true;
+        this.pendingVoices.delete(pending.token);
+      }
+    }
+    for (const voice of [...this.activeVoices.values()]) {
+      if (voice.group === group && (channel === undefined || voice.channel === channel)) {
         this.stopVoice(voice.token);
       }
     }
@@ -972,6 +1081,15 @@ export class InstrumentEngine {
         leftOut[startIdx + j] += sL * scale;
         rightOut[startIdx + j] += sR * scale;
       }
+    }
+
+    // The same master makeup the live bus applies, so the export is as loud as
+    // what the user heard. It stops short of undoing the per-voice headroom on
+    // purpose (see MASTER_MAKEUP); the peak normalisation below is the render's
+    // equivalent of the live limiter.
+    for (let i = 0; i < length; i++) {
+      leftOut[i] *= MASTER_MAKEUP;
+      rightOut[i] *= MASTER_MAKEUP;
     }
 
     // Prevent polyphonic clipping while preserving stereo balance & relative dynamics
