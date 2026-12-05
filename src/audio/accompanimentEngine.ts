@@ -20,6 +20,9 @@ import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
 import { buildSongEvents, songDurationSeconds, type SongId, type SongNoteEvent } from './songs';
 
+/** Sustained accompaniment parts that are released together on a harmony change. */
+const CHORD_PARTS = ['strings', 'piano', 'guitar', 'bells', 'brass'] as const;
+
 export interface RecordedChordEvent {
   time: number;
   chord: DetectedChord | null;
@@ -437,6 +440,15 @@ export class AccompanimentEngine {
     if (this.pendingChord && (this.step === 0 || this.step % 4 === 0)) {
       this.currentChord = this.pendingChord;
       this.pendingChord = null;
+      // The harmony is changing: release the sustained parts of the chord that
+      // was sounding. Each fades through its own instrument release, so the old
+      // chord does not keep holding under the new one — and does not stop dead.
+      for (const part of CHORD_PARTS) {
+        this.engine.releaseGroup(`chord-${part}`, 'accompaniment');
+      }
+      // The drone is released too: its notes are re-plucked against the new
+      // chord's tonic rather than left ringing against the new harmony.
+      this.engine.releaseGroup('tanpura-drone', 'accompaniment');
     }
 
     if (this.currentChord) {
@@ -465,10 +477,10 @@ export class AccompanimentEngine {
   ): Array<NoteEvent & { instrumentId: string }> {
     const events: Array<NoteEvent & { instrumentId: string }> = [];
     const tones = chordTones(chord);
-    // Every sustained chord voice belongs to the chord currently sounding. When
-    // the next chord starts, its voices release these through their own musical
-    // release — instead of the old harmony looping on under the new one.
-    const chordGroup = `chord:${chord.root}:${chord.type}`;
+    // Sustained voices are grouped by PART, not by chord. A part re-struck in
+    // the next bar replaces its own previous chord instead of layering on it,
+    // and moving to a new harmony releases every part at once (see `tick`).
+    const groupFor = (part: string) => `chord-${part}`;
     const master = this.accompanimentVolume;
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
@@ -551,7 +563,7 @@ export class AccompanimentEngine {
           startTime,
           duration: guitarDuration,
           releaseSec: 0.18,
-          group: chordGroup,
+          group: groupFor('guitar'),
         });
       }
     }
@@ -569,7 +581,7 @@ export class AccompanimentEngine {
           startTime,
           duration: pianoDuration,
           releaseSec: 0.24,
-          group: chordGroup,
+          group: groupFor('piano'),
         });
       }
     }
@@ -589,7 +601,7 @@ export class AccompanimentEngine {
           startTime,
           duration: stringsDuration,
           releaseSec: 0.35,
-          group: chordGroup,
+          group: groupFor('strings'),
         });
       }
     }
@@ -607,7 +619,7 @@ export class AccompanimentEngine {
           startTime,
           duration: bellDuration,
           releaseSec: 0.32,
-          group: chordGroup,
+          group: groupFor('bells'),
         });
       }
     }
@@ -642,7 +654,7 @@ export class AccompanimentEngine {
           startTime,
           duration: brassDuration,
           releaseSec: 0.2,
-          group: chordGroup,
+          group: groupFor('brass'),
         });
       }
     }

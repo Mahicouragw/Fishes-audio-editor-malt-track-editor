@@ -103,56 +103,50 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
   it('releases the previous chord when the harmony changes instead of stacking it underneath', async () => {
     const { engine } = createHarnessWithAllSamples();
     const accomp = new AccompanimentEngine(engine);
-    accomp.setStyle('worship'); // strings + soft piano, the reported case
+    accomp.setStyle('worship'); // the reported case: sustained strings + soft piano
     accomp.setTempo(120);
-    accomp.setChord(detectChord([48], true)!); // C major
 
-    const events = accomp.buildStepEvents(
-      { strings: [0, 1, 2], piano: [0, 1, 2], stringsHoldSteps: 12, pianoHoldSteps: 8 },
-      detectChord([48], true)!,
-      0,
-    );
-    const fEvents = accomp.buildStepEvents(
-      { strings: [0, 1, 2], piano: [0, 1, 2], stringsHoldSteps: 12, pianoHoldSteps: 8 },
-      detectChord([53], true)!, // F major — the chord the user moved to
-      0,
-    );
+    const C = detectChord([48], true)!; // C major
+    const F = detectChord([53], true)!; // F major — the chord the user moved to
+    const step = { strings: [0, 1, 2], piano: [0, 1, 2], stringsHoldSteps: 12, pianoHoldSteps: 8 };
 
-    // The two chords must not share a voice group, or the change would be no-op.
-    const cGroup = events.find((e) => e.instrumentId.includes('string'))!.group;
-    const fGroup = fEvents.find((e) => e.instrumentId.includes('string'))!.group;
-    expect(cGroup).toBeTruthy();
-    expect(fGroup).toBeTruthy();
-    expect(cGroup).not.toBe(fGroup);
+    const cEvents = accomp.buildStepEvents(step, C, 0);
+    const fEvents = accomp.buildStepEvents(step, F, 0);
 
-    // Sound C major, then move to F major the way the transport does.
-    for (const ev of events) {
-      await engine.playNote(ev.midi, ev.velocity, ev.instrumentId, {
-        channel: 'accompaniment',
-        duration: ev.duration,
-        releaseSec: ev.releaseSec,
-        group: ev.group,
-      });
+    const play = async (events: typeof cEvents) => {
+      for (const ev of events) {
+        await engine.playNote(ev.midi, ev.velocity, ev.instrumentId, {
+          channel: 'accompaniment',
+          duration: ev.duration,
+          releaseSec: ev.releaseSec,
+          group: ev.group,
+        });
+      }
+    };
+
+    // Sustained parts are grouped by part, so a restruck part replaces its own
+    // previous chord rather than layering a second voicing under it.
+    expect(cEvents.every((e) => e.group === undefined || e.group.startsWith('chord-'))).toBe(true);
+    expect(new Set(cEvents.map((e) => e.group))).toEqual(new Set(['chord-piano', 'chord-strings']));
+
+    await play(cEvents);
+    const chordVoices = cEvents.length;
+    expect(engine.getActiveVoiceCount()).toBe(chordVoices);
+
+    // The harmony change also releases every part explicitly, exactly as the
+    // transport does when it latches the new chord.
+    for (const part of ['strings', 'piano', 'guitar', 'bells', 'brass']) {
+      engine.releaseGroup(`chord-${part}`, 'accompaniment');
     }
-    const afterC = engine.getActiveVoiceCount();
-    expect(afterC).toBeGreaterThanOrEqual(3);
+    await play(fEvents);
 
-    for (const ev of fEvents) {
-      await engine.playNote(ev.midi, ev.velocity, ev.instrumentId, {
-        channel: 'accompaniment',
-        duration: ev.duration,
-        releaseSec: ev.releaseSec,
-        group: ev.group,
-      });
-    }
-
-    // Only the new chord is left sounding; the C major strings were released
-    // rather than held under F major. Measured after the release tail, since a
-    // releasing voice is still audible while it fades.
+    // Measured after the release tail: a releasing voice is still audible while
+    // it fades, so counting at note-off would read as a hang. Before the fix
+    // this was 12 — both chords stacked under each other forever.
     await new Promise((r) => setTimeout(r, 700));
-    const afterF = engine.getActiveVoiceCount();
-    expect(afterF).toBeLessThanOrEqual(fEvents.length);
-    expect(afterF).toBeLessThan(afterC + fEvents.length);
+    const live = engine.getActiveVoiceCount();
+    expect(live).toBeLessThanOrEqual(fEvents.length);
+    expect(live).toBeLessThan(chordVoices + fEvents.length);
 
     engine.stopAll();
   });

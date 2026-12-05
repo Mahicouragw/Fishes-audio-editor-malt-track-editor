@@ -32,10 +32,10 @@ export interface NoteEvent {
   instrumentId?: string; // optional override for multi-instrument rendering
   releaseSec?: number; // optional smooth release tail in seconds
   /**
-   * Voices sharing a group replace each other: starting one releases any other
-   * voice in the same group on the same channel. This is how a chord change
-   * releases the chord before it — a real string section does not keep holding
-   * the previous harmony under the new one.
+   * Logical voice part (e.g. `chord-strings`). Voices in one group never stack:
+   * a new one releases the rest of its group on the same channel, so a part
+   * restruck in the next bar replaces its previous chord instead of adding to
+   * it. A harmony change releases every part at once with `releaseGroup()`.
    */
   group?: string;
 }
@@ -113,6 +113,7 @@ interface PendingVoice {
   instrumentId: string;
   channel: string;
   cancelled: boolean;
+  group?: string;
 }
 
 export interface InstrumentEngineOptions {
@@ -537,6 +538,7 @@ export class InstrumentEngine {
       instrumentId,
       channel,
       cancelled: false,
+      group: options.group,
     };
     this.pendingVoices.set(token, pending);
 
@@ -638,8 +640,8 @@ export class InstrumentEngine {
         looping,
       };
       // A voice in a replacement group releases the rest of its group on the
-      // same channel — the chord that came before this one. They fade through
-      // their own release, so the change is musical, not a cut.
+      // same channel: one part re-striking replaces its own previous chord
+      // rather than layering on top of it.
       if (voice.group !== undefined) {
         for (const other of [...this.activeVoices.values()]) {
           if (other.token !== token && other.group === voice.group && other.channel === voice.channel) {
@@ -877,6 +879,26 @@ export class InstrumentEngine {
         (instrumentId === undefined || voice.instrumentId === instrumentId) &&
         (channel === undefined || voice.channel === channel)
       ) {
+        this.stopVoice(voice.token);
+      }
+    }
+  }
+
+  /**
+   * Releases every voice of one logical part (see [NoteEvent.group]) on a
+   * channel, each through its own instrument release. Used when the harmony
+   * changes: the parts of the old chord fade out while the new chord is voiced,
+   * instead of being held underneath it — or cut off dead.
+   */
+  releaseGroup(group: string, channel?: string): void {
+    for (const pending of [...this.pendingVoices.values()]) {
+      if (pending.group === group && (channel === undefined || pending.channel === channel)) {
+        pending.cancelled = true;
+        this.pendingVoices.delete(pending.token);
+      }
+    }
+    for (const voice of [...this.activeVoices.values()]) {
+      if (voice.group === group && (channel === undefined || voice.channel === channel)) {
         this.stopVoice(voice.token);
       }
     }
