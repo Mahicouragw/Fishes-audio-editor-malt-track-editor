@@ -96,6 +96,19 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   'telugu-pop': { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'warm-strings' },
   'english-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'cinematic-strings', bass: 'pick-bass', drums: 'acoustic-kit' },
   'cinematic-worship': { piano: 'concert-piano', strings: 'epic-orchestra', bass: 'double-bass', drums: 'acoustic-kit' },
+  // Strings-led: each uses a different string section so they are audibly
+  // distinct even before the rhythm is considered.
+  'strings-quartet': { piano: 'concert-piano', strings: 'string-quartet', bass: 'cello', guitar: 'nylon-guitar' },
+  'strings-soaring': { piano: 'concert-piano', strings: 'orchestral-strings', bass: 'double-bass' },
+  'strings-pizzicato': { piano: 'upright-piano', strings: 'pizzicato-strings', bass: 'acoustic-bass' },
+  // DJ/club: house and techno share the club kit family but not the harmony.
+  'dj-house': { piano: 'digital-stage-piano', strings: 'warm-strings', bass: 'synth-bass', drums: 'house-kit' },
+  'dj-techno': { piano: 'synthesizer', strings: 'synth-pad', bass: 'synth-bass', drums: 'dj-kit' },
+  'dj-trap': { piano: 'tine-piano', strings: 'synth-pad', bass: 'synth-bass', drums: 'electronic-kit' },
+  'dj-lofi': { piano: 'tine-piano', strings: 'warm-strings', bass: 'acoustic-bass', drums: 'electronic-kit' },
+  // Cinematic: epic is brass-and-timpani; suspense is low strings only.
+  'cinematic-epic': { piano: 'concert-piano', strings: 'epic-orchestra', bass: 'double-bass', drums: 'acoustic-kit' },
+  'cinematic-suspense': { piano: 'grand-piano', strings: 'cinematic-strings', bass: 'double-bass' },
 };
 
 const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {

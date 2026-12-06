@@ -565,6 +565,15 @@ export type StyleName =
   | 'telugu-pop'
   | 'english-worship'
   | 'cinematic-worship'
+  | 'strings-quartet'
+  | 'strings-soaring'
+  | 'strings-pizzicato'
+  | 'dj-house'
+  | 'dj-techno'
+  | 'dj-trap'
+  | 'dj-lofi'
+  | 'cinematic-epic'
+  | 'cinematic-suspense'
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
   { id: 'worship', name: 'Worship', description: 'Warm sustained piano chords, gentle drums & strings pad', tempo: 78, timeSig: '4/4' },
@@ -597,6 +606,18 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'telugu-pop', name: 'Telugu Christian Pop', description: 'Upbeat Telugu worship — bright piano, driving kit & syncopated bass', tempo: 108, timeSig: '4/4' },
   { id: 'english-worship', name: 'English Worship', description: 'Contemporary English worship — pad, electric guitar, stadium kit', tempo: 72, timeSig: '4/4' },
   { id: 'cinematic-worship', name: 'Cinematic Worship', description: 'Wide film-score worship — swelling strings, deep piano, timpani & choir', tempo: 76, timeSig: '4/4' },
+  // --- Strings-led --------------------------------------------------------
+  { id: 'strings-quartet', name: 'String Quartet', description: 'Chamber quartet — first violins on the melody, viola and cello underneath', tempo: 84, timeSig: '4/4' },
+  { id: 'strings-soaring', name: 'Soaring Strings', description: 'Big sustained orchestral strings — long legato lines, no kit', tempo: 68, timeSig: '4/4' },
+  { id: 'strings-pizzicato', name: 'Pizzicato Strings', description: 'Plucked string ostinato — staccato eighth notes, light bass and piano', tempo: 100, timeSig: '4/4' },
+  // --- DJ / club ----------------------------------------------------------
+  { id: 'dj-house', name: 'House', description: 'Four-on-the-floor house — offbeat hi-hats, chords on the off-beat and a walking bass', tempo: 124, timeSig: '4/4' },
+  { id: 'dj-techno', name: 'Techno', description: 'Relentless techno — straight kick, rumbling bass and sparse stabs', tempo: 132, timeSig: '4/4' },
+  { id: 'dj-trap', name: 'Trap', description: 'Trap — half-time snare, rolling 32nd hi-hats and a deep synth bass', tempo: 140, timeSig: '4/4' },
+  { id: 'dj-lofi', name: 'Lo-Fi', description: 'Lo-fi hip hop — lazy swung drums, mellow electric piano and a soft bed', tempo: 78, timeSig: '4/4' },
+  // --- Big cinematic ------------------------------------------------------
+  { id: 'cinematic-epic', name: 'Epic Cinematic', description: 'Epic film score — pounding timpani, brass fanfares and full strings', tempo: 90, timeSig: '4/4' },
+  { id: 'cinematic-suspense', name: 'Suspense Cinematic', description: 'Tension score — pulsing low strings, sparse piano, no driving kit', tempo: 72, timeSig: '4/4' },
   { id: 'slow-worship', name: 'Slow Worship', description: 'Intimate sustained piano chords & lush string swell', tempo: 64, timeSig: '4/4' },
   { id: 'contemporary-worship', name: 'Contemporary Worship', description: 'Modern pad, guitars, full piano & steady kit', tempo: 84, timeSig: '4/4' },
   { id: 'gospel', name: 'Gospel', description: 'Full chordal piano comping, powerful bass & groove', tempo: 92, timeSig: '4/4' },
@@ -1094,6 +1115,365 @@ function cinematicWorshipPatterns(): Record<Section, Pattern> {
     strings: [0, 1, 2, 3], stringsHoldSteps: 16,
     brass: [0, 1, 2, 3], brassHoldSteps: 16,
   };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+// ---------------------------------------------------------------------------
+// Strings-led, DJ/club and big cinematic styles.
+//
+// These were the three sets the user deferred until after the Telugu styles.
+// Each is its own rhythm — the distinctness tests below check that none of them
+// duplicates another style's full pattern or its drum groove.
+// ---------------------------------------------------------------------------
+
+/**
+ * String Quartet: first violins carry the melody, viola and cello supply the
+ * inner parts and the bass. Nothing is drummed; the rhythm is the bowing, so
+ * the articulation is long and legato on the beats and shorter in between.
+ */
+function stringsQuartetPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 8, bass: 0, bassHoldSteps: 8 };
+  mainA[4] = { strings: [1, 2], stringsHoldSteps: 4, piano: [2, 3], pianoHoldSteps: 4 };
+  mainA[8] = { strings: [0, 1, 2], stringsHoldSteps: 8, bass: 2, bassHoldSteps: 8 };
+  mainA[12] = { strings: [2, 3], stringsHoldSteps: 4, piano: [1, 3], pianoHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Second subject: the melody moves to the inner voice and answers sooner.
+  mainB[2] = { strings: [1, 3], stringsHoldSteps: 3 };
+  mainB[6] = { strings: [0, 2], stringsHoldSteps: 3, piano: [1, 2], pianoHoldSteps: 2 };
+  mainB[10] = { strings: [1, 2, 3], stringsHoldSteps: 3 };
+  mainB[14] = { strings: [0, 1], stringsHoldSteps: 3, piano: [0, 2], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 8, bass: 0, bassHoldSteps: 8 };
+  fill[8] = { strings: [1, 2, 3], stringsHoldSteps: 4 };
+  fill[12] = { strings: [0, 2], stringsHoldSteps: 2 };
+  fill[14] = { strings: [1, 3], stringsHoldSteps: 2 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+  intro[8] = { strings: [1, 2, 3], stringsHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Soaring Strings: the big sustained orchestral sound. Whole-bar pads with a
+ * swelled second half — no drums at all, because the point is the bow.
+ */
+function stringsSoaringPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+  mainA[8] = { strings: [1, 2, 3], stringsHoldSteps: 8, brass: [0, 2], brassHoldSteps: 8 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[0] = { ...mainB[0], strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+  mainB[6] = { strings: [2, 3], stringsHoldSteps: 4, piano: [0, 1], pianoHoldSteps: 4 };
+  mainB[8] = { ...mainB[8], piano: [1, 2, 3], pianoHoldSteps: 8 };
+  mainB[12] = { strings: [0, 1], stringsHoldSteps: 4, brass: [1, 2], brassHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 8, brass: [0, 1, 2], brassHoldSteps: 8 };
+  fill[8] = { strings: [0, 1, 2, 3], stringsHoldSteps: 8, piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16 };
+  intro[8] = { strings: [1, 2, 3], stringsHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, brass: [0, 1, 2, 3], brassHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Pizzicato Strings: plucked staccato eighths — a driving string ostinato, the
+ * texture used for chase and comedy scoring. Light bass, a piano answering,
+ * and no drum kit (the plucks ARE the rhythm).
+ */
+function stringsPizzicatoPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Eighth-note ostinato on the chord root with the chord tones alternating.
+  for (let stepIndex = 0; stepIndex < 16; stepIndex += 2) {
+    const tone = stepIndex % 4 === 0 ? 0 : 1;
+    mainA[stepIndex] = { strings: [tone], stringsHoldSteps: 1 };
+  }
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 4 };
+  mainA[4] = { ...mainA[4], piano: [1, 2], pianoHoldSteps: 2, bass: 1, bassHoldSteps: 4 };
+  mainA[8] = { ...mainA[8], bass: 0, bassHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], piano: [2, 3], pianoHoldSteps: 2, bass: 2, bassHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // The second variation puts the accents on the off-beats.
+  for (let stepIndex = 1; stepIndex < 16; stepIndex += 4) {
+    mainB[stepIndex] = { ...(mainB[stepIndex] ?? {}), piano: [0, 2], pianoHoldSteps: 1 };
+  }
+  mainB[15] = { ...(mainB[15] ?? {}), strings: [2], stringsHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  for (let stepIndex = 0; stepIndex < 16; stepIndex += 1) {
+    fill[stepIndex] = { strings: [stepIndex % 4 === 0 ? 0 : stepIndex % 2 === 0 ? 1 : 2], stringsHoldSteps: 1 };
+  }
+  fill[0] = { ...fill[0], bass: 0, bassHoldSteps: 4 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 8, piano: [0], pianoHoldSteps: 8 };
+  intro[8] = { strings: [1, 2, 3], stringsHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * House: four-on-the-floor kick, off-beat open hi-hats, chord stabs on the
+ * "and" of each beat and a bass that pushes on the off-beats — the classic
+ * house pocket, played on the DJ kit.
+ */
+function djHousePatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  for (const stepIndex of [0, 4, 8, 12]) mainA[stepIndex] = { drums: ['kick'] };
+  for (const stepIndex of [2, 6, 10, 14]) mainA[stepIndex] = { drums: ['hihat'] };
+  mainA[2] = { ...mainA[2], piano: [0, 1, 2], pianoHoldSteps: 2 };
+  mainA[6] = { ...mainA[6], piano: [1, 2, 3], pianoHoldSteps: 2, bass: 0, bassHoldSteps: 2 };
+  mainA[10] = { ...mainA[10], piano: [0, 1, 2], pianoHoldSteps: 2 };
+  mainA[14] = { ...mainA[14], piano: [2, 3], pianoHoldSteps: 2, bass: 2, bassHoldSteps: 2 };
+  mainA[4] = { ...mainA[4], bass: 1, bassHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[3] = { drums: ['snare'] };
+  mainB[11] = { drums: ['snare'] };
+  mainB[7] = { ...(mainB[7] ?? {}), strings: [0, 1, 2], stringsHoldSteps: 4 };
+  mainB[15] = { ...(mainB[15] ?? {}), piano: [0, 2], pianoHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[4] = { drums: ['kick'] };
+  fill[8] = { drums: ['kick'], piano: [1, 2, 3], pianoHoldSteps: 4 };
+  fill[12] = { drums: ['kick'] };
+  fill[14] = { drums: ['snare'] };
+  fill[15] = { drums: ['snare', 'crash'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [1, 2], pianoHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Techno: a relentless straight kick, a rumbling bass on every beat and very
+ * few harmonic events — the opposite of house's chord stabs.
+ */
+function djTechnoPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  for (const stepIndex of [0, 4, 8, 12]) {
+    mainA[stepIndex] = { drums: ['kick'], bass: 0, bassHoldSteps: 4 };
+  }
+  mainA[0] = { ...mainA[0], piano: [0], pianoHoldSteps: 16 };
+  mainA[4] = { ...mainA[4], drums: ['kick', 'hihat'] };
+  mainA[12] = { ...mainA[12], drums: ['kick', 'hihat'] };
+  mainA[8] = { ...mainA[8], piano: [2], pianoHoldSteps: 8 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Sparse stabbed hits, one per half bar, on the off-beat.
+  mainB[2] = { drums: ['hihat'] };
+  mainB[6] = { drums: ['hihat'], piano: [1], pianoHoldSteps: 1 };
+  mainB[10] = { drums: ['hihat'] };
+  mainB[14] = { drums: ['hihat'], piano: [3], pianoHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8 };
+  fill[4] = { drums: ['kick'] };
+  fill[8] = { drums: ['kick'], piano: [0, 2], pianoHoldSteps: 4 };
+  fill[12] = { drums: ['kick'] };
+  fill[13] = { drums: ['snare'] };
+  fill[14] = { drums: ['snare'] };
+  fill[15] = { drums: ['snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Trap: half-time feel — the snare lands on beat 3 only, the hi-hats roll in
+ * 32nds with the classic double and triple groupings, and a deep synth bass
+ * carries the low end.
+ */
+function djTrapPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 3 };
+  mainA[3] = { drums: ['hihat'] };
+  mainA[4] = { drums: ['hihat'] };
+  mainA[6] = { drums: ['kick'], bass: 1, bassHoldSteps: 2 };
+  mainA[8] = { drums: ['snare'] };
+  mainA[10] = { drums: ['hihat'] };
+  mainA[11] = { drums: ['hihat'] };
+  mainA[12] = { drums: ['kick'], bass: 0, bassHoldSteps: 2, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  mainA[14] = { drums: ['hihat'] };
+  mainA[15] = { drums: ['hihat'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // The rolling hat pattern: a triplet burst into the next bar.
+  mainB[13] = { drums: ['hihat'] };
+  mainB[6] = { ...mainB[6], piano: [1, 2, 3], pianoHoldSteps: 2 };
+  mainB[2] = { drums: ['hihat'], strings: [0, 2], stringsHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[8] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'] };
+  fill[13] = { drums: ['snare'] };
+  fill[14] = { drums: ['hihat'] };
+  fill[15] = { drums: ['hihat'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Lo-Fi: lazy hip hop. The kick is deliberately behind the beat, the snare is
+ * soft and slightly late, and the electric piano holds mellow seventh-flavoured
+ * chords. Nothing is quantised tight — that is the whole sound.
+ */
+function djLofiPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], piano: [0, 1, 2, 3], pianoHoldSteps: 8, bass: 0, bassHoldSteps: 6 };
+  // Snare pushed one step late on purpose.
+  mainA[5] = { drums: ['snare'] };
+  mainA[3] = { drums: ['hihat'] };
+  mainA[7] = { drums: ['hihat'] };
+  mainA[8] = { drums: ['kick'], piano: [1, 2, 3], pianoHoldSteps: 6 };
+  mainA[13] = { drums: ['snare'] };
+  mainA[11] = { drums: ['hihat'] };
+  mainA[15] = { drums: ['hihat'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[2] = { drums: ['hihat'] };
+  mainB[10] = { drums: ['hihat'] };
+  mainB[6] = { ...(mainB[6] ?? {}), strings: [0, 1, 2], stringsHoldSteps: 8 };
+  mainB[14] = { drums: ['kick'], piano: [0, 2], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  fill[8] = { drums: ['snare'] };
+  fill[12] = { drums: ['kick'] };
+  fill[14] = { drums: ['snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, piano: [1, 2], pianoHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Epic Cinematic: film-trailer energy. A pounding kick on every beat under
+ * timpani-like brass hits, full string chords held across the bar and a
+ * fanfare fill. Bigger and more rhythmic than "cinematic", which is a slow
+ * swell, and heavier than "cinematic-worship".
+ */
+function cinematicEpicPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'],
+    bass: 0, bassHoldSteps: 8,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 8,
+    brass: [0, 2], brassHoldSteps: 4,
+    piano: [0], pianoHoldSteps: 8,
+  };
+  mainA[4] = { drums: ['kick'], brass: [1, 3], brassHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [1, 2, 3], stringsHoldSteps: 8, brass: [0, 1], brassHoldSteps: 4 };
+  mainA[12] = { drums: ['kick', 'snare'], brass: [2, 3], brassHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[2] = { drums: ['kick'] };
+  mainB[6] = { drums: ['kick'], strings: [0, 1, 2, 3], stringsHoldSteps: 4 };
+  mainB[10] = { drums: ['kick'] };
+  mainB[14] = { drums: ['kick', 'snare'], piano: [1, 2, 3], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick', 'crash'], brass: [0, 1, 2], brassHoldSteps: 8, strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+  fill[4] = { drums: ['kick'] };
+  fill[8] = { drums: ['kick'], brass: [0, 1, 2, 3], brassHoldSteps: 4 };
+  fill[12] = { drums: ['snare'] };
+  fill[14] = { drums: ['snare'] };
+  fill[15] = { drums: ['crash'] };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, brass: [0], brassHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], strings: [1, 2, 3], stringsHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'],
+    bass: 0, bassHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    brass: [0, 1, 2, 3], brassHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Suspense Cinematic: tension rather than triumph. A pulsing low string on
+ * every eighth note, a sparse high piano note as the "something is wrong" cue,
+ * and no driving kit — just a distant kick. Deliberately the quietest of the
+ * cinematic family.
+ */
+function cinematicSuspensePatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Eighth-note pulse — the heartbeat of a tension cue.
+  for (let stepIndex = 0; stepIndex < 16; stepIndex += 2) {
+    mainA[stepIndex] = { strings: [stepIndex % 8 === 0 ? 0 : 2], stringsHoldSteps: 2, bass: 0, bassHoldSteps: 2 };
+  }
+  mainA[0] = { ...mainA[0], piano: [3], pianoHoldSteps: 8 };
+  mainA[8] = { ...mainA[8], piano: [2], pianoHoldSteps: 8 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // A distant kick marks the pulse; the high piano shifts a semitone-ward chord.
+  mainB[0] = { ...mainB[0], drums: ['kick'] };
+  mainB[8] = { ...mainB[8], drums: ['kick'], piano: [1], pianoHoldSteps: 4 };
+  mainB[12] = { ...(mainB[12] ?? {}), piano: [0], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  // A rising swell: the strings climb through the chord tones.
+  for (let stepIndex = 0; stepIndex < 16; stepIndex += 2) {
+    fill[stepIndex] = { strings: [stepIndex % 6 === 0 ? 1 : 3], stringsHoldSteps: 2, bass: 0, bassHoldSteps: 2 };
+  }
+  fill[0] = { ...fill[0], piano: [0, 1, 2], pianoHoldSteps: 8 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 2], stringsHoldSteps: 16, piano: [3], pianoHoldSteps: 16 };
+  intro[8] = { strings: [1, 2], stringsHoldSteps: 8, bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
 
   return mapSections(mainA, mainB, fill, intro, ending);
 }
@@ -1766,6 +2146,15 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'telugu-pop': teluguPopPatterns,
   'english-worship': englishWorshipPatterns,
   'cinematic-worship': cinematicWorshipPatterns,
+  'strings-quartet': stringsQuartetPatterns,
+  'strings-soaring': stringsSoaringPatterns,
+  'strings-pizzicato': stringsPizzicatoPatterns,
+  'dj-house': djHousePatterns,
+  'dj-techno': djTechnoPatterns,
+  'dj-trap': djTrapPatterns,
+  'dj-lofi': djLofiPatterns,
+  'cinematic-epic': cinematicEpicPatterns,
+  'cinematic-suspense': cinematicSuspensePatterns,
 };
 
 for (const style of STYLES) {
