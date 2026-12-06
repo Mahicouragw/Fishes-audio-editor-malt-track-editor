@@ -19,3 +19,6 @@ android/app/build/
 *.apk
 *.apk.part
 !android/keystore/*.p12
+
+# Scratch downloads from connected apps (not app assets)
+google_drive/

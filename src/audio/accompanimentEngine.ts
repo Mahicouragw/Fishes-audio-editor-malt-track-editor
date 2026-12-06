@@ -19,6 +19,7 @@ import { audioData } from './dsp';
 import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
 import { buildSongEvents, songDurationSeconds, type SongId, type SongNoteEvent } from './songs';
+import { playVoiceIntro, type VoiceIntroPlayback } from './voiceIntro';
 
 /** Sustained accompaniment parts that are released together on a harmony change. */
 const CHORD_PARTS = ['strings', 'piano', 'guitar', 'bells', 'brass'] as const;
@@ -87,6 +88,14 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   'indian-kaherva-fast': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
   'indian-tilwada': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
   christmas: { piano: 'grand-piano', strings: 'warm-strings', guitar: 'acoustic-guitar', drums: 'acoustic-kit' },
+  // Telugu church palette: harmonium and strings under a dholak band, the
+  // bhajan's harmonium/tabla/tanpura, and a brighter youth-band setup.
+  'telugu-worship': { piano: 'soft-piano', strings: 'warm-strings', bass: 'fingerstyle-bass', drums: 'acoustic-kit' },
+  'telugu-dholak': { piano: 'harmonium', strings: 'orchestral-strings', bass: 'fingerstyle-bass', drums: 'dholak' },
+  'telugu-tabla': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'telugu-pop': { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'warm-strings' },
+  'english-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'cinematic-strings', bass: 'pick-bass', drums: 'acoustic-kit' },
+  'cinematic-worship': { piano: 'concert-piano', strings: 'epic-orchestra', bass: 'double-bass', drums: 'acoustic-kit' },
 };
 
 const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
@@ -145,6 +154,15 @@ export class AccompanimentEngine {
 
   // Recorded timeline for offline rendering
   private recordedEvents: RecordedChordEvent[] = [];
+
+  /**
+   * When true, picking a song plays the recorded voice first and the
+   * arrangement comes in underneath it. Off by default so nothing changes for
+   * anyone who does not want it.
+   */
+  private voiceIntroEnabled = false;
+  private voiceIntroPlayback: VoiceIntroPlayback | null = null;
+  private voiceIntroAbort: (() => void) | null = null;
   private startTime = 0;
 
   constructor(engine: InstrumentEngine = instrumentEngine) {
@@ -153,6 +171,26 @@ export class AccompanimentEngine {
 
   setErrorHandler(handler: ((error: Error) => void) | null) {
     this.onError = handler;
+  }
+
+  /**
+   * Turns the recorded voice intro on or off. It only applies to songs — a
+   * style pattern has no spoken opening to lead with.
+   */
+  setVoiceIntroEnabled(enabled: boolean) {
+    this.voiceIntroEnabled = enabled;
+    if (!enabled) this.cancelVoiceIntro();
+  }
+
+  isVoiceIntroEnabled(): boolean {
+    return this.voiceIntroEnabled;
+  }
+
+  private cancelVoiceIntro() {
+    this.voiceIntroPlayback?.stop();
+    this.voiceIntroPlayback = null;
+    this.voiceIntroAbort?.();
+    this.voiceIntroAbort = null;
   }
 
   /** Accepts a built-in style id or a `custom:<id>` style the user built. */
@@ -259,6 +297,20 @@ export class AccompanimentEngine {
       void this.engine.preloadNotes('sleigh-bells', [60, 61]).catch(() => undefined);
       void this.engine.preloadNotes('shaker', [60, 61]).catch(() => undefined);
     }
+    // The RHYTHM was never warmed, for any style. A drum kit's first hits — the
+    // dholak especially, and the kick under the very first downbeat — arrived
+    // after the samples had downloaded, which is the "first bar is late" delay.
+    // Warm every stroke the current pattern actually plays.
+    if (this.volumes.drums > 0.001) {
+      const strokes = new Set<string>();
+      for (const step of getPattern(this.style, this.section)) {
+        for (const part of step.drums ?? []) strokes.add(part);
+      }
+      for (const part of strokes) {
+        const mapped = DRUM_PART_MAP[part];
+        if (mapped) void this.engine.preloadNotes(mapped.instrumentId, [mapped.midi]).catch(() => undefined);
+      }
+    }
     if (this.volumes.piano > 0.001) {
       void this.engine.preloadNotes(voice.piano, tones.piano).catch(() => undefined);
     }
@@ -318,6 +370,54 @@ export class AccompanimentEngine {
 
   start() {
     if (this.isPlaying) return;
+    // A song can carry the recorded voice in front of it. The arrangement waits
+    // for the voice rather than starting underneath a cold open, and stopping
+    // the transport part-way through the voice cancels the whole start — one
+    // Stop press, not a delayed second start.
+    if (this.song && this.voiceIntroEnabled) {
+      this.beginWithVoiceIntro();
+      return;
+    }
+    this.beginArrangement();
+  }
+
+  /** Runs the recorded voice, then hands over to the arrangement. */
+  private beginWithVoiceIntro() {
+    let cancelled = false;
+    this.voiceIntroAbort = () => {
+      cancelled = true;
+    };
+    void playVoiceIntro()
+      .then((playback) => {
+        if (cancelled) {
+          playback.stop();
+          return;
+        }
+        this.voiceIntroPlayback = playback;
+        this.isPlaying = true;
+        // Warm the first chord while the voice is still playing, so the first
+        // bar is never late — the samples are already decoded when it starts.
+        if (this.currentChord) this.preloadChordSamples(this.currentChord);
+        void playback.finished.then(() => {
+          this.voiceIntroPlayback = null;
+          // Only hand over if Stop was not pressed during the voice.
+          if (this.voiceIntroAbort === null) return;
+          this.voiceIntroAbort = null;
+          this.beginArrangement();
+        });
+      })
+      .catch((error: unknown) => {
+        // The voice is an extra, never a blocker: if it cannot load, the song
+        // still plays from bar 0.
+        this.voiceIntroPlayback = null;
+        this.voiceIntroAbort = null;
+        this.onError?.(error instanceof Error ? error : new Error(String(error)));
+        if (!cancelled) this.beginArrangement();
+      });
+  }
+
+  /** Starts the step clock for a song or style pattern. */
+  private beginArrangement() {
     this.isPlaying = true;
     this.step = 0;
     this.bar = 0;
@@ -336,6 +436,7 @@ export class AccompanimentEngine {
 
   stop() {
     this.isPlaying = false;
+    this.cancelVoiceIntro();
     this.songEventIndex = 0;
     if (this.timer !== null) {
       clearInterval(this.timer);

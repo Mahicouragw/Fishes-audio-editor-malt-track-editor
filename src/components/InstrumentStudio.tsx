@@ -96,6 +96,8 @@ export function InstrumentStudio({
   const [style, setStyle] = useState<string>('worship');
   const [showStyleEditor, setShowStyleEditor] = useState(false);
   const [song, setSong] = useState<SongId | null>(null);
+  // Off by default: the recorded voice only plays when the user asks for it.
+  const [voiceIntro, setVoiceIntro] = useState(false);
   const [section, setSection] = useState<Section>('mainA');
   const [tempo, setTempo] = useState(78);
   const [timeSig, setTimeSig] = useState('4/4');
@@ -185,6 +187,7 @@ export function InstrumentStudio({
     accompanimentEngine.setMetronome(metronome);
     accompanimentEngine.setVolumes(partVolumes);
     accompanimentEngine.setSong(song);
+    accompanimentEngine.setVoiceIntroEnabled(voiceIntro);
     accompanimentEngine.setErrorHandler((err) => {
       setErrorMsg(err.message);
     });
@@ -958,12 +961,18 @@ export function InstrumentStudio({
             partVolumes={partVolumes}
             currentChordName={currentChord?.name}
             song={song}
+            voiceIntro={voiceIntro}
+            onVoiceIntroChange={(on) => {
+              setVoiceIntro(on);
+              accompanimentEngine.setVoiceIntroEnabled(on);
+            }}
             onSongChange={(id) => {
               setSong(id);
               // A song drives its own chords, so it always starts from its bar 0.
               if (id) {
                 accompanimentEngine.stop();
                 accompanimentEngine.setSong(id);
+                accompanimentEngine.setVoiceIntroEnabled(voiceIntro);
                 accompanimentEngine.start();
                 setAccompPlaying(true);
               }
