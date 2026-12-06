@@ -87,6 +87,13 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   'indian-kaherva-fast': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
   'indian-tilwada': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
   christmas: { piano: 'grand-piano', strings: 'warm-strings', guitar: 'acoustic-guitar', drums: 'acoustic-kit' },
+  // Telugu church palette: harmonium and strings under a dholak band, the
+  // bhajan's harmonium/tabla/tanpura, and a brighter youth-band setup.
+  'telugu-worship': { piano: 'soft-piano', strings: 'warm-strings', bass: 'fingerstyle-bass', drums: 'acoustic-kit' },
+  'telugu-dholak': { piano: 'harmonium', strings: 'orchestral-strings', bass: 'fingerstyle-bass', drums: 'dholak' },
+  'telugu-tabla': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
+  'telugu-pop': { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'warm-strings' },
+  'english-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'cinematic-strings', bass: 'pick-bass', drums: 'acoustic-kit' },
 };
 
 const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
@@ -258,6 +265,20 @@ export class AccompanimentEngine {
       void this.engine.preloadNotes('tubular-bells', tones.piano.map((m) => clamp(m + 12, 48, 96))).catch(() => undefined);
       void this.engine.preloadNotes('sleigh-bells', [60, 61]).catch(() => undefined);
       void this.engine.preloadNotes('shaker', [60, 61]).catch(() => undefined);
+    }
+    // The RHYTHM was never warmed, for any style. A drum kit's first hits — the
+    // dholak especially, and the kick under the very first downbeat — arrived
+    // after the samples had downloaded, which is the "first bar is late" delay.
+    // Warm every stroke the current pattern actually plays.
+    if (this.volumes.drums > 0.001) {
+      const strokes = new Set<string>();
+      for (const step of getPattern(this.style, this.section)) {
+        for (const part of step.drums ?? []) strokes.add(part);
+      }
+      for (const part of strokes) {
+        const mapped = DRUM_PART_MAP[part];
+        if (mapped) void this.engine.preloadNotes(mapped.instrumentId, [mapped.midi]).catch(() => undefined);
+      }
     }
     if (this.volumes.piano > 0.001) {
       void this.engine.preloadNotes(voice.piano, tones.piano).catch(() => undefined);

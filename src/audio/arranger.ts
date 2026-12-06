@@ -559,6 +559,11 @@ export type StyleName =
   | 'hip-hop'
   | 'jazz-waltz'
   | 'bollywood'
+  | 'telugu-worship'
+  | 'telugu-dholak'
+  | 'telugu-tabla'
+  | 'telugu-pop'
+  | 'english-worship'
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
   { id: 'worship', name: 'Worship', description: 'Warm sustained piano chords, gentle drums & strings pad', tempo: 78, timeSig: '4/4' },
@@ -580,6 +585,16 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'hip-hop', name: 'Hip-Hop', description: 'Half-time boom-bap kick and snare with a sparse minor-key piano loop', tempo: 86, timeSig: '4/4' },
   { id: 'jazz-waltz', name: 'Jazz Waltz', description: '3-beat jazz feel written across the bar — swing ride, walking bass and piano comps', tempo: 138, timeSig: '4/4' },
   { id: 'bollywood', name: 'Bollywood', description: 'Dholak-driven filmi groove with tabla accents, strings and a bright piano hook', tempo: 108, timeSig: '4/4' },
+  // --- Telugu Christian worship -------------------------------------------
+  // Written for the Telugu church repertoire: the slow Sunday-morning song, the
+  // dholak-and-bells band, the tabla bhajan, the upbeat youth song and the
+  // English-song-influenced contemporary set. Every style uses its OWN rhythm;
+  // none of them share the generic band pattern.
+  { id: 'telugu-worship', name: 'Telugu Worship', description: 'Telugu church worship — sustained strings, gentle kit, soft organ pad', tempo: 74, timeSig: '4/4' },
+  { id: 'telugu-dholak', name: 'Telugu Dholak Band', description: 'Telugu Christian band — dholak, bells, bass & strings (the Sunday song sound)', tempo: 88, timeSig: '4/4' },
+  { id: 'telugu-tabla', name: 'Telugu Tabla Bhajan', description: 'Telugu bhajan — tabla keherwa, harmonium & tanpura drone', tempo: 82, timeSig: '4/4' },
+  { id: 'telugu-pop', name: 'Telugu Christian Pop', description: 'Upbeat Telugu worship — bright piano, driving kit & syncopated bass', tempo: 108, timeSig: '4/4' },
+  { id: 'english-worship', name: 'English Worship', description: 'Contemporary English worship — pad, electric guitar, stadium kit', tempo: 72, timeSig: '4/4' },
   { id: 'slow-worship', name: 'Slow Worship', description: 'Intimate sustained piano chords & lush string swell', tempo: 64, timeSig: '4/4' },
   { id: 'contemporary-worship', name: 'Contemporary Worship', description: 'Modern pad, guitars, full piano & steady kit', tempo: 84, timeSig: '4/4' },
   { id: 'gospel', name: 'Gospel', description: 'Full chordal piano comping, powerful bass & groove', tempo: 92, timeSig: '4/4' },
@@ -818,6 +833,207 @@ function indianClassicalPatterns(): Record<Section, Pattern> {
  * - a gentle kick/ride keeps time without a rock backbeat;
  * - the piano is soft and optional (mix it out with the piano part volume).
  */
+/**
+ * Telugu Worship: the slow Sunday song. A sustained string pad carries the
+ * chord for whole bars, a soft piano doubles the harmony, and the kit only
+ * marks the downbeat and a light off-beat — the room does the rest.
+ */
+function teluguWorshipPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  mainA[4] = { strings: [1, 2, 3], stringsHoldSteps: 12, piano: [2, 3], pianoHoldSteps: 4 };
+  mainA[8] = { drums: ['kick', 'hihat'], bass: 2, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  mainA[12] = { drums: ['hihat'], piano: [1, 3], pianoHoldSteps: 4, strings: [0, 2], stringsHoldSteps: 4 };
+  // Gentle inner movement so the bar breathes instead of sitting still: the
+  // strings were the only thing sounding between 4 and 8, which read as a gap.
+  mainA[6] = { piano: [1, 3], pianoHoldSteps: 2, strings: [1, 3], stringsHoldSteps: 4 };
+  mainA[10] = { piano: [2, 3], pianoHoldSteps: 2 };
+  mainA[14] = { piano: [0, 2], pianoHoldSteps: 2, strings: [2], stringsHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Second time through the song lifts: a soft snare backbeat and a higher pad.
+  mainB[4] = { ...mainB[4], drums: ['snare'] };
+  mainB[12] = { ...mainB[12], drums: ['snare'] };
+  mainB[8] = { ...mainB[8], strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  fill[8] = { drums: ['snare'], piano: [1, 2, 3], pianoHoldSteps: 4 };
+  fill[12] = { drums: ['snare'] };
+  fill[14] = { drums: ['snare'], piano: [0, 1, 2, 3], pianoHoldSteps: 2 };
+
+  // The intro is the pad alone — how these songs actually begin.
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 16 };
+  intro[8] = { strings: [1, 2, 3], stringsHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Telugu Dholak Band: the sound of a Telugu Christian band on a Sunday —
+ * dholak as the spine (bass hand on the downbeat, treble hand answering),
+ * bells on the turnarounds, a walking bass and a string pad underneath.
+ * This is NOT the tabla cycle: the dholak's Dha/Na/Te pattern is its own form.
+ */
+function teluguDholakPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Dholak written as MIDI strokes on the dholak instrument, in the 8-beat
+  // feel Telugu bands use: Dha . Na Te | Dha . Na . (one bar of 16 steps)
+  mainA[0] = { tanpura: [0], bass: 0, bassHoldSteps: 4, piano: [0, 1, 2], pianoHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  mainA[1] = { drums: ['kick'] };
+  mainA[3] = { drums: ['snare'] };
+  mainA[4] = { drums: ['hihat'], bass: 1, bassHoldSteps: 4 };
+  mainA[6] = { drums: ['snare'], piano: [1, 3], pianoHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, strings: [1, 2, 3], stringsHoldSteps: 8 };
+  mainA[10] = { drums: ['snare'], piano: [0, 2], pianoHoldSteps: 2 };
+  mainA[11] = { drums: ['hihat'] };
+  mainA[12] = { drums: ['kick'], bass: 2, bassHoldSteps: 4 };
+  mainA[14] = { drums: ['snare'], piano: [1, 2, 3], pianoHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[2] = { drums: ['snare'], piano: [2], pianoHoldSteps: 1 };
+  mainB[7] = { drums: ['hihat'] };
+  mainB[15] = { drums: ['snare'], piano: [0, 1], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  fill[8] = { drums: ['snare'] };
+  fill[10] = { drums: ['hihat'] };
+  fill[12] = { drums: ['snare'] };
+  fill[14] = { drums: ['snare'], piano: [0, 1, 2], pianoHoldSteps: 2 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  intro[8] = { drums: ['kick'], tanpura: [0], bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'snare'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Telugu Tabla Bhajan: the harmonium-and-tabla bhajan sound Telugu churches use
+ * for the reflective songs. Keherwa theka (Dha Ge Na Ti | Na Ka Dhi Na) under a
+ * sustained harmonium and tanpura, with no drum kit at all.
+ */
+function teluguTablaPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { tabla: ['dha'], tanpura: [0], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  mainA[2] = { tabla: ['ge'] };
+  mainA[4] = { tabla: ['na'], piano: [1, 2], pianoHoldSteps: 4 };
+  mainA[6] = { tabla: ['ti'] };
+  mainA[8] = { tabla: ['na'], tanpura: [1], piano: [0, 1, 2], pianoHoldSteps: 8 };
+  mainA[10] = { tabla: ['ke'] };
+  mainA[12] = { tabla: ['dhin'], piano: [1, 3], pianoHoldSteps: 4 };
+  mainA[14] = { tabla: ['na'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Doubled theka for the second half — the standard bhajan lift.
+  mainB[1] = { tabla: ['tin'] };
+  mainB[5] = { tabla: ['te'] };
+  mainB[9] = { tabla: ['tun'] };
+  mainB[13] = { tabla: ['ta'] };
+
+  const fill = emptyPattern();
+  fill[0] = { tabla: ['dha'], tanpura: [0], piano: [0, 1, 2], pianoHoldSteps: 8 };
+  fill[8] = { tabla: ['dhin'], piano: [0, 1, 2], pianoHoldSteps: 8 };
+  fill[12] = { tabla: ['na'] };
+  fill[13] = { tabla: ['ti'] };
+  fill[14] = { tabla: ['te'] };
+  fill[15] = { tabla: ['na'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 16, tanpura: [0], strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { tabla: ['dha'], piano: [1, 2, 3], pianoHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { tabla: ['dha'], tanpura: [0], piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Telugu Christian Pop: the upbeat youth song. Four-on-the-floor kick, snare
+ * backbeat, off-beat stabs from a bright piano and a syncopated bass that
+ * pushes the line along. Faster and dotted where the worship style is smooth.
+ */
+function teluguPopPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 2, piano: [0, 1, 2], pianoHoldSteps: 2 };
+  mainA[2] = { drums: ['hihat'], piano: [1, 2], pianoHoldSteps: 1 };
+  mainA[4] = { drums: ['kick', 'snare'], bass: 2, bassHoldSteps: 2 };
+  mainA[6] = { drums: ['hihat'], piano: [0, 2], pianoHoldSteps: 1 };
+  mainA[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 2, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  mainA[10] = { drums: ['hihat'], piano: [1, 3], pianoHoldSteps: 2 };
+  mainA[12] = { drums: ['kick', 'snare'], bass: 1, bassHoldSteps: 2 };
+  mainA[14] = { drums: ['hihat'], piano: [0, 1, 2], pianoHoldSteps: 2 };
+  mainA[15] = { drums: ['snare'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[3] = { drums: ['hihat'], piano: [2, 3], pianoHoldSteps: 1 };
+  mainB[7] = { drums: ['hihat'], guitar: [0, 1, 2], guitarHoldSteps: 1 };
+  mainB[11] = { drums: ['hihat'], piano: [1, 2], pianoHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, piano: [0, 1, 2], pianoHoldSteps: 2 };
+  fill[8] = { drums: ['snare'], piano: [1, 2, 3], pianoHoldSteps: 2 };
+  fill[12] = { drums: ['snare'] };
+  fill[13] = { drums: ['snare'] };
+  fill[14] = { drums: ['snare'] };
+  fill[15] = { drums: ['crash'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2, 3], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  intro[8] = { drums: ['kick', 'hihat'], bass: 0, bassHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * English Worship: contemporary stadium worship — a rock backbeat under a
+ * sustained pad, a clean electric guitar playing delayed arpeggios, and a
+ * bass that sits on the root. Deliberately different from both "worship"
+ * (which is intimate and soft) and "contemporary-worship".
+ */
+function englishWorshipPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  mainA[4] = { drums: ['snare'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[6] = { guitar: [3], guitarHoldSteps: 2, piano: [1, 2], pianoHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], piano: [0, 1, 2], pianoHoldSteps: 8 };
+  mainA[10] = { drums: ['hihat'], guitar: [2], guitarHoldSteps: 2 };
+  mainA[12] = { drums: ['snare'], guitar: [1, 2, 3], guitarHoldSteps: 2 };
+  mainA[14] = { piano: [2, 3], pianoHoldSteps: 4, strings: [1, 2], stringsHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[0] = { ...mainB[0], strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+  mainB[6] = { drums: ['hihat'], guitar: [0, 2], guitarHoldSteps: 1 };
+  mainB[14] = { drums: ['hihat'], piano: [0, 1, 3], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  fill[8] = { drums: ['snare'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  fill[12] = { drums: ['snare'] };
+  fill[14] = { drums: ['snare'], guitar: [0, 2], guitarHoldSteps: 1 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 16, guitar: [0], guitarHoldSteps: 4 };
+  intro[8] = { guitar: [1, 2], guitarHoldSteps: 4, piano: [1, 2, 3], pianoHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
 function christmasPatterns(): Record<Section, Pattern> {
   const mainA = emptyPattern();
   mainA[0] = {
@@ -1480,6 +1696,11 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'hip-hop': hipHopPatterns,
   'jazz-waltz': jazzWaltzPatterns,
   bollywood: bollywoodPatterns,
+  'telugu-worship': teluguWorshipPatterns,
+  'telugu-dholak': teluguDholakPatterns,
+  'telugu-tabla': teluguTablaPatterns,
+  'telugu-pop': teluguPopPatterns,
+  'english-worship': englishWorshipPatterns,
 };
 
 for (const style of STYLES) {
