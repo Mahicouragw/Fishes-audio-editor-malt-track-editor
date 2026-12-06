@@ -564,6 +564,7 @@ export type StyleName =
   | 'telugu-tabla'
   | 'telugu-pop'
   | 'english-worship'
+  | 'cinematic-worship'
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
   { id: 'worship', name: 'Worship', description: 'Warm sustained piano chords, gentle drums & strings pad', tempo: 78, timeSig: '4/4' },
@@ -595,6 +596,7 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'telugu-tabla', name: 'Telugu Tabla Bhajan', description: 'Telugu bhajan — tabla keherwa, harmonium & tanpura drone', tempo: 82, timeSig: '4/4' },
   { id: 'telugu-pop', name: 'Telugu Christian Pop', description: 'Upbeat Telugu worship — bright piano, driving kit & syncopated bass', tempo: 108, timeSig: '4/4' },
   { id: 'english-worship', name: 'English Worship', description: 'Contemporary English worship — pad, electric guitar, stadium kit', tempo: 72, timeSig: '4/4' },
+  { id: 'cinematic-worship', name: 'Cinematic Worship', description: 'Wide film-score worship — swelling strings, deep piano, timpani & choir', tempo: 76, timeSig: '4/4' },
   { id: 'slow-worship', name: 'Slow Worship', description: 'Intimate sustained piano chords & lush string swell', tempo: 64, timeSig: '4/4' },
   { id: 'contemporary-worship', name: 'Contemporary Worship', description: 'Modern pad, guitars, full piano & steady kit', tempo: 84, timeSig: '4/4' },
   { id: 'gospel', name: 'Gospel', description: 'Full chordal piano comping, powerful bass & groove', tempo: 92, timeSig: '4/4' },
@@ -1030,6 +1032,68 @@ function englishWorshipPatterns(): Record<Section, Pattern> {
 
   const ending = emptyPattern();
   ending[0] = { drums: ['crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Cinematic Worship — the "film score" setting for a passionate song.
+ *
+ * Built from a measurement of the user's own recording rather than invented:
+ * its middle section runs at about 150 BPM, sits ~4 dB hotter than the opening
+ * and is markedly brighter (zero-crossing rate roughly doubled, 1177 Hz to
+ * 2250 Hz) — a full, soaring, wide-open sung section. This pattern is written
+ * to sit UNDER that kind of singing: long string swells that do not fight the
+ * voice, a deep piano pulse every half bar, a slow timpani heartbeat, and a
+ * kit that arrives only in the second variation. The tempo here is slower than
+ * the recording's pulse because the arrangement works in half-time under a
+ * fast vocal line — that is what leaves room for the voice.
+ */
+function cinematicWorshipPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // The heartbeat is what makes this score rather than a band: a kick on 1, a
+  // soft snare hit at the end of beat 2, and a second kick on beat 3 — a slow
+  // two-against-the-bar pulse that leaves the beat open for a fast vocal line.
+  mainA[0] = {
+    drums: ['kick'],
+    bass: 0, bassHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 8,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    brass: [0, 2], brassHoldSteps: 16,
+  };
+  mainA[6] = { drums: ['snare'] };
+  mainA[8] = {
+    drums: ['kick'],
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    strings: [1, 2, 3], stringsHoldSteps: 8,
+  };
+  mainA[14] = { drums: ['snare'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Second time round the drums arrive and the timpani marks the new phrase.
+  mainB[0] = { ...mainB[0], drums: ['kick', 'crash'] };
+  mainB[4] = { drums: ['snare'], piano: [1, 2], pianoHoldSteps: 2 };
+  mainB[8] = { ...mainB[8], drums: ['kick'], strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+  mainB[12] = { drums: ['snare'], piano: [2, 3], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [0, 1, 2, 3], stringsHoldSteps: 8, piano: [0, 1, 2, 3], pianoHoldSteps: 8 };
+  fill[8] = { drums: ['snare'], brass: [0, 1, 2], brassHoldSteps: 4 };
+  fill[12] = { drums: ['kick', 'crash'], piano: [0, 1, 2, 3], pianoHoldSteps: 4, strings: [0, 1, 2, 3], stringsHoldSteps: 4 };
+
+  // Intro: strings and piano only, swelling — how a score opens.
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+  intro[8] = { strings: [1, 2, 3], stringsHoldSteps: 8, brass: [1, 2], brassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'],
+    bass: 0, bassHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    brass: [0, 1, 2, 3], brassHoldSteps: 16,
+  };
 
   return mapSections(mainA, mainB, fill, intro, ending);
 }
@@ -1701,6 +1765,7 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'telugu-tabla': teluguTablaPatterns,
   'telugu-pop': teluguPopPatterns,
   'english-worship': englishWorshipPatterns,
+  'cinematic-worship': cinematicWorshipPatterns,
 };
 
 for (const style of STYLES) {

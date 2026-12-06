@@ -20,6 +20,9 @@ interface Props {
   /** Selected song arrangement ("None" falls back to the style patterns). */
   song?: SongId | null;
   onSongChange?: (song: SongId | null) => void;
+  /** Play the recorded voice in front of the selected song. */
+  voiceIntro?: boolean;
+  onVoiceIntroChange?: (on: boolean) => void;
   onStyleChange: (s: string) => void;
   /** Opens the "build your own style" editor. */
   onEditStyles?: () => void;
@@ -36,7 +39,7 @@ interface Props {
   onTapTempo?: () => void;
 }
 
-export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, onStyleChange, onEditStyles, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
+export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, voiceIntro = false, onVoiceIntroChange, onStyleChange, onEditStyles, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
   const customStyles = getCustomStyleOptions();
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
@@ -91,6 +94,17 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
             {SONGS.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm)</option>)}
           </select>
         </label>
+        {song && (
+          <label className="field checkbox-field">
+            <input
+              type="checkbox"
+              checked={voiceIntro}
+              aria-label="Play the recorded voice before the song"
+              onChange={e => onVoiceIntroChange?.(e.target.checked)}
+            />
+            <span>Voice intro</span>
+          </label>
+        )}
         <label className="field">
           <span>Time Signature</span>
           <select aria-label="Time signature" value={timeSig} onChange={e => onTimeSig(e.target.value)}>
