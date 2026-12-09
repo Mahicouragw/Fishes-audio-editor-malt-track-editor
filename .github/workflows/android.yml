@@ -291,6 +291,15 @@ jobs:
           echo "::notice title=Signature::v1/v2/v3 signed with the pinned certificate"
           # Confirm the updater's install permission survived manifest merging.
           BADGING=$("$BT/aapt2" dump badging "$APK")
+          # The shipped manifest, decoded from the APK itself. `dump badging`
+          # does NOT list providers, so provider facts must come from here.
+          xmltree() { "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK"; }
+          echo "$BADGING" > /tmp/badging.txt
+          xmltree > /tmp/xmltree.txt 2>&1 || true
+          {
+            echo "=== provider entries in the shipped manifest"
+            grep -i "provider" /tmp/xmltree.txt || echo "(none)"
+          } > /tmp/verify-diag.txt
           # aapt2 prints permissions by their full name, e.g.
           # 'uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES''.
           PERMS=$(echo "$BADGING" | grep -o "uses-permission: name='[^']*'" | sed "s/uses-permission: name='//;s/'//")
@@ -308,33 +317,25 @@ jobs:
           "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)"
 
           # The updater hands the installer a content:// URI from its own
-          # single-purpose provider. This is asserted against the *built APK*
-          # with aapt2, not against an intermediates path: the intermediates
-          # layout is an AGP implementation detail, while the badging of the
-          # final artefact is exactly what ships.
-          if echo "$BADGING" | grep -qi "provider: name='com.wishes.audioeditor.updates.UpdateFileProvider'"; then
-            echo "::notice title=Provider::the update APK provider is in the built APK"
+          # single-purpose provider. Asserted against the shipped manifest
+          # decoded from the APK, which is what actually runs on the device.
+          if grep -qi 'UpdateFileProvider' /tmp/xmltree.txt; then
+            echo "::notice title=Provider::UpdateFileProvider is in the shipped manifest"
           else
-            echo "::error title=Provider::UpdateFileProvider is missing from the built APK; the installer would get a URI nothing can open"
-            echo "$BADGING" | grep -i "provider:" || true
+            echo "::error title=Provider::UpdateFileProvider is missing from the shipped APK; the installer would get a URI nothing can open"
             exit 1
           fi
-          if echo "$BADGING" | grep -qi "authority='com.wishes.audioeditor.updates'"; then
+          if grep -qi 'authorities.*com.wishes.audioeditor.updates' /tmp/xmltree.txt; then
             echo "::notice title=Provider::authority com.wishes.audioeditor.updates is declared"
           else
-            echo "::error title=Provider::the update provider authority is missing from the built APK"
+            echo "::error title=Provider::the update provider authority is missing from the shipped APK"
             exit 1
           fi
 
-          # Diagnostics for this step: its output is otherwise unreachable from
-          # here, and guessing which assertion fired is how two runs were wasted.
-          echo "$BADGING" > /tmp/badging.txt
           {
-            echo "=== provider lines"
-            echo "$BADGING" | grep -i "provider" || true
             echo "=== permissions"
             echo "$PERMS"
-          } > /tmp/verify-diag.txt
+          } >> /tmp/verify-diag.txt
 
           # The APK must not be written to the reclaimable cache directory: the
           # system may evict it while the installer still holds the URI.
@@ -497,6 +498,7 @@ jobs:
           cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
           cp /tmp/verify-diag.txt ci-logs/ 2>/dev/null || true
           cp /tmp/badging.txt ci-logs/ 2>/dev/null || true
+          cp /tmp/xmltree.txt ci-logs/ 2>/dev/null || true
           ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
           git checkout -B "$BRANCH"
           git add -f ci-logs
