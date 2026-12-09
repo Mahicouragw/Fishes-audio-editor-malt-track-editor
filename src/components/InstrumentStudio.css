@@ -435,14 +435,6 @@
   background: linear-gradient(180deg, #eef2ff 0%, #f8faff 75%, #dbeafe 100%);
 }
 
-.piano-white.in-scale {
-  background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 68%, #bae6fd 100%);
-}
-
-.piano-white.scale-root {
-  background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 62%, #6ee7b7 100%);
-}
-
 .piano-white.active {
   background: linear-gradient(180deg, #93c5fd 0%, #60a5fa 100%);
   color: #0f172a;
@@ -475,20 +467,148 @@
   transition: transform 0.04s, background 0.06s;
 }
 
-.piano-black.in-scale {
-  background: linear-gradient(180deg, #1e3a5f 0%, #0f172a 72%, #020617 100%);
-  border-color: #38bdf8;
-}
-
-.piano-black.scale-root {
-  background: linear-gradient(180deg, #065f46 0%, #064e3b 72%, #022c22 100%);
-  border-color: #34d399;
-}
-
 .piano-black.active {
   background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
   color: #ffffff;
   transform: translateY(2px);
+}
+
+/* ---------------------------------------------------------------------------
+   Scale-only keyboard.
+   With a scale selected the keyboard shows ONLY the notes of that scale: no
+   greyed-out keys, no black-key stubs for notes that are not in the key. Each
+   key therefore stands for one degree of the key, and the next key is always
+   the next note. The key keeps its real "is this a black note" look so the
+   keyboard still reads as a keyboard (D major shows its F# and C# dark).
+   --------------------------------------------------------------------------- */
+.piano-keyboard.scale-layout {
+  /* Scale keys are wider than chromatic keys because there are fewer of them,
+     but never so wide that five octaves need a huge scroll. */
+  min-width: calc(var(--white-count, 15) * 34px);
+}
+
+.piano-scale-key {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 26px;
+  height: 100%;
+  margin: 0 1px;
+  padding: 6px 2px 8px;
+  border-radius: 0 0 6px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 0.04s, background 0.06s, filter 0.06s;
+}
+
+.piano-scale-key.tone-light {
+  border: 1px solid #94a3b8;
+  border-top: none;
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 72%, #e2e8f0 100%);
+  color: #0f172a;
+  box-shadow: inset 0 -3px 0 rgba(15, 23, 42, 0.14);
+}
+
+.piano-scale-key.tone-dark {
+  border: 1px solid #020617;
+  border-top: none;
+  background: linear-gradient(180deg, #334155 0%, #0f172a 65%, #020617 100%);
+  color: #e2e8f0;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.45), inset 0 -2px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* The root of the key: degree 1, at every octave. */
+.piano-scale-key.scale-root {
+  border-color: #10b981;
+  box-shadow: inset 0 0 0 2px rgba(16, 185, 129, 0.55), inset 0 -3px 0 rgba(15, 23, 42, 0.14);
+}
+
+.piano-scale-key.tone-dark.scale-root {
+  border-color: #34d399;
+  box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.6), 0 3px 6px rgba(0, 0, 0, 0.45);
+}
+
+.piano-scale-key.active {
+  background: linear-gradient(180deg, #93c5fd 0%, #3b82f6 100%);
+  color: #ffffff;
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.3);
+}
+
+.piano-scale-key:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.6) brightness(0.7);
+}
+
+/* Degree number, so a learner can see "this is 3 of the key". */
+.scale-degree {
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.piano-scale-key.active .scale-degree {
+  opacity: 0.9;
+}
+
+.mode-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mode-picker select {
+  background: #111827;
+  color: #e5e7eb;
+  border: 1px solid #374151;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 0.78rem;
+}
+
+.mode-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 2px 2px;
+  padding: 6px 10px;
+  border-left: 3px solid #10b981;
+  background: rgba(16, 185, 129, 0.08);
+  border-radius: 6px;
+  font-size: 0.76rem;
+  color: #cbd5e1;
+}
+
+.mode-banner strong {
+  color: #6ee7b7;
+}
+
+.mode-hint {
+  color: #94a3b8;
+}
+
+.compact-btn.undo-take-btn {
+  border-color: #f59e0b;
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.compact-btn.undo-take-btn:hover {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.kb-range-caption {
+  margin: 6px 2px 0;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  text-align: center;
 }
 
 .piano-note-label {

@@ -421,6 +421,64 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announce('Track deleted');
   }, [announce, updateProject]);
 
+  /**
+   * Removes a take that was just saved, together with the track(s) that were
+   * created for it.
+   *
+   * This is the undo a player actually wants after recording: pressing undo must
+   * throw away *this* take, not the accident that happened three edits earlier.
+   * The take is named and its tracks are known, so it can be removed exactly —
+   * and an empty track is removed with it, while a track that already holds
+   * other clips is kept and only loses this take's clip.
+   *
+   * Returns true when something was removed, so the caller can say so.
+   */
+  const discardTakes = useCallback((take: { trackIds: string[]; clipIds?: string[]; assetIds?: string[]; name?: string }): boolean => {
+    const ids = new Set([...(take.clipIds ?? []), ...(take.assetIds ?? [])]);
+    if (take.trackIds.length === 0 && ids.size === 0 && take.name === undefined) return false;
+    let removed = false;
+    updateProject((p) => {
+      const clipIds = ids;
+      const trackIds = new Set(take.trackIds);
+
+      // Drop the clips that belong to this take only.
+      for (const track of p.tracks) {
+        track.clips = track.clips.filter((c) => {
+          // `importAudioData` hands back the asset id, not the clip id, so a
+          // caller that only has one of them must still match the right clip.
+          const isThisTake =
+            clipIds.has(c.id) ||
+            clipIds.has(c.assetId) ||
+            (take.name !== undefined && c.name === take.name && take.trackIds.includes(track.id));
+          if (isThisTake) removed = true;
+          return !isThisTake;
+        });
+      }
+
+      // Tracks that existed only for this take go too. A track with other
+      // material left on it stays exactly where it is.
+      const keep = new Set<string>();
+      for (const track of p.tracks) {
+        if (trackIds.has(track.id) && track.clips.length === 0) continue;
+        keep.add(track.id);
+      }
+      const removedIds = p.tracks.filter((t) => !keep.has(t.id)).map((t) => t.id);
+      if (removedIds.length > 0) {
+        p.tracks = p.tracks.filter((t) => keep.has(t.id));
+        const gone = new Set(removedIds);
+        p.recordings = p.recordings.filter((r) => !gone.has(r.trackId));
+        p.harmonies = p.harmonies.filter((h) => !gone.has(h.sourceTrackId) && !gone.has(h.targetTrackId));
+        if (p.selectedTrackId && gone.has(p.selectedTrackId)) {
+          p.selectedTrackId = p.tracks[0]?.id ?? null;
+          p.selectedClipId = null;
+        }
+        if (p.selectedClipId && clipIds.has(p.selectedClipId)) p.selectedClipId = null;
+      }
+      return p;
+    });
+    return removed;
+  }, [updateProject]);
+
   const setTrackVolume = useCallback((trackId: string, volume: number) => {
     updateProject((p) => {
       const track = p.tracks.find((t) => t.id === trackId);
@@ -1097,6 +1155,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     renameTrack,
     duplicateTrack,
     deleteTrack,
+    discardTakes,
     setTrackVolume,
     toggleMute,
     toggleSolo,

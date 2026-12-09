@@ -3,15 +3,18 @@
  * - Left Hand (below split point): Plays real polyphonic piano/instrument notes (individual bass notes & chords)
  *   WITH smooth independent note release AND simultaneously detects chords (key/scale-aware) for accompaniment!
  * - Right Hand (split point & above): Plays real polyphonic melody notes.
- * - Supports selectable Octaves 2–6, Key/Scale visual guidance, realistic white & black keys,
+ * - Supports selectable Octaves 2–6, Key/Scale guidance, realistic white & black keys,
  *   multi-touch pointer handling for Android tablets & mobile Chrome, and full TalkBack labels.
+ *
+ * With a scale selected the keyboard shows ONLY that scale: the foreign keys are
+ * not drawn, not greyed out and not playable, so every key is the next note of
+ * the key after the one before it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { detectChord, type DetectedChord, type ScaleContext } from '../audio/arranger';
-import { isMidiInScale, isMidiScaleRoot } from '../audio/scales';
+import { buildScaleKeyLayout } from '../audio/scales';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const BLACK_SET = new Set([1, 3, 6, 8, 10]);
 
 export interface ArrangerKeyboardProps {
   splitPoint: number; // MIDI note (default 60 = C4)
@@ -48,7 +51,7 @@ export function ArrangerKeyboard({
   const rightHeldRef = useRef<Set<number>>(new Set());
 
   const safeStartOct = Math.max(2, Math.min(5, startOctave));
-  const safeOctCount = Math.max(1, Math.min(6 - safeStartOct + 1, octaveCount));
+  const safeOctCount = Math.max(1, Math.min(7 - safeStartOct, 5, octaveCount));
   const minMidi = (safeStartOct + 1) * 12; // e.g., octave 2 -> C2 (36)
   const maxMidi = Math.min(96, minMidi + safeOctCount * 12); // inclusive top C (e.g. C6 = 84 or up to C7)
 
@@ -147,16 +150,37 @@ export function ArrangerKeyboard({
     pressKey(midi);
   }, [pressKey]);
 
+  // Build the keys for the requested window. With a scale selected this is the
+  // scale itself — only its notes, each key the next note after the previous
+  // one — so the sharps and flats that do not belong to the key are not there.
+  const highlightScale = Boolean(scaleContext && scaleContext.scale !== 'chromatic');
+  const layout = buildScaleKeyLayout(
+    scaleContext?.key ?? 'C',
+    scaleContext?.scale ?? 'chromatic',
+    minMidi,
+    maxMidi,
+  );
+
+  const keys = layout.map((entry) => ({
+    ...entry,
+    isLeft: entry.midi < splitPoint,
+    inScale: highlightScale,
+  }));
+
+  /** Notes that are actually on the keyboard; a drag may only land on these. */
+  const playableRef = useRef<Set<number>>(new Set());
+  playableRef.current = new Set(keys.map((k) => k.midi));
+
   const pointerMove = useCallback((pointerId: number, x: number, y: number) => {
     const current = pointerKeyRef.current.get(pointerId);
     if (current === undefined) return;
     const next = keyAtPoint(x, y);
     if (next === null || next === current) return;
-    if (next < minMidi || next > maxMidi) return;
+    if (!playableRef.current.has(next)) return;
     pointerKeyRef.current.set(pointerId, next);
     releaseKey(current);
     pressKey(next);
-  }, [keyAtPoint, minMidi, maxMidi, releaseKey, pressKey]);
+  }, [keyAtPoint, releaseKey, pressKey]);
 
   /**
    * Releases only the key that was lifted. Other keys held by the same pointer
@@ -164,13 +188,13 @@ export function ArrangerKeyboard({
    * whose pointer-down was never seen.
    */
   const pointerUp = useCallback((pointerId: number, fallbackMidi?: number) => {
-    const keys = pointerKeysRef.current.get(pointerId);
+    const keysHeld = pointerKeysRef.current.get(pointerId);
     const last = pointerKeyRef.current.get(pointerId);
     const target = fallbackMidi ?? last;
-    if (keys && target !== undefined && keys.has(target)) {
-      keys.delete(target);
-      if (keys.size === 0) pointerKeysRef.current.delete(pointerId);
-      else pointerKeyRef.current.set(pointerId, [...keys][keys.size - 1]);
+    if (keysHeld && target !== undefined && keysHeld.has(target)) {
+      keysHeld.delete(target);
+      if (keysHeld.size === 0) pointerKeysRef.current.delete(pointerId);
+      else pointerKeyRef.current.set(pointerId, [...keysHeld][keysHeld.size - 1]);
       releaseKey(target);
       return;
     }
@@ -190,31 +214,49 @@ export function ArrangerKeyboard({
     };
   }, [onLeftNoteOff, onRightNoteOff]);
 
-  // Build keys from minMidi..maxMidi inclusive so top octave finishes on C
-  const keys: Array<{
-    midi: number;
-    noteName: string;
-    shortName: string;
-    isBlack: boolean;
-    isLeft: boolean;
-    inScale: boolean;
-    isRoot: boolean;
-  }> = [];
+  const topNote = keys.length > 0 ? keys[keys.length - 1].midi : maxMidi;
 
-  const highlightScale = scaleContext && scaleContext.scale !== 'chromatic';
-  for (let m = minMidi; m <= maxMidi; m++) {
-    const pc = m % 12;
-    const octave = Math.floor(m / 12) - 1;
-    keys.push({
-      midi: m,
-      noteName: `${NOTE_NAMES[pc]}${octave}`,
-      shortName: NOTE_NAMES[pc],
-      isBlack: BLACK_SET.has(pc),
-      isLeft: m < splitPoint,
-      inScale: highlightScale ? isMidiInScale(m, scaleContext.key, scaleContext.scale) : false,
-      isRoot: highlightScale ? isMidiScaleRoot(m, scaleContext.key) : false,
-    });
-  }
+  /** Shared per-key pointer + keyboard wiring for every kind of key. */
+  const keyHandlers = (midi: number, isLeft: boolean, stopAtBubble = false) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      if (stopAtBubble) e.stopPropagation();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      pointerDown(e.pointerId, midi);
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (stopAtBubble) e.stopPropagation();
+      pointerMove(e.pointerId, e.clientX, e.clientY);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (stopAtBubble) e.stopPropagation();
+      pointerUp(e.pointerId, midi);
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (stopAtBubble) e.stopPropagation();
+      pointerUp(e.pointerId, midi);
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (stopAtBubble) e.stopPropagation();
+      pointerUp(e.pointerId, midi);
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+        e.preventDefault();
+        if (stopAtBubble) e.stopPropagation();
+        if (isLeft) handleLeftDown(midi);
+        else handleRightDown(midi);
+      }
+    },
+    onKeyUp: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (stopAtBubble) e.stopPropagation();
+        if (isLeft) handleLeftUp(midi);
+        else handleRightUp(midi);
+      }
+    },
+  });
 
   const whiteKeys = keys.filter((k) => !k.isBlack);
   const splitWhiteIndex = whiteKeys.findIndex((k) => k.midi >= splitPoint);
@@ -233,127 +275,102 @@ export function ArrangerKeyboard({
       <div
         className="piano-scroll-frame"
         role="group"
-        aria-label={`Split Arranger Piano Keyboard, Octaves ${safeStartOct} to ${Math.floor(maxMidi / 12) - 1}`}
+        aria-label={`Split Arranger Piano Keyboard, ${scaleContext && highlightScale ? `${scaleContext.key} ${scaleContext.scale} scale only, ` : ''}notes ${keys[0]?.noteName ?? ''} to ${keys[keys.length - 1]?.noteName ?? ''}`}
       >
-        <div className="piano-keyboard arranger-piano" style={{ '--white-count': whiteKeys.length } as React.CSSProperties}>
-          {whiteKeys.map((wk, idx) => {
-            const isActive = wk.isLeft ? leftActive.has(wk.midi) : rightActive.has(wk.midi);
-            const nextBlack = keys.find((k) => k.isBlack && k.midi === wk.midi + 1);
-            const nextBlackActive = nextBlack
-              ? (nextBlack.isLeft ? leftActive.has(nextBlack.midi) : rightActive.has(nextBlack.midi))
-              : false;
-            const showSplitEdge = idx === splitWhiteIndex && splitWhiteIndex > 0;
-
-            return (
-              <div
-                key={wk.midi}
-                className={`piano-key-slot ${showSplitEdge ? 'split-edge' : ''}`}
-              >
-                <button
-                  type="button"
-                  className={[
-                    'piano-white',
-                    wk.isLeft ? 'zone-left' : 'zone-right',
-                    wk.inScale ? 'in-scale' : '',
-                    wk.isRoot ? 'scale-root' : '',
-                    isActive ? 'active' : '',
-                  ].filter(Boolean).join(' ')}
-                  aria-label={`${wk.isLeft ? 'Left hand' : 'Right hand'} piano key ${wk.noteName}${wk.isRoot ? ' (scale root)' : wk.inScale ? ' (in scale)' : ''}`}
-                  aria-pressed={isActive}
-                  disabled={disabled}
-                  data-midi={wk.midi}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.currentTarget.setPointerCapture?.(e.pointerId);
-                    pointerDown(e.pointerId, wk.midi);
-                  }}
-                  onPointerMove={(e) => pointerMove(e.pointerId, e.clientX, e.clientY)}
-                  onPointerUp={(e) => pointerUp(e.pointerId, wk.midi)}
-                  onPointerCancel={(e) => pointerUp(e.pointerId, wk.midi)}
-                  onLostPointerCapture={(e) => pointerUp(e.pointerId, wk.midi)}
-                  onKeyDown={(e) => {
-                    if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-                      e.preventDefault();
-                      if (wk.isLeft) handleLeftDown(wk.midi);
-                      else handleRightDown(wk.midi);
-                    }
-                  }}
-                  onKeyUp={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      if (wk.isLeft) handleLeftUp(wk.midi);
-                      else handleRightUp(wk.midi);
-                    }
-                  }}
-                >
-                  {wk.inScale && <span className={`scale-dot ${wk.isRoot ? 'root' : ''}`} aria-hidden="true" />}
-                  <span className="piano-note-label">
-                    {wk.shortName === 'C' ? wk.noteName : wk.shortName}
-                  </span>
-                </button>
-
-                {nextBlack && (
+        {highlightScale ? (
+          /* Scale-only keyboard: one key per scale note, in order. No foreign
+             keys, and no black-key stubs, so every key is the next note. */
+          <div
+            className="piano-keyboard arranger-piano scale-layout"
+            style={{ '--white-count': keys.length } as React.CSSProperties}
+          >
+            {keys.map((entry) => {
+              const isActive = entry.isLeft ? leftActive.has(entry.midi) : rightActive.has(entry.midi);
+              return (
+                <div key={entry.midi} className="piano-key-slot">
                   <button
                     type="button"
                     className={[
-                      'piano-black',
-                      nextBlack.isLeft ? 'zone-left' : 'zone-right',
-                      nextBlack.inScale ? 'in-scale' : '',
-                      nextBlack.isRoot ? 'scale-root' : '',
-                      nextBlackActive ? 'active' : '',
+                      'piano-scale-key',
+                      entry.isBlack ? 'tone-dark' : 'tone-light',
+                      entry.isLeft ? 'zone-left' : 'zone-right',
+                      entry.isRoot ? 'scale-root' : '',
+                      isActive ? 'active' : '',
                     ].filter(Boolean).join(' ')}
-                    aria-label={`${nextBlack.isLeft ? 'Left hand' : 'Right hand'} piano key ${nextBlack.noteName}${nextBlack.isRoot ? ' (scale root)' : nextBlack.inScale ? ' (in scale)' : ''}`}
-                    aria-pressed={nextBlackActive}
+                    aria-label={`${entry.isLeft ? 'Left hand' : 'Right hand'} piano key ${entry.noteName}, degree ${entry.degree}${entry.isRoot ? ', scale root' : ''}`}
+                    aria-pressed={isActive}
                     disabled={disabled}
-                    data-midi={nextBlack.midi}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      e.currentTarget.setPointerCapture?.(e.pointerId);
-                      pointerDown(e.pointerId, nextBlack.midi);
-                    }}
-                    onPointerMove={(e) => {
-                      e.stopPropagation();
-                      pointerMove(e.pointerId, e.clientX, e.clientY);
-                    }}
-                    onPointerUp={(e) => {
-                      e.stopPropagation();
-                      pointerUp(e.pointerId, nextBlack.midi);
-                    }}
-                    onPointerCancel={(e) => {
-                      e.stopPropagation();
-                      pointerUp(e.pointerId, nextBlack.midi);
-                    }}
-                    onLostPointerCapture={(e) => {
-                      e.stopPropagation();
-                      pointerUp(e.pointerId, nextBlack.midi);
-                    }}
-                    onKeyDown={(e) => {
-                      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (nextBlack.isLeft) handleLeftDown(nextBlack.midi);
-                        else handleRightDown(nextBlack.midi);
-                      }
-                    }}
-                    onKeyUp={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (nextBlack.isLeft) handleLeftUp(nextBlack.midi);
-                        else handleRightUp(nextBlack.midi);
-                      }
-                    }}
+                    data-midi={entry.midi}
+                    {...keyHandlers(entry.midi, entry.isLeft)}
                   >
-                    {nextBlack.inScale && <span className={`scale-dot ${nextBlack.isRoot ? 'root' : ''}`} aria-hidden="true" />}
-                    <span className="piano-black-label">{nextBlack.shortName}</span>
+                    <span className="scale-degree" aria-hidden="true">{entry.degree}</span>
+                    <span className="piano-note-label">{entry.shortName}</span>
                   </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="piano-keyboard arranger-piano" style={{ '--white-count': whiteKeys.length } as React.CSSProperties}>
+            {whiteKeys.map((wk, idx) => {
+              const isActive = wk.isLeft ? leftActive.has(wk.midi) : rightActive.has(wk.midi);
+              const nextBlack = keys.find((k) => k.isBlack && k.midi === wk.midi + 1);
+              const nextBlackActive = nextBlack
+                ? (nextBlack.isLeft ? leftActive.has(nextBlack.midi) : rightActive.has(nextBlack.midi))
+                : false;
+              const showSplitEdge = idx === splitWhiteIndex && splitWhiteIndex > 0;
+
+              return (
+                <div
+                  key={wk.midi}
+                  className={`piano-key-slot ${showSplitEdge ? 'split-edge' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className={[
+                      'piano-white',
+                      wk.isLeft ? 'zone-left' : 'zone-right',
+                      isActive ? 'active' : '',
+                    ].filter(Boolean).join(' ')}
+                    aria-label={`${wk.isLeft ? 'Left hand' : 'Right hand'} piano key ${wk.noteName}`}
+                    aria-pressed={isActive}
+                    disabled={disabled}
+                    data-midi={wk.midi}
+                    {...keyHandlers(wk.midi, wk.isLeft)}
+                  >
+                    <span className="piano-note-label">
+                      {wk.shortName === 'C' ? wk.noteName : wk.shortName}
+                    </span>
+                  </button>
+
+                  {nextBlack && (
+                    <button
+                      type="button"
+                      className={[
+                        'piano-black',
+                        nextBlack.isLeft ? 'zone-left' : 'zone-right',
+                        nextBlackActive ? 'active' : '',
+                      ].filter(Boolean).join(' ')}
+                      aria-label={`${nextBlack.isLeft ? 'Left hand' : 'Right hand'} piano key ${nextBlack.noteName}`}
+                      aria-pressed={nextBlackActive}
+                      disabled={disabled}
+                      data-midi={nextBlack.midi}
+                      {...keyHandlers(nextBlack.midi, nextBlack.isLeft, true)}
+                    >
+                      <span className="piano-black-label">{nextBlack.shortName}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
+      <p className="kb-range-caption">
+        {highlightScale
+          ? `${scaleContext?.key} ${scaleContext?.scale.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())} — ${keys.length} scale keys, ${keys[0]?.noteName} to ${keys[keys.length - 1]?.noteName}`
+          : `Chromatic — ${keys.length} keys, ${keys[0]?.noteName} to ${topNote ? `${NOTE_NAMES[topNote % 12]}${Math.floor(topNote / 12) - 1}` : ''}`}
+      </p>
     </div>
   );
 }

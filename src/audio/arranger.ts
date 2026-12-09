@@ -4,7 +4,7 @@
  * authentic Indian Classical Tabla + Tanpura rhythmic patterns.
  */
 import type { MusicalKey } from '../types';
-import { chordTypeForKeyScale, type KeyboardScaleId } from './scales';
+import { chordTypeForKeyScale, getScaleDef, KEYS, keyToPitchClass, type KeyboardScaleId } from './scales';
 
 export type ChordType = 'major' | 'minor' | 'dim' | 'aug' | '7' | 'maj7' | 'm7' | 'sus2' | 'sus4' | 'm7b5';
 
@@ -20,6 +20,123 @@ export interface DetectedChord {
   name: string; // C Major, C# Minor, etc.
   midiNotes: number[]; // Original MIDI notes that formed it
   bassMidi: number; // Bass note (root, or inversion)
+}
+
+/**
+ * Keys for the accompaniment modes.
+ *
+ * A Telugu song is usually written and sung in a small set of keys — D, G and A
+ * are common for a congregation, C and F for a soloist — and the rag decides
+ * which chords belong. The mode below does that work, so the player only has to
+ * play and not think about chords at all.
+ */
+export type AccompanimentMode = 'off' | 'telugu' | 'telugu-slow' | 'western' | 'indian';
+
+export interface AccompanimentModeDef {
+  id: AccompanimentMode;
+  name: string;
+  description: string;
+  /** Style this mode backs the player with. */
+  style: string;
+  /** Key the mode is written for; the player can change it. */
+  key: MusicalKey;
+  scale: KeyboardScaleId;
+  /** Tempo the mode starts at. */
+  tempo: number;
+  /**
+   * Chord progression as scale degrees (1 = key root). Each entry is one bar
+   * and every chord is built from the mode's OWN scale, so a Telugu progression
+   * can never ask for a chord the rag does not contain.
+   */
+  progression: number[];
+}
+
+export const ACCOMPANIMENT_MODES: readonly AccompanimentModeDef[] = [
+  {
+    id: 'telugu',
+    name: 'Telugu Christian (5-note rag)',
+    // S R2 G3 P D2 — the scale a Telugu choir melody actually sits on.
+    description:
+      'Telugu church song — Mohanam rag, dholak band and soft strings. One finger plays the whole accompaniment.',
+    style: 'telugu-dholak',
+    key: 'D',
+    scale: 'mohanam',
+    tempo: 88,
+    // I – vi – IV – V, all inside the five notes: the standard Telugu song turn.
+    progression: [1, 6, 4, 5],
+  },
+  {
+    id: 'telugu-slow',
+    name: 'Telugu Slow Song',
+    description: 'Telugu slow worship — Sindhu Bhairavi, sustained strings, no busy rhythm.',
+    style: 'telugu-worship',
+    key: 'D',
+    scale: 'sindhu-bhairavi',
+    tempo: 72,
+    progression: [1, 6, 3, 7],
+  },
+  {
+    id: 'western',
+    name: 'Western Worship',
+    description: 'English praise song — major key, worship band, straight four.',
+    style: 'worship',
+    key: 'G',
+    scale: 'major',
+    tempo: 76,
+    // I – V – vi – IV, the progression behind most worship songs.
+    progression: [1, 5, 6, 4],
+  },
+  {
+    id: 'indian',
+    name: 'Indian Bhajan',
+    description: 'Bhajan — tabla keherwa, minor scale and a tanpura drone.',
+    style: 'indian-keherwa',
+    key: 'C',
+    scale: 'minor',
+    tempo: 92,
+    progression: [1, 4, 5, 1],
+  },
+] as const;
+
+/** The modes a player can pick from, excluding "off". */
+export function getAccompanimentModes(): AccompanimentModeDef[] {
+  return ACCOMPANIMENT_MODES.filter((m) => (m.id as string) !== 'off');
+}
+
+export function getAccompanimentMode(id: string | null | undefined): AccompanimentModeDef | null {
+  return ACCOMPANIMENT_MODES.find((m) => m.id === id) ?? null;
+}
+
+/**
+ * Turns a progression written in scale degrees into real chords for the mode's
+ * key and rag.
+ *
+ * Every chord root is taken from the scale itself, so the accompaniment cannot
+ * land on a note the melody does not use — the single most common reason a
+ * beginner's chord fights the tune. The quality comes from the same
+ * key/scale-aware table the one-finger chord detection already uses, so the
+ * whole app agrees on what the chord is.
+ */
+export function buildModeProgression(
+  mode: AccompanimentModeDef,
+  key: MusicalKey = mode.key,
+): DetectedChord[] {
+  const keyPc = keyToPitchClass(key);
+  const def = getScaleDef(mode.scale);
+  const intervals = def.intervals;
+  return mode.progression.map((degree) => {
+    const offset = intervals[(degree - 1) % intervals.length];
+    const root = (keyPc + offset) % 12;
+    const type = chordTypeForKeyScale(root, key, mode.scale);
+    return {
+      root,
+      rootName: NOTE_NAMES[root],
+      type,
+      name: `${NOTE_NAMES[root]} ${type}`,
+      midiNotes: [root],
+      bassMidi: 36 + ((root - 36) % 12 + 12) % 12,
+    };
+  });
 }
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;

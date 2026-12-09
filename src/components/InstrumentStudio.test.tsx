@@ -85,10 +85,24 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     fireEvent.click(screen.getByRole('button', { name: /^Key C#$/i }));
     fireEvent.click(screen.getByRole('button', { name: /^Minor scale$/i }));
 
-    // Keyboard highlights update cleanly to C# Minor (C# is root, D#/E/F#/G#/A/B in scale, C is NOT in scale)
-    expect(screen.getByRole('button', { name: /Piano key C#4 \(scale root\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Piano key E4 \(in scale\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Piano key C4$/i })).toBeInTheDocument();
+    // The keyboard becomes the scale: only C# minor notes are drawn, each key
+    // the next note of the key, and C natural (not in C# minor) is gone.
+    expect(screen.getByRole('button', { name: /Piano key C#3, degree 1, scale root/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Piano key E3, degree 3/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Piano key C4$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Piano key C4,/i })).not.toBeInTheDocument();
+    // Only the notes of C# minor are left: C#, D#, E, F#, G#, A, B. The notes
+    // that belong to no degree of the key (C, D, F, A#) are not on the keyboard
+    // at all, so they cannot be pressed and are not shown greyed out.
+    for (const foreign of ['C', 'D', 'F', 'A#']) {
+      expect(
+        screen.queryByRole('button', { name: new RegExp(`Piano key ${foreign.replace('#', '\\#')}3,`) }),
+        `${foreign}3 should be gone`,
+      ).not.toBeInTheDocument();
+    }
+    // The sharps that DO belong are still there.
+    expect(screen.getByRole('button', { name: /Piano key D#3, degree 2/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Piano key F#3, degree 4/i })).toBeInTheDocument();
 
     // Existing recording is 100% preserved
     expect(latestStore.project.tracks[0].clips.length).toBe(1);
@@ -238,6 +252,66 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Grand Piano');
     expect(alert.textContent).toContain('HTTP 404');
+  });
+
+  it('offers a one-tap Undo take that removes exactly the recording just saved', async () => {
+    let latestStore!: ReturnType<typeof useProjectStore>;
+    let tokenCounter = 1;
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
+    vi.spyOn(instrumentEngine, 'playNote').mockImplementation(async (midi, _vel, instrumentId, opts) => ({
+      token: tokenCounter++,
+      midi,
+      instrumentId,
+      channel: opts?.channel ?? 'live',
+      stop: vi.fn(),
+    }));
+    vi.spyOn(instrumentEngine, 'renderToAudioData').mockImplementation(
+      async (_events, _instrumentId, totalDuration, sampleRate = 44100) => {
+        const len = Math.max(1, Math.ceil(totalDuration * sampleRate));
+        return audioData([new Float32Array(len).fill(0.2)], sampleRate);
+      },
+    );
+
+    render(<StudioHarness onStoreReady={(s) => { latestStore = s; }} />);
+
+    // A vocal take already exists. Undo take must never touch it.
+    const vocalTrackId = latestStore.project.tracks[0].id;
+    await act(async () => {
+      await latestStore.addClip(vocalTrackId, audioData([new Float32Array(4410).fill(0.1)], 44100), 'My real vocal', 0, { recording: true });
+    });
+    const vocalClips = latestStore.project.tracks[0].clips.length;
+
+    // Nothing has been recorded yet, so there is nothing to undo.
+    expect(screen.queryByRole('button', { name: /Undo take/i })).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Start instrument recording/i }));
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Piano key C4/i }));
+    await new Promise((r) => setTimeout(r, 150));
+    fireEvent.pointerUp(screen.getByRole('button', { name: /Piano key C4/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Stop instrument recording/i }));
+    });
+
+    // The take lands on its own new track, and undo is offered immediately.
+    const afterTake = latestStore.project.tracks.length;
+    expect(afterTake).toBeGreaterThan(1);
+    const undoBtn = await screen.findByRole('button', { name: /Undo take/i });
+
+    await act(async () => {
+      fireEvent.click(undoBtn);
+    });
+
+    // Only the new take is gone. The vocal take survives, and the offer is
+    // withdrawn because there is nothing left to undo.
+    expect(latestStore.project.tracks.length).toBe(afterTake - 1);
+    const vocal = latestStore.project.tracks.find((t) => t.id === vocalTrackId);
+    expect(vocal?.clips.length).toBe(vocalClips);
+    expect(vocal?.clips.some((c) => c.name === 'My real vocal')).toBe(true);
+    expect(screen.queryByRole('button', { name: /Undo take/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Take removed/i)).toBeInTheDocument();
   });
 
   it('Arranger mode records melody and accompaniment onto clean separate tracks without duplicate copies', async () => {
