@@ -203,17 +203,10 @@ jobs:
             rm -rf ci-logs && mkdir -p ci-logs
             cp /tmp/gradle-test.log ci-logs/gradle-test.log
             # The console log names the failing test but not why; the XML report
-            # carries the assertion message, which is the part worth reading.
-            for f in app/build/test-results/testReleaseUnitTest/*.xml; do
-              if [ -f "$f" ]; then
-                echo "=== $f" >> ci-logs/gradle-test.log
-                python3 - "$f" >> ci-logs/gradle-test.log <<'PY' || true
-import sys, xml.etree.ElementTree as ET
-for case in ET.parse(sys.argv[1]).getroot().iter("testcase"):
-    for bad in case.findall("failure") + case.findall("error"):
-        print(f"FAILURE: {case.get('name')}: {bad.get('message')}")
-        print((bad.text or "").strip()[:800])
-PY
+            # carries the assertion message. One line, with newlines as \n
+            # escapes: a multi-line Python block cannot be re-indented by YAML
+            # without changing what it does.
+            python3 -c 'exec("import glob,xml.etree.ElementTree as E\nfor f in glob.glob(\"app/build/test-results/testReleaseUnitTest/*.xml\"):\n for c in E.parse(f).getroot().iter(\"testcase\"):\n  for b in c.findall(\"failure\")+c.findall(\"error\"):\n   print(\"FAILURE:\",c.get(\"name\"),\"::\",(b.text or \"\").strip()[:300])")' >> ci-logs/gradle-test.log 2>&1 || true
               fi
             done
             git checkout -B "$BRANCH"
