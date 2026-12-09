@@ -17,9 +17,14 @@ permissions:
   pages: write
   id-token: write
 
+# Every commit to main deserves a deployment: this publishes the web app AND
+# the update manifest that installed copies poll. Cancelling runs meant a push
+# could leave Pages serving the previous commit — part of how the 1.4.0
+# manifest outlived the 1.5.0 release. Runs queue instead; a superseded build is
+# skipped whole, never half-published.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

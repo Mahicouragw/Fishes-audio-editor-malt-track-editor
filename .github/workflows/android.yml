@@ -419,12 +419,17 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Another push to main may have landed while this build was running.
+          # Rebase onto it before deciding, otherwise this job pushes a tree
+          # without that change and silently reverts it — which is how a merge
+          # got undone once already.
+          git pull --rebase --autostash origin main
+
           if git diff --quiet -- public/version.json; then
             echo "version.json already matches this build"
           else
             git add public/version.json
             git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
-            git pull --rebase --autostash origin main
           fi
 
           echo "Waiting for any Deploy of main to finish so this push is not cancelled..."
