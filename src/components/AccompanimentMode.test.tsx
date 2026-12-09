@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { InstrumentStudio } from './InstrumentStudio';
 import { useProjectStore } from '../store/projectStore';
 import { instrumentEngine } from '../audio/instrumentEngine';
@@ -8,6 +8,21 @@ import { accompanimentEngine } from '../audio/accompanimentEngine';
 function StudioHarness() {
   const store = useProjectStore({ autosave: false });
   return <InstrumentStudio store={store} />;
+}
+
+/**
+ * The store loads the project list and settings asynchronously on mount. A test
+ * that unmounts before that settles leaves a setState running against a torn
+ * down DOM, which vitest reports as an unhandled `window is not defined` and
+ * which fails the whole run on CI. Letting the initial load finish keeps every
+ * test isolated to what it is actually asserting.
+ */
+async function renderStudio() {
+  const view = render(<StudioHarness />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  return view;
 }
 
 describe('accompaniment modes', () => {
@@ -21,7 +36,7 @@ describe('accompaniment modes', () => {
 
   it('turns a Telugu mode on in one tap and makes the keyboard a Telugu instrument', async () => {
     vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
-    render(<StudioHarness />);
+    const view = await renderStudio();
 
     // Arranger off: no mode picker yet, so nothing can misfire.
     expect(screen.queryByRole('combobox', { name: /Accompaniment mode/i })).not.toBeInTheDocument();
@@ -47,11 +62,14 @@ describe('accompaniment modes', () => {
     expect(screen.getByRole('button', { name: /Left hand piano key F#3, degree 3/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /piano key G3\b/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /piano key C#4\b/i })).not.toBeInTheDocument();
+
+    await act(async () => {});
+    view.unmount();
   });
 
   it('goes back to the player’s own chords when the mode is turned off', async () => {
     vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
-    render(<StudioHarness />);
+    const view = await renderStudio();
     fireEvent.click(screen.getByRole('switch', { name: /Professional arranger keyboard/i }));
     const picker = screen.getByRole('combobox', { name: /Accompaniment mode/i });
 
@@ -65,5 +83,8 @@ describe('accompaniment modes', () => {
     // change from the Key & Scale panel.
     expect(screen.getByRole('combobox', { name: /Accompaniment mode/i })).toHaveValue('off');
     expect(accompanimentEngine.getAutoProgressionChord()).toBeNull();
+
+    await act(async () => {});
+    view.unmount();
   });
 });

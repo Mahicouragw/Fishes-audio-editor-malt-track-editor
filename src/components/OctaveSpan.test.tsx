@@ -13,6 +13,11 @@ describe('octave span selector', () => {
   it('offers one to five octaves and rebuilds the keyboard at the new span', async () => {
     vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
     const view = render(<StudioHarness />);
+    // Let the store finish loading its project and settings before asserting,
+    // so nothing is still writing state when the test tears the DOM down.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
 
     // Default is C major over 2 octaves, so the keyboard is the scale itself
     // and starts on the root at degree 1.
