@@ -164,3 +164,79 @@ export function chordTypeForKeyScale(rootPc: number, key: MusicalKey, scale: Key
   if (mapped) return mapped;
   return scale === 'minor' || scale === 'minor-blues' || scale === 'minor-pentatonic' ? 'minor' : 'major';
 }
+
+/** A key as it appears on the keyboard when a scale is selected. */
+export interface ScaleKey {
+  /** The note this key plays. Always a tone of the selected scale. */
+  midi: number;
+  /** Display name, e.g. "C4". */
+  noteName: string;
+  /** Just the pitch class name, e.g. "F#". Never a note outside the scale. */
+  shortName: string;
+  /**
+   * True when the key is drawn black. This is the note's own position on a
+   * piano, so D major still shows its F# and C# as black keys — the sharps
+   * that BELONG to the key stay, and every accidental that does not is gone.
+   */
+  isBlack: boolean;
+  /** Scale degree 1..n, counted from the key root. */
+  degree: number;
+  isRoot: boolean;
+}
+
+const PITCH_CLASS_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
+
+/**
+ * Builds the keyboard for a selected scale.
+ *
+ * The old keyboard kept all twelve keys of every octave and only tinted the
+ * in-scale ones, so a player in C major still saw five black keys per octave
+ * labelled C#, D#, F#, G#, A# — notes that belong to no degree of the key. It
+ * also meant the black keys were playable and sounded those out-of-scale notes.
+ *
+ * With a scale selected this returns ONLY the scale tones in the requested
+ * range, in ascending order, so:
+ *  - the next note always follows the previous one, with no gap and nothing
+ *    foreign in between,
+ *  - every key that exists is a real degree of the key,
+ *  - a sharp or flat appears only when it genuinely belongs to the scale
+ *    (D major keeps F# and C#; C major shows none),
+ *  - the "black key" styling follows the note's real position, so the keyboard
+ *    still looks and feels like a keyboard.
+ *
+ * Chromatic returns the full piano, unchanged.
+ */
+export function buildScaleKeyLayout(
+  key: MusicalKey,
+  scale: KeyboardScaleId,
+  minMidi: number,
+  maxMidi: number,
+): ScaleKey[] {
+  const root = keyToPitchClass(key);
+  const def = getScaleDef(scale);
+  const intervals = def.intervals;
+  const inScale = getScalePitchClasses(key, scale);
+  const chromatic = scale === 'chromatic' || intervals.length === 0;
+  const keys: ScaleKey[] = [];
+  const low = Math.max(0, Math.min(127, minMidi));
+  const high = Math.max(low, Math.min(127, maxMidi));
+
+  for (let midi = low; midi <= high; midi++) {
+    const pc = ((midi % 12) + 12) % 12;
+    if (!chromatic && !inScale.has(pc)) continue;
+    const degreeOffset = ((pc - root) % 12 + 12) % 12;
+    const degreeIndex = intervals.indexOf(degreeOffset);
+    const octave = Math.floor(midi / 12) - 1;
+    keys.push({
+      midi,
+      noteName: `${PITCH_CLASS_NAMES[pc]}${octave}`,
+      shortName: PITCH_CLASS_NAMES[pc],
+      isBlack: BLACK_PITCH_CLASSES.has(pc),
+      degree: chromatic ? 0 : degreeIndex + 1,
+      isRoot: chromatic ? pc === root : degreeOffset === 0,
+    });
+  }
+
+  return keys;
+}

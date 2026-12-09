@@ -64,6 +64,19 @@ const OCTAVE_RANGE_PRESETS: OctaveRangePreset[] = [
   { id: '2-6', label: '2–6', startOctave: 2, octaveCount: 4 },
 ];
 
+/**
+ * How many octaves the keyboard should span, counted from the current start
+ * octave. Three octaves is the comfortable default for a song; four and five
+ * are for playing a full melody with the left hand held down.
+ */
+const OCTAVE_COUNT_CHOICES: ReadonlyArray<{ count: number; label: string }> = [
+  { count: 1, label: '1 oct' },
+  { count: 2, label: '2 oct' },
+  { count: 3, label: '3 oct' },
+  { count: 4, label: '4 oct' },
+  { count: 5, label: '5 oct' },
+];
+
 export function InstrumentStudio({
   store,
   onBack,
@@ -362,6 +375,15 @@ export function InstrumentStudio({
       return Math.max(2, Math.min(maxStart, prev + delta));
     });
   }, [octaveCount]);
+
+  /** Picks how many octaves are on screen, keeping the lowest octave put. */
+  const handleOctaveCountChange = useCallback((count: number) => {
+    setOctaveCount(count);
+    // Never run past the top of the sample range: 6 octaves of keys max, and
+    // never fewer than one, so the keyboard cannot be left empty.
+    setStartOctave((prev) => Math.max(2, Math.min(6 - count, prev)));
+    store.announce(`Keyboard now spans ${count} ${count === 1 ? 'octave' : 'octaves'}`);
+  }, [store]);
 
   const handleOctaveRangePreset = useCallback((preset: OctaveRangePreset) => {
     setStartOctave(preset.startOctave);
@@ -840,6 +862,22 @@ export function InstrumentStudio({
           >
             Oct +
           </button>
+          <span className="row-caption" aria-hidden="true">Span:</span>
+          {OCTAVE_COUNT_CHOICES.map((choice) => {
+            const selected = octaveCount === choice.count;
+            return (
+              <button
+                key={choice.count}
+                type="button"
+                className={`compact-chip count-chip ${selected ? 'active' : ''}`}
+                aria-label={`Show ${choice.count} ${choice.count === 1 ? 'octave' : 'octaves'} of keys`}
+                aria-pressed={selected}
+                onClick={() => handleOctaveCountChange(choice.count)}
+              >
+                {choice.label}
+              </button>
+            );
+          })}
           {OCTAVE_RANGE_PRESETS.map((preset) => {
             const selected = startOctave === preset.startOctave && octaveCount === preset.octaveCount;
             return (

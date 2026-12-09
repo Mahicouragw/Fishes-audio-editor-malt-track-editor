@@ -85,10 +85,24 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     fireEvent.click(screen.getByRole('button', { name: /^Key C#$/i }));
     fireEvent.click(screen.getByRole('button', { name: /^Minor scale$/i }));
 
-    // Keyboard highlights update cleanly to C# Minor (C# is root, D#/E/F#/G#/A/B in scale, C is NOT in scale)
-    expect(screen.getByRole('button', { name: /Piano key C#4 \(scale root\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Piano key E4 \(in scale\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Piano key C4$/i })).toBeInTheDocument();
+    // The keyboard becomes the scale: only C# minor notes are drawn, each key
+    // the next note of the key, and C natural (not in C# minor) is gone.
+    expect(screen.getByRole('button', { name: /Piano key C#3, degree 1, scale root/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Piano key E3, degree 3/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Piano key C4$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Piano key C4,/i })).not.toBeInTheDocument();
+    // Only the notes of C# minor are left: C#, D#, E, F#, G#, A, B. The notes
+    // that belong to no degree of the key (C, D, F, A#) are not on the keyboard
+    // at all, so they cannot be pressed and are not shown greyed out.
+    for (const foreign of ['C', 'D', 'F', 'A#']) {
+      expect(
+        screen.queryByRole('button', { name: new RegExp(`Piano key ${foreign.replace('#', '\\#')}3,`) }),
+        `${foreign}3 should be gone`,
+      ).not.toBeInTheDocument();
+    }
+    // The sharps that DO belong are still there.
+    expect(screen.getByRole('button', { name: /Piano key D#3, degree 2/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Piano key F#3, degree 4/i })).toBeInTheDocument();
 
     // Existing recording is 100% preserved
     expect(latestStore.project.tracks[0].clips.length).toBe(1);
