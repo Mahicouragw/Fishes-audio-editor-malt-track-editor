@@ -7,6 +7,7 @@ import {
   progressLabel,
   versionParts,
 } from './updateLogic';
+import { freshManifestUrl } from './updateConfig';
 
 const valid = {
   version_name: '1.0.2',
@@ -16,6 +17,45 @@ const valid = {
   apk_url: 'https://github.com/u/r/releases/download/v1.0.2/app-release.apk',
   force_update: false,
 };
+
+describe('cache-proof manifest URL', () => {
+  it('adds a unique query so a CDN cannot answer with an old manifest', () => {
+    const base = 'https://example.github.io/app/version.json';
+    const a = freshManifestUrl(base, 1000);
+    const b = freshManifestUrl(base, 2000);
+    expect(a).toBe(`${base}?v=1000`);
+    expect(b).toBe(`${base}?v=2000`);
+    expect(a).not.toBe(b);
+    // An existing query string is respected rather than replaced.
+    expect(freshManifestUrl(`${base}?x=1`, 5)).toBe(`${base}?x=1&v=5`);
+  });
+});
+
+describe('stale manifest', () => {
+  it('still reports the published name when the server says the app is current', () => {
+    // The real failure: Pages kept serving the 1.4.0 manifest (code 127) after
+    // 1.5.0 (code 133) had shipped, so "you are on the newest version" was
+    // technically true of a stale answer. The name travels with the outcome so
+    // the panel can show what the server actually claims to have published.
+    const manifest = {
+      version_name: '1.4.0',
+      version_code: 127,
+      apk_url: 'https://example.com/a.apk',
+    };
+    const outcome = checkManifest(JSON.stringify(manifest), 127);
+    expect(outcome.status).toBe('up-to-date');
+    if (outcome.status === 'up-to-date') {
+      expect(outcome.remoteCode).toBe(127);
+      expect(outcome.remoteName).toBe('1.4.0');
+    }
+  });
+
+  it('offers a newer manifest even when only the code moved', () => {
+    const manifest = { version_name: '1.5.0', version_code: 133, apk_url: 'https://example.com/a.apk' };
+    const outcome = checkManifest(JSON.stringify(manifest), 127);
+    expect(outcome.status).toBe('available');
+  });
+});
 
 describe('manifest parsing', () => {
   it('accepts the documented format', () => {

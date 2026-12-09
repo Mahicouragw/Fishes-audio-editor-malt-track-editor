@@ -10,6 +10,7 @@ import {
   openInstallPermissionSettings,
   startNativeUpdate,
 } from '../updates/nativeBridge';
+import { freshManifestUrl } from '../updates/updateConfig';
 import {
   checkManifest,
   percentComplete,
@@ -21,7 +22,7 @@ import {
 export type UpdatePhase =
   | { kind: 'idle' }
   | { kind: 'checking' }
-  | { kind: 'up-to-date'; code: number }
+  | { kind: 'up-to-date'; code: number; name?: string }
   | { kind: 'offline' }
   | { kind: 'invalid'; reason: string }
   | { kind: 'available'; manifest: UpdateManifest }
@@ -93,7 +94,9 @@ export function UpdatePanel({
     setPhase({ kind: 'checking' });
     let text: string | null = null;
     try {
-      text = await fetchManifestNative(manifestUrl);
+      // A unique URL per check: the CDN in front of Pages can serve a stale
+      // manifest for minutes, which reads exactly like "you are up to date".
+      text = await fetchManifestNative(freshManifestUrl(manifestUrl));
     } catch {
       text = null;
     }
@@ -111,7 +114,7 @@ export function UpdatePanel({
       }
       store.announce(`Update ${outcome.manifest.version_name} is available`);
     } else if (outcome.status === 'up-to-date') {
-      setPhase({ kind: 'up-to-date', code: outcome.remoteCode });
+      setPhase({ kind: 'up-to-date', code: outcome.remoteCode, name: outcome.remoteName });
       if (manual) store.announce(`You are on the latest version, ${info.versionName}`);
     } else if (outcome.status === 'offline') {
       setPhase({ kind: 'offline' });
@@ -306,7 +309,17 @@ export function UpdatePanel({
 
             {phase.kind === 'up-to-date' && (
               <>
-                <p role="status">You are on the newest version (version code {phase.code}).</p>
+                <p role="status">
+                  You are on the newest version (version code {phase.code}
+                  {phase.name ? `, published as ${phase.name}` : ''}).
+                </p>
+                <p className="hint">
+                  The newest build this app was told about is
+                  {phase.name ? ` ${phase.name}` : ` code ${phase.code}`}
+                  {installedCode !== null ? `; this copy is code ${installedCode}.` : '.'}
+                  {' '}If you know a newer version exists, this page is out of date — tap Check again in a
+                  minute, or download the newest APK from the releases page.
+                </p>
                 <div className="row">
                   <button type="button" className="btn btn-primary" onClick={close}>Close</button>
                   <button type="button" className="btn" onClick={() => void runCheck(true)}>Check again</button>

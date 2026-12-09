@@ -395,17 +395,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The copy every installed app polls lives with the web deployment.
-          # Commit it so Pages publishes it atomically with the bundle.
+          # The copy every installed app polls lives with the web deployment, and
+          # that deployment only happens when this push reaches main.
+          #
+          # This step used to commit version.json and stop there. Three workflows
+          # start from the same push (this one, Deploy, and build.yml), and Deploy
+          # had already run and uploaded its pages artifact by the time this
+          # commit existed — so Pages kept serving the OLD version.json and every
+          # installed app went on believing it was up to date. Publishing the
+          # manifest is therefore a deploy in its own right: trigger Deploy on
+          # the commit that actually contains the new manifest.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Committed before the release step runs, the manifest already matches
+          # this build; after it runs (the normal case), it carries the APK URL
+          # and sha256. Either way the live copy must match the file.
           if git diff --quiet -- public/version.json; then
-            echo "version.json unchanged"
+            echo "version.json already matches this build"
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add public/version.json
             git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
             git push
           fi
+
+          # The app polls the published page, so confirming the live copy is the
+          # only honest way to know an update will actually be offered.
+          gh workflow run deploy.yml --ref main \
+            -f reason="publish version.json for ${{ steps.version.outputs.name }}"
+          echo "Triggered Deploy so Pages publishes the new manifest."
 
       - name: Publish diagnostics on a branch
         if: failure() || cancelled()

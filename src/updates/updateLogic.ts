@@ -15,7 +15,20 @@ export interface UpdateManifest {
 
 export type CheckOutcome =
   | { status: 'available'; manifest: UpdateManifest }
-  | { status: 'up-to-date'; remoteCode: number }
+  | {
+      status: 'up-to-date';
+      remoteCode: number;
+      /**
+       * The version name the update server last published, when it says one.
+       *
+       * Without this the panel could only say "you are on the newest version
+       * (code 127)" while the server was actually announcing 1.5.0 — the
+       * numbers agreed because the server was still serving an old manifest.
+       * Showing the published name makes a stale manifest visible instead of
+       * looking like a correct answer.
+       */
+      remoteName?: string;
+    }
   | { status: 'offline' }
   | { status: 'invalid'; reason: string };
 
@@ -67,7 +80,11 @@ export function compareVersions(installedCode: number, manifest: UpdateManifest)
   if (manifest.version_code > installedCode) {
     return { status: 'available', manifest };
   }
-  return { status: 'up-to-date', remoteCode: manifest.version_code };
+  return {
+    status: 'up-to-date',
+    remoteCode: manifest.version_code,
+    remoteName: manifest.version_name,
+  };
 }
 
 export function checkManifest(text: string | null, installedCode: number): CheckOutcome {
