@@ -81,3 +81,5 @@ Report anything that does not behave like this; hardware latency (speaker/headph
 1. Enable Pages: repo Settings → Pages → Source: GitHub Actions (or push `dist/` to `gh-pages`).
 2. Optional: deploy `server/` for high-quality Demucs separation and set its URL in the app.
 3. Verify microphone on your target Android tablet with the installed browser build.
+
+<!-- probe: does a push here still create workflow runs? -->
