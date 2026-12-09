@@ -308,23 +308,21 @@ jobs:
           "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)"
 
           # The updater hands the installer a content:// URI from its own
-          # single-purpose provider. If manifest merging loses it, the installer
-          # gets a URI nothing can open - the failure this hand-off was hardened
-          # against, so it must never ship unnoticed.
-          MANIFEST_XML=$(ls "$(dirname "$APK")"/../intermediates/merged_manifests/release/*/AndroidManifest.xml 2>/dev/null | head -1)
-          if [ -z "$MANIFEST_XML" ]; then
-            echo "::error title=Provider::merged manifest not found; cannot prove the update provider exists"
-            exit 1
-          fi
-          echo "merged manifest: $MANIFEST_XML"
-          if ! grep -q 'android:name="com.wishes.audioeditor.updates.UpdateFileProvider"' "$MANIFEST_XML"; then
-            echo "::error title=Provider::the update APK provider is missing; the installer would get a URI nothing can open"
-            exit 1
-          fi
-          if grep -q 'android:authorities="com.wishes.audioeditor.updates"' "$MANIFEST_XML"; then
-            echo "::notice title=Provider::com.wishes.audioeditor.updates is declared"
+          # single-purpose provider. This is asserted against the *built APK*
+          # with aapt2, not against an intermediates path: the intermediates
+          # layout is an AGP implementation detail, while the badging of the
+          # final artefact is exactly what ships.
+          if echo "$BADGING" | grep -q "provider: name='com.wishes.audioeditor.updates.UpdateFileProvider'"; then
+            echo "::notice title=Provider::the update APK provider is in the built APK"
           else
-            echo "::error title=Provider::the update provider authority did not survive manifest merging"
+            echo "::error title=Provider::UpdateFileProvider is missing from the built APK; the installer would get a URI nothing can open"
+            echo "$BADGING" | grep -i "provider:" || true
+            exit 1
+          fi
+          if echo "$BADGING" | grep -q "authority='com.wishes.audioeditor.updates'"; then
+            echo "::notice title=Provider::authority com.wishes.audioeditor.updates is declared"
+          else
+            echo "::error title=Provider::the update provider authority is missing from the built APK"
             exit 1
           fi
 
