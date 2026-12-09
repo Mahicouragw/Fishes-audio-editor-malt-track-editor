@@ -78,9 +78,15 @@ object InstallRequest {
         if (spec.mime != MIME) out += "the file must be typed $MIME"
         if (spec.flags and PERMISSION_FLAGS == 0) out += "FLAG_GRANT_READ_URI_PERMISSION is required"
         if (spec.flags and ACTIVITY_FLAGS == 0) out += "FLAG_ACTIVITY_NEW_TASK is required"
-        val parsed = runCatching { Uri.parse(spec.uri) }.getOrNull()
-        if (parsed?.scheme != "content") out += "the installer must be given a content:// URI"
-        if (parsed?.authority != authority) out += "the URI must come from this app's update provider"
+        // Parsed as text, not with `Uri.parse`: this function is plain JVM code
+        // so it can be tested without Android, and `Uri` is an Android class.
+        // The shape it checks is the part of RFC 3986 that matters here.
+        val scheme = spec.uri.substringBefore("://", missingDelimiterValue = "")
+        val uriAuthority = spec.uri.substringAfter("://", missingDelimiterValue = "")
+            .substringBefore('/')
+            .substringBefore('?')
+        if (scheme != "content") out += "the installer must be given a content:// URI"
+        if (uriAuthority != authority) out += "the URI must come from this app's update provider"
         return out
     }
 

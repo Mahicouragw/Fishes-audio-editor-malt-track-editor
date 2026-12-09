@@ -205,7 +205,16 @@ jobs:
             # The console log names the failing test but not why; the XML report
             # carries the assertion message, which is the part worth reading.
             for f in app/build/test-results/testReleaseUnitTest/*.xml; do
-              [ -f "$f" ] && sed -n 's/.*<failure message=\(.*\)/FAILURE: \1/p' "$f" >> ci-logs/gradle-test.log
+              if [ -f "$f" ]; then
+                echo "=== $f" >> ci-logs/gradle-test.log
+                python3 - "$f" >> ci-logs/gradle-test.log <<'PY' || true
+import sys, xml.etree.ElementTree as ET
+for case in ET.parse(sys.argv[1]).getroot().iter("testcase"):
+    for bad in case.findall("failure") + case.findall("error"):
+        print(f"FAILURE: {case.get('name')}: {bad.get('message')}")
+        print((bad.text or "").strip()[:800])
+PY
+              fi
             done
             git checkout -B "$BRANCH"
             git add -f ci-logs/gradle-test.log
