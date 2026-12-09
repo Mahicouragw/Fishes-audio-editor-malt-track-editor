@@ -1,0 +1,74 @@
+name: Publish update manifest
+
+# Why this workflow exists.
+#
+# `Android APK` commits `public/version.json` (the file every installed app
+# polls) and pushes it to main. That push happens with GITHUB_TOKEN, and a push
+# made with GITHUB_TOKEN deliberately starts no workflows — so the `Deploy`
+# workflow that would republish Pages never ran, and Pages kept serving the
+# previous manifest. Installed apps then correctly concluded they were up to
+# date, which is the "the update never reaches me" failure.
+#
+# `workflow_run` is not a push trigger, so GITHUB_TOKEN can start it. It waits
+# for `Android APK` to finish on main and only dispatches `Deploy` when the
+# manifest in the repository differs from what the last Deploy published.
+#
+# The `Android APK` job tries to dispatch Deploy itself first. This is the
+# backstop for when its token lacks `actions: write`.
+on:
+  workflow_run:
+    workflows: ["Android APK"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  redeploy-if-manifest-changed:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Is the published manifest behind the repository?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "apk run: ${{ github.event.workflow_run.id }} (${{ github.event.workflow_run.head_sha }})"
+
+          # The manifest this repository now contains.
+          REPO_CODE=$(node -e "console.log(JSON.parse(require('fs').readFileSync('public/version.json','utf8')).version_code)")
+
+          # The manifest Pages last published: the newest successful Deploy of
+          # main. If that run is for the same commit, it already has this file.
+          DEPLOY_SHA=$(gh run list --workflow deploy.yml --branch main --limit 10 \
+            --json headSha,conclusion -q '[.[] | select(.conclusion=="success")][0].headSha // ""')
+          MANIFEST_SHA=$(git log -1 --format=%H -- public/version.json)
+          echo "repo version_code:    $REPO_CODE"
+          echo "manifest last changed: $MANIFEST_SHA"
+          echo "last successful deploy: $DEPLOY_SHA"
+
+          if [ "$DEPLOY_SHA" = "$MANIFEST_SHA" ]; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+            echo "Pages already published this manifest."
+          else
+            echo "same=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dispatch a deploy so Pages picks up the manifest
+        if: steps.check.outputs.same == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # `reason` is the display name of the run, so the run list shows why a
+          # deploy happened without a new commit.
+          gh workflow run deploy.yml --ref main \
+            --field reason="publish manifest ${GITHUB_SHA}"
+          echo "Dispatched Deploy; Pages will publish the current version.json."
