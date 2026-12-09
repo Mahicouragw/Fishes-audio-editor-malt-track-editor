@@ -476,6 +476,15 @@ jobs:
             git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
           fi
 
+          # A push made with GITHUB_TOKEN does NOT trigger workflows. That is
+          # why this manifest push produced no Deploy run at all, and Pages kept
+          # serving the previous manifest - the exact failure this step exists to
+          # prevent. The two remedies:
+          #
+          #  1. ask the Deploy workflow to run explicitly, but only if the token
+          #     can (`actions: write` is not guaranteed here);
+          #  2. otherwise the `Publish update manifest` workflow, which is
+          #     started by GITHUB_TOKEN, dispatches Deploy once this job ends.
           echo "Waiting for any Deploy of main to finish so this push is not cancelled..."
           for attempt in $(seq 1 60); do
             RUNNING=$(gh run list --workflow deploy.yml --branch main --limit 20 \
@@ -485,7 +494,13 @@ jobs:
           done
 
           git push origin HEAD:main
-          echo "Pushed the manifest. Deploy republishes the very same version.json, so Pages can never trail a release again."
+          echo "Pushed the manifest."
+
+          if gh workflow run deploy.yml --ref main --field reason="publish version.json ${GITHUB_SHA}"; then
+            echo "Deploy dispatched; Pages will publish this manifest itself."
+          else
+            echo "::warning title=Manifest::could not dispatch Deploy (actions: write is missing); Publish update manifest will publish it after this job ends"
+          fi
       - name: Publish diagnostics on a branch
         if: failure() || cancelled()
         run: |
