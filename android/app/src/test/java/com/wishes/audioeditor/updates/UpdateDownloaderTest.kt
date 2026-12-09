@@ -162,7 +162,12 @@ class UpdateDownloaderTest {
         val target = tempFile()
         val body = ByteArrayInputStream(ByteArray(300_000) { 1 })
         var lastReceived = 0L
-        val written = UpdateDownloader.writeBody(body, target, 300_000L) { received, _ -> lastReceived = received }
+        val written = UpdateDownloader.writeBody(
+            body = body,
+            target = target,
+            declaredLength = 300_000L,
+            onProgress = { received, _ -> lastReceived = received },
+        )
         assertEquals(300_000L, written)
         assertEquals(300_000L, target.length())
         assertEquals(300_000L, lastReceived)
@@ -186,7 +191,12 @@ class UpdateDownloaderTest {
         }
         var calls = 0
         try {
-            UpdateDownloader.writeBody(body, target, -1L, shouldCancel = { calls++ > 1 }) { _, _ -> }
+            UpdateDownloader.writeBody(
+                body = body,
+                target = target,
+                declaredLength = -1L,
+                shouldCancel = { calls++ > 1 },
+            )
             org.junit.Assert.fail("expected CancelledDownload")
         } catch (_: UpdateDownloader.CancelledDownload) {
             // expected
