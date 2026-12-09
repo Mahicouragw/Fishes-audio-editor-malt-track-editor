@@ -134,12 +134,26 @@ class UpdateManagerTest {
     }
 
     @Test
-    fun `file provider uri stays inside the cache updates directory`() {
-        // Guards the file_paths.xml mapping: whatever path the app builds, the
-        // installer must only ever be able to reach cacheDir/updates.
-        val cache = tempDir()
-        val file = UpdateManager.apkFileIn(UpdateManager.updatesDirIn(cache))
-        assertEquals(File(cache, "updates").absolutePath, file.parentFile!!.absolutePath)
+    fun `the installer file lives in the updates directory under a fixed name`() {
+        val base = tempDir()
+        val file = UpdateManager.apkFileIn(UpdateManager.updatesDirIn(base))
+        assertEquals(File(base, "updates").absolutePath, file.parentFile!!.absolutePath)
         assertEquals("update.apk", file.name)
+    }
+
+    @Test
+    fun `the apk is never written into the reclaimable cache directory`() {
+        // The old code used cacheDir, which Android may clear at any moment -
+        // including while the installer holds the content URI. A file evicted
+        // mid-read is one way to get "problem parsing the package".
+        assertFalse(
+            "cacheDir must not be the update location",
+            UpdateManagerSite.UPDATES_DIR.contains("cache"),
+        )
+        // filesDir is the only base the app passes; this asserts the contract
+        // the provider relies on without needing an Android Context.
+        val filesDir = tempDir()
+        val file = UpdateManager.apkFileIn(UpdateManager.updatesDirIn(filesDir))
+        assertTrue(file.absolutePath.startsWith(filesDir.absolutePath))
     }
 }

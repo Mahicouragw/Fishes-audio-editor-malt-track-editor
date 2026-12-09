@@ -74,10 +74,23 @@ class NativeBridge(
         }
     }
 
+    /**
+     * Starts the download.
+     *
+     * The published SHA-256 and the version code travel with the request: without
+     * them the native side could only check the byte count, so a well-sized but
+     * wrong file would still reach the installer. They are optional so an older
+     * web bundle (or a manifest without a hash) keeps working.
+     */
     @JavascriptInterface
-    fun startUpdate(apkUrl: String) {
+    fun startUpdate(apkUrl: String, sha256: String?, versionCode: Int) {
         activity.runOnUiThread {
-            UpdateManager.startDownload(activity, apkUrl)
+            UpdateManager.startDownload(
+                activity,
+                apkUrl,
+                expectedSha256 = sha256?.takeIf { it.isNotBlank() },
+                offeredVersionCode = versionCode.toLong(),
+            )
             reply { it.put("type", "download-started") }
         }
     }
@@ -115,15 +128,30 @@ class NativeBridge(
             is UpdateManager.Phase.Failed -> json
                 .put("state", "failed")
                 .put("message", phase.message)
+                // Machine-readable stage (download/http/size/hash/apk-format/
+                // apk-identity/permission/installer/storage) so the panel can
+                // say which part failed and the log survives in a bug report.
+                .put("stage", phase.stage)
+            else -> json.put("state", "idle")
         }
         return json.toString()
     }
 
+    /**
+     * Removes the pending APK because the user chose to, not because a timer
+     * fired. Called when the panel is dismissed while an install is pending.
+     */
     @JavascriptInterface
-    fun deleteDownloadedUpdate(): Boolean {
-        UpdateManager.cancelDownload(activity)
-        return UpdateManager.deleteLeftoverApks(activity) >= 0
-    }
+    fun deleteDownloadedUpdate(): Boolean = UpdateManager.discardPending(activity)
+
+    /** True when a verified APK is on disk and can be installed without downloading again. */
+    @JavascriptInterface
+    fun hasPendingUpdate(): Boolean = UpdateManager.hasPendingInstall(activity)
+
+    /** Installs the pending APK again (the Retry path after a cancelled install). */
+    @JavascriptInterface
+    fun openPendingUpdate(): Boolean =
+        UpdateManager.retryPendingInstall(activity)
 
     @JavascriptInterface
     fun requestMicrophone() = requestMic()

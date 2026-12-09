@@ -78,11 +78,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // One more safety net for the cache directory: even if the process was
-        // killed between download and install, the APK is gone before the first
-        // frame is drawn.
-        UpdateManager.deleteLeftoverApksAsync(this)
-
         WindowCompat.setDecorFitsSystemWindows(window, false)
         container = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -110,6 +105,8 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(NativeBridge(this, webView, fileBridge, ::requestMicPermission), "WishesNative")
         webView.addJavascriptInterface(MediaPermissionBridge(), "WishesMedia")
 
+        // Cleans leftovers, but keeps a file whose install is still pending -
+        // deleting it here is what made a cancelled install impossible to retry.
         UpdateManager.onAppLaunched(this)
 
         if (savedInstanceState == null) {

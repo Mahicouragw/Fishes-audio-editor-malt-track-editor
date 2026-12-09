@@ -300,7 +300,37 @@ jobs:
             exit 1
           fi
           echo "::notice title=Permissions::$(echo "$PERMS" | tr '\n' ' ')"
-          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)"
+
+          # The updater hands the installer a content:// URI from its own
+          # single-purpose provider. If manifest merging loses it, the installer
+          # gets a URI nothing can open - the failure this hand-off was hardened
+          # against, so it must never ship unnoticed.
+          MANIFEST_XML=$(ls "$(dirname "$APK")"/../intermediates/merged_manifests/release/*/AndroidManifest.xml 2>/dev/null | head -1)
+          if [ -z "$MANIFEST_XML" ]; then
+            echo "::error title=Provider::merged manifest not found; cannot prove the update provider exists"
+            exit 1
+          fi
+          echo "merged manifest: $MANIFEST_XML"
+          if ! grep -q 'android:name="com.wishes.audioeditor.updates.UpdateFileProvider"' "$MANIFEST_XML"; then
+            echo "::error title=Provider::the update APK provider is missing; the installer would get a URI nothing can open"
+            exit 1
+          fi
+          if grep -q 'android:authorities="com.wishes.audioeditor.updates"' "$MANIFEST_XML"; then
+            echo "::notice title=Provider::com.wishes.audioeditor.updates is declared"
+          else
+            echo "::error title=Provider::the update provider authority did not survive manifest merging"
+            exit 1
+          fi
+
+          # The APK must not be written to the reclaimable cache directory: the
+          # system may evict it while the installer still holds the URI.
+          # Matches code, not the comments that explain why cacheDir is wrong.
+          if grep -Rn "\.cacheDir" app/src/main/java/com/wishes/audioeditor/updates/ ; then
+            echo "::error title=Storage::the update APK is stored in cacheDir, which Android may clear mid-install"
+            exit 1
+          fi
+          echo "::notice title=Storage::update APK is stored in filesDir, not cacheDir"
 
       - name: Name the artefact
         id: apk

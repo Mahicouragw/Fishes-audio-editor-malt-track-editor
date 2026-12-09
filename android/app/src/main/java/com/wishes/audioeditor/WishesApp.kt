@@ -6,10 +6,12 @@ import com.wishes.audioeditor.updates.UpdateManager
 /**
  * Application entry point.
  *
- * The only unavoidable slow thing that happens here is deleting the downloaded
- * APK from a previous update. It runs on a background thread so a cold start is
- * never delayed, and it is safe to run on every launch: the directory is private,
- * tiny, and only ever holds files this app wrote.
+ * The only unavoidable slow thing that happens here is housekeeping for a
+ * previous update download. It runs on a background thread so a cold start is
+ * never delayed, and it is safe on every launch: the directory is private, tiny,
+ * and only ever holds files this app wrote. A file whose install is still
+ * pending is deliberately kept, so a cancelled install can be retried without
+ * downloading it again.
  */
 class WishesApp : Application() {
     override fun onCreate() {

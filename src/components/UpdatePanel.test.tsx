@@ -9,6 +9,8 @@ import { render, screen, act, waitFor, cleanup, fireEvent } from '@testing-libra
 import { UpdatePanel } from './UpdatePanel';
 import { useProjectStore, type ProjectStore } from '../store/projectStore';
 
+const SHA = 'a'.repeat(64);
+
 const manifest = {
   version_name: '1.0.2',
   version_code: 3,
@@ -16,6 +18,7 @@ const manifest = {
   changelog: '- Bug fixes\n- Faster performance',
   apk_url: 'https://github.com/u/r/releases/download/v1.0.2/app-release.apk',
   force_update: false,
+  sha256: SHA,
 };
 
 interface FakeState {
@@ -23,6 +26,7 @@ interface FakeState {
   bytes?: number;
   total?: number;
   message?: string;
+  stage?: string;
 }
 
 function installFakeBridge(options: {
@@ -30,10 +34,17 @@ function installFakeBridge(options: {
   remote?: string | null;
   installAllowed?: boolean;
   state?: FakeState;
+  /** A verified APK is on disk waiting for the installer. */
+  pending?: boolean;
 } = {}) {
   const calls = {
     check: [] as string[],
     start: [] as string[],
+    /** sha256 of each startUpdate call, so the manifest hash is proven to travel. */
+    startSha: [] as (string | null | undefined)[],
+    startCode: [] as (number | undefined)[],
+    discard: 0,
+    openPending: 0,
     cancel: 0,
     settings: 0,
   };
@@ -61,12 +72,23 @@ function installFakeBridge(options: {
         (window as any).wishesNativeReply?.(null, JSON.stringify({ type: 'check', remote }));
       }, 0);
     },
-    startUpdate: (url: string) => { calls.start.push(url); },
+    startUpdate: (url: string, sha256?: string | null, versionCode?: number) => {
+      calls.start.push(url);
+      calls.startSha.push(sha256);
+      calls.startCode.push(versionCode);
+    },
     cancelUpdate: () => { calls.cancel += 1; },
     openInstallSettings: () => { calls.settings += 1; },
     canInstallPackages: () => installAllowed,
     updateState: () => JSON.stringify(state),
-    deleteDownloadedUpdate: () => true,
+    deleteDownloadedUpdate: () => { calls.discard += 1; return true; },
+    // `pending` simulates an APK already verified and on disk from a cancelled
+    // install; `openPendingUpdate` reports whether it could be handed off again.
+    hasPendingUpdate: () => options.pending === true,
+    openPendingUpdate: () => {
+      calls.openPending += 1;
+      return options.pending === true;
+    },
     requestMicrophone: () => undefined,
     saveExport: () => undefined,
   };
@@ -163,6 +185,52 @@ describe('downloading', () => {
 
     fake.setState({ state: 'installing', bytes: 10 * 1024 * 1024, total: 10 * 1024 * 1024 });
     expect(await screen.findByText(/installer is opening/i, {}, { timeout: 5000 })).toBeTruthy();
+  });
+
+  it('passes the published checksum and version code to the native download', async () => {
+    // Without these the native side can only check the byte count, so a
+    // well-sized but wrong file would still reach Android's installer.
+    const { fake } = await renderPanel();
+    await screen.findByRole('dialog', {}, { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(fake.calls.start).toEqual([manifest.apk_url]);
+    expect(fake.calls.startSha).toEqual([SHA]);
+    expect(fake.calls.startCode).toEqual([3]);
+  });
+
+  it('reports which stage failed, not just that something failed', async () => {
+    const { fake } = await renderPanel();
+    await screen.findByRole('dialog', {}, { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fake.setState({
+      state: 'failed',
+      stage: 'hash',
+      message: 'The download does not match the released file, so it was not installed. Please try again.',
+    });
+    expect(await screen.findByText(/does not match the released file/i, {}, { timeout: 5000 })).toBeTruthy();
+    expect(fake.calls.start).toHaveLength(1);
+  });
+
+  it('reuses an already verified APK instead of downloading it again', async () => {
+    // A cancelled or failed install leaves the verified file on disk. Retry
+    // must re-open the installer, not pull megabytes over the network again.
+    const { fake } = await renderPanel({ pending: true });
+    await screen.findByRole('dialog', {}, { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(fake.calls.openPending).toBe(1);
+    expect(fake.calls.start).toEqual([]);
+    expect(await screen.findByText(/installer is opening/i, {}, { timeout: 5000 })).toBeTruthy();
+  });
+
+  it('only deletes the pending file when the user dismisses it', async () => {
+    const { fake } = await renderPanel();
+    await screen.findByRole('dialog', {}, { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fake.setState({ state: 'failed', stage: 'installer', message: 'Android refused to open the installer.' });
+    const close = await screen.findByRole('button', { name: 'Close' }, { timeout: 5000 });
+    expect(fake.calls.discard).toBe(0);
+    fireEvent.click(close);
+    expect(fake.calls.discard).toBe(1);
   });
 
   it('offers a retry after a failure instead of dying', async () => {

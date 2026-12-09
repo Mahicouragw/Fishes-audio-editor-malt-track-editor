@@ -8,6 +8,9 @@ import {
   nativeInfo,
   nativeUpdateState,
   openInstallPermissionSettings,
+  discardNativeUpdate,
+  hasPendingNativeUpdate,
+  openPendingNativeUpdate,
   startNativeUpdate,
 } from '../updates/nativeBridge';
 import { freshManifestUrl } from '../updates/updateConfig';
@@ -29,7 +32,13 @@ export type UpdatePhase =
   | { kind: 'permission'; manifest: UpdateManifest }
   | { kind: 'downloading'; manifest: UpdateManifest; bytes: number; total: number }
   | { kind: 'installing'; manifest: UpdateManifest }
-  | { kind: 'failed'; manifest: UpdateManifest | null; reason: string };
+  | {
+      kind: 'failed';
+      manifest: UpdateManifest | null;
+      reason: string;
+      /** download / http / size / hash / apk-format / apk-identity / installer / storage */
+      stage?: string;
+    };
 
 /**
  * The in-app update flow.
@@ -201,7 +210,7 @@ export function UpdatePanel({
         setPhase({ kind: 'permission', manifest });
         if (pollRef.current) clearInterval(pollRef.current);
       } else if (state.state === 'failed') {
-        setPhase({ kind: 'failed', manifest, reason: state.message });
+        setPhase({ kind: 'failed', manifest, reason: state.message, stage: state.stage });
         if (pollRef.current) clearInterval(pollRef.current);
       } else if (state.state === 'idle') {
         // Either finished or cancelled; leave the panel showing the last message.
@@ -221,7 +230,18 @@ export function UpdatePanel({
       store.announce('Allow installs from this app, then the download will continue');
       return;
     }
-    startNativeUpdate(manifest.apk_url);
+    // A verified APK from a cancelled install is already on disk and already
+    // passed every check: re-opening the installer is both faster and avoids a
+    // second download that could itself fail.
+    if (hasPendingNativeUpdate() && openPendingNativeUpdate()) {
+      setPhase({ kind: 'installing', manifest });
+      watchDownload(manifest);
+      return;
+    }
+    startNativeUpdate(manifest.apk_url, {
+      sha256: manifest.sha256,
+      versionCode: manifest.version_code,
+    });
     setPhase({ kind: 'downloading', manifest, bytes: 0, total: 0 });
     watchDownload(manifest);
   }, [store, watchDownload]);
@@ -404,7 +424,10 @@ export function UpdatePanel({
                 <p role="status">
                   Download finished. Android&rsquo;s installer is opening — follow the prompt to finish the update.
                 </p>
-                <p className="hint">The downloaded file is deleted automatically once the installer has it.</p>
+                <p className="hint">
+                  The file is kept until the update is actually installed, so you can finish or retry the
+                  installer without downloading it again.
+                </p>
                 <div className="row">
                   <button type="button" className="btn" onClick={close}>Close</button>
                 </div>
@@ -416,7 +439,7 @@ export function UpdatePanel({
                 <p className="error" role="alert">{phase.reason}</p>
                 <div className="row">
                   <button type="button" className="btn btn-primary" onClick={retry} disabled={!manifest}>Try again</button>
-                  <button type="button" className="btn" onClick={() => { cancelNativeUpdate(); close(); }}>Close</button>
+                  <button type="button" className="btn" onClick={() => { discardNativeUpdate(); close(); }}>Close</button>
                 </div>
               </>
             )}
