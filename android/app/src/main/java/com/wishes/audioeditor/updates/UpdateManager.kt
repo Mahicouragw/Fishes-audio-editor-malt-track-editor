@@ -140,11 +140,13 @@ object UpdateManager {
                     log("cleanup", "keeping ${pending.versionName} hand-off from ${pending.handedOffAtMs}")
                     _phase.value = Phase.ReadyToInstall(UpdateManagerSite.apkFile(appContext).absolutePath)
                 } else {
-                    // No record and no hand-off: anything here is a leftover.
+                    // No record: keep the file. The record is written before the
+                    // hand-off, so its absence means this file is unexplained,
+                    // not that it is safe to delete - and a wrong guess here
+                    // breaks a retry.
                     val leftover = UpdateManagerSite.apkFile(appContext)
                     if (leftover.exists()) {
-                        log("cleanup", "removing an update file with no pending record")
-                        UpdateManagerSite.clearUpdate(appContext)
+                        log("cleanup", "keeping update.apk with no pending record; the next update overwrites it")
                     }
                 }
             }

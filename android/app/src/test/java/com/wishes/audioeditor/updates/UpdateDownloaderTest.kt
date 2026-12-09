@@ -57,9 +57,10 @@ class UpdateDownloaderTest {
                 "https://objects.githubusercontent.com/x.apk?token=1",
             ),
         )
-        // A relative Location must still land on the right host.
+        // A relative Location resolves per RFC 3986: `..` pops one path segment
+        // from the *base*, which is /releases/download/v1/ -> /releases/download/.
         assertEquals(
-            "https://github.com/o/r/releases/token.apk",
+            "https://github.com/o/r/releases/download/token.apk",
             UpdateDownloader.resolveRedirect("https://github.com/o/r/releases/download/v1/a.apk", "../token.apk"),
         )
     }

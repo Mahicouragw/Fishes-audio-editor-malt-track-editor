@@ -42,6 +42,8 @@ class InstallRequestTest {
     fun `read permission and new-task are both granted`() {
         assertTrue(spec().flags and InstallRequest.PERMISSION_FLAGS != 0)
         assertTrue(spec().flags and InstallRequest.ACTIVITY_FLAGS != 0)
+        // A literal 0, not a named constant: a `const val` of zero folds into
+        // `false` at compile time and the lambda would then report no problems.
         assertTrue(problems(spec().copy(flags = 0)).any { it.contains("FLAG_GRANT_READ_URI_PERMISSION") })
     }
 

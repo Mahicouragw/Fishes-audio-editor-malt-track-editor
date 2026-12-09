@@ -99,11 +99,14 @@ object UpdateCleanup {
     /**
      * Whether a file found at launch may be removed automatically.
      *
-     * A pending install belongs to the user until it is finished or abandoned:
-     * deleting it on every cold start is what made "retry" impossible before.
+     * Only an *aged record* authorises a delete. No record at all is not
+     * evidence of staleness — the record is written before the hand-off, so its
+     * absence means the file is unexplained, and deleting it on a guess is
+     * exactly what made a cancelled install impossible to retry. The caller
+     * keeps it, and the next update overwrites it.
      */
     fun canDeleteAtLaunch(pendingSinceMs: Long?, nowMs: Long): Boolean =
-        shouldDelete(
+        pendingSinceMs != null && shouldDelete(
             Reason.STALE,
             pendingSinceMs,
             nowMs,

@@ -33,8 +33,10 @@ class UpdateCleanupTest {
     }
 
     @Test
-    fun `no record at all means anything on disk is a leftover`() {
-        assertTrue(UpdateCleanup.canDeleteAtLaunch(pendingSinceMs = null, nowMs = 5_000))
+    fun `a file with no record at all is kept, not guessed away`() {
+        // The record is written before the hand-off, so no record means the file
+        // is unexplained - and deleting it on a guess is what broke Retry.
+        assertFalse(UpdateCleanup.canDeleteAtLaunch(pendingSinceMs = null, nowMs = 5_000))
     }
 
     @Test
