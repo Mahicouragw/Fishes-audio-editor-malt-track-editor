@@ -153,19 +153,16 @@ describe('downloading', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     expect(fake.calls.start).toEqual([manifest.apk_url]);
 
-    await act(async () => {
-      fake.setState({ state: 'downloading', bytes: 5 * 1024 * 1024, total: 10 * 1024 * 1024 });
-      await new Promise((r) => setTimeout(r, 400));
-    });
-    expect(await screen.findByText(/50% · 5.0 of 10.0 MB/)).toBeTruthy();
+    fake.setState({ state: 'downloading', bytes: 5 * 1024 * 1024, total: 10 * 1024 * 1024 });
+    // The panel polls the shell every 250 ms. Waiting a fixed 400 ms raced that
+    // poll: on a loaded CI runner the assertion ran first and the test failed
+    // while passing locally. Wait for the value the poll produces.
+    expect(await screen.findByText(/50% · 5.0 of 10.0 MB/, {}, { timeout: 5000 })).toBeTruthy();
     const bar = screen.getByRole('progressbar');
     expect(bar.getAttribute('aria-valuenow')).toBe('50');
 
-    await act(async () => {
-      fake.setState({ state: 'installing', bytes: 10 * 1024 * 1024, total: 10 * 1024 * 1024 });
-      await new Promise((r) => setTimeout(r, 400));
-    });
-    expect(await screen.findByText(/installer is opening/i)).toBeTruthy();
+    fake.setState({ state: 'installing', bytes: 10 * 1024 * 1024, total: 10 * 1024 * 1024 });
+    expect(await screen.findByText(/installer is opening/i, {}, { timeout: 5000 })).toBeTruthy();
   });
 
   it('offers a retry after a failure instead of dying', async () => {
@@ -173,11 +170,8 @@ describe('downloading', () => {
     await screen.findByRole('dialog', {}, { timeout: 4000 });
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
 
-    await act(async () => {
-      fake.setState({ state: 'failed', message: 'The download stopped early (12 of 40 bytes). Please try again.' });
-      await new Promise((r) => setTimeout(r, 400));
-    });
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    fake.setState({ state: 'failed', message: 'The download stopped early (12 of 40 bytes). Please try again.' });
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByText(/download stopped early/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -188,10 +182,8 @@ describe('downloading', () => {
     const { fake } = await renderPanel();
     await screen.findByRole('dialog', {}, { timeout: 4000 });
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
-    await act(async () => {
-      fake.setState({ state: 'downloading', bytes: 100, total: 1000 });
-      await new Promise((r) => setTimeout(r, 400));
-    });
+    fake.setState({ state: 'downloading', bytes: 100, total: 1000 });
+    await screen.findByRole('button', { name: 'Cancel download' }, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel download' }));
     expect(fake.calls.cancel).toBe(1);
     expect(await screen.findByRole('button', { name: 'Update' })).toBeTruthy();
