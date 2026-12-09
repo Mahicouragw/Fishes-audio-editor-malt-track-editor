@@ -19,7 +19,10 @@ import {
   type RecordedChordEvent,
 } from '../audio/accompanimentEngine';
 import {
+  buildModeProgression,
   DEFAULT_VOLUMES,
+  getAccompanimentModes,
+  getAccompanimentMode,
   getCustomStyleMeta,
   registerCustomStyles,
   type DetectedChord,
@@ -118,6 +121,12 @@ export function InstrumentStudio({
   const [accompVolume, setAccompVolume] = useState(0.85);
   const [splitPoint, setSplitPoint] = useState(60); // C4
   const [singleFinger, setSingleFinger] = useState(true);
+  /**
+   * The "just play" mode. When one is chosen, picking a key starts a complete
+   * accompaniment for that song tradition — the player never has to know a
+   * chord, which is the whole reason to have a mode at all.
+   */
+  const [accompanimentMode, setAccompanimentMode] = useState<string>('off');
   const [metronome, setMetronome] = useState(false);
   const [partVolumes, setPartVolumes] = useState<PartVolumes>({ ...DEFAULT_VOLUMES });
   const [currentChord, setCurrentChord] = useState<DetectedChord | null>(null);
@@ -128,6 +137,14 @@ export function InstrumentStudio({
   const [backingMonitorLevel, setBackingMonitorLevel] = useState(DEFAULT_RECORDING_DUCK_LEVEL);
   const [isRecording, setIsRecording] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * The take that was just saved, so the player can throw it away with one tap.
+   *
+   * Undo in the store steps back through every change; after a recording the
+   * player wants "delete what I just recorded", not "revert the accident three
+   * edits ago". This records exactly which track(s) and clip(s) the take made.
+   */
+  const [lastTake, setLastTake] = useState<{ trackIds: string[]; clipIds: string[]; assetIds: string[]; name: string } | null>(null);
   const [recordElapsed, setRecordElapsed] = useState(0);
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -332,6 +349,42 @@ export function InstrumentStudio({
     }
   }, [arrangerMode, section, style]);
 
+  /**
+   * Applies an accompaniment mode: its key, rag, style and tempo, and its own
+   * chord progression, so pressing one key in the left hand starts a whole
+   * backing rather than a single held chord.
+   */
+  const applyAccompanimentMode = useCallback((id: string) => {
+    setAccompanimentMode(id);
+    const mode = getAccompanimentMode(id);
+    if (!mode) {
+      accompanimentEngine.setAutoProgression(null);
+      store.announce('Accompaniment mode off. Left hand plays your own chords.');
+      return;
+    }
+
+    setMusicalKey(mode.key);
+    setMusicalScale(mode.scale);
+    setStyle(mode.style);
+    setTempo(mode.tempo);
+    accompanimentEngine.setStyle(mode.style);
+    accompanimentEngine.setTempo(mode.tempo);
+
+    const chords = buildModeProgression(mode);
+    accompanimentEngine.setAutoProgression(chords);
+    // The mode's own first chord is shown before a key is touched, so the
+    // player can see what they are about to play over.
+    setCurrentChord(chords[0] ?? null);
+
+    // A mode that needs the left hand (an arranger split) turns the split on,
+    // because otherwise there is no key for the left hand to press.
+    if (!arrangerMode) {
+      setArrangerMode(true);
+      accompanimentEngine.setChord(chords[0] ?? null);
+    }
+    store.announce(`${mode.name} mode on. Press any key in the left hand to play the song accompaniment.`);
+  }, [arrangerMode, store]);
+
   const handleSelectInstrument = useCallback((instId: string) => {
     const inst = getInstrument(instId);
     if (!inst) return;
@@ -424,6 +477,9 @@ export function InstrumentStudio({
   const handleStartRecording = useCallback(async () => {
     setErrorMsg('');
     setStatusMsg('');
+    // The offer to undo the previous take belongs to that take; a new take
+    // replaces it. Keeping it would let a later tap delete the wrong recording.
+    setLastTake(null);
     recordedNotesRef.current = [];
     openRecNotesRef.current.clear();
     recordedChordsRef.current = currentChord
@@ -535,6 +591,8 @@ export function InstrumentStudio({
       const baseName = `${selectedInstrument.name} Track`;
 
       if (arrangerMode && chords.length > 0) {
+        const takeTracks: string[] = [];
+        const takeAssets: string[] = [];
         // Save Melody + Accompaniment as clean separate synchronized tracks (zero duplicate copies)
         if (notes.length > 0) {
           const melodyAudio = await instrumentEngine.renderToAudioData(
@@ -544,9 +602,11 @@ export function InstrumentStudio({
             44100,
           );
           const melodyTrackId = store.addTrack(`${baseName} Melody`, { silent: true });
-          await store.importAudioData(melodyAudio, `${baseName} Melody take`, melodyTrackId, 0, {
+          const melodyAssetId = await store.importAudioData(melodyAudio, `${baseName} Melody take`, melodyTrackId, 0, {
             recording: true,
           });
+          takeTracks.push(melodyTrackId);
+          takeAssets.push(melodyAssetId);
         }
 
         const accompAudio = await accompanimentEngine.renderToAudioData(
@@ -560,15 +620,18 @@ export function InstrumentStudio({
           44100,
         );
         const accompTrackId = store.addTrack(`${baseName} Accompaniment (${style} ${section})`, { silent: true });
-        await store.importAudioData(
+        const accompAssetId = await store.importAudioData(
           accompAudio,
           `${baseName} Accompaniment take`,
           accompTrackId,
           0,
           { recording: true },
         );
+        takeTracks.push(accompTrackId);
+        takeAssets.push(accompAssetId);
 
-        setStatusMsg(`Saved ${baseName} (Melody & Accompaniment). Background tracks at original volume.`);
+        setLastTake({ trackIds: takeTracks, assetIds: takeAssets, clipIds: [], name: `${baseName} Melody take` });
+        setStatusMsg(`Saved ${baseName} (Melody & Accompaniment). Background tracks at original volume. Tap Undo take to remove it.`);
         store.announce('Recording saved.');
       } else {
         const audio = await instrumentEngine.renderToAudioData(
@@ -578,8 +641,9 @@ export function InstrumentStudio({
           44100,
         );
         const trackId = store.addTrack(baseName, { silent: true });
-        await store.importAudioData(audio, `${baseName} take`, trackId, 0, { recording: true });
-        setStatusMsg(`Saved ${baseName} (${notes.length} notes). Background tracks at original volume.`);
+        const assetId = await store.importAudioData(audio, `${baseName} take`, trackId, 0, { recording: true });
+        setLastTake({ trackIds: [trackId], clipIds: [], assetIds: [assetId], name: `${baseName} take` });
+        setStatusMsg(`Saved ${baseName} (${notes.length} notes). Background tracks at original volume. Tap Undo take to remove it.`);
         store.announce('Recording saved.');
       }
     } catch (err) {
@@ -589,6 +653,20 @@ export function InstrumentStudio({
       setIsSaving(false);
     }
   }, [arrangerMode, reportError, section, selectedInstrument, store, style]);
+
+  /** Throws away the take that was just saved — the undo a player asks for. */
+  const handleUndoTake = useCallback(() => {
+    if (!lastTake) return;
+    const removed = store.discardTakes(lastTake);
+    setLastTake(null);
+    if (removed) {
+      setStatusMsg('Take removed.');
+      store.announce('Take removed. Nothing was saved.');
+    } else {
+      setStatusMsg('That take is already gone.');
+      store.announce('That take is already gone.');
+    }
+  }, [lastTake, store]);
 
   /**
    * Move accessibility focus to the stable, timer-free Stop button once, right
@@ -662,6 +740,17 @@ export function InstrumentStudio({
           >
             Arranger: {arrangerMode ? 'ON' : 'OFF'}
           </button>
+
+          {lastTake && !isRecording && (
+            <button
+              type="button"
+              className="compact-btn undo-take-btn"
+              aria-label="Undo take — remove the recording just saved"
+              onClick={handleUndoTake}
+            >
+              ↺ Undo take
+            </button>
+          )}
 
           {!isRecording ? (
             <button
@@ -978,6 +1067,34 @@ export function InstrumentStudio({
             >
               Style: {style} {showArrangerDrawer ? '▴' : '▾'}
             </button>
+
+            {/* Accompaniment mode: play one key, hear a whole song backing. */}
+            <label className="mode-picker">
+              <span className="row-caption">Mode</span>
+              <select
+                aria-label="Accompaniment mode"
+                value={accompanimentMode}
+                onChange={(e) => applyAccompanimentMode(e.target.value)}
+              >
+                <option value="off">Off — my own chords</option>
+                {getAccompanimentModes().map((mode) => (
+                  <option key={mode.id} value={mode.id}>
+                    {mode.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {accompanimentMode !== 'off' && getAccompanimentMode(accompanimentMode) && (
+          <div className="mode-banner" role="status">
+            <strong>{getAccompanimentMode(accompanimentMode)!.name}</strong>
+            <span>{getAccompanimentMode(accompanimentMode)!.description}</span>
+            <span className="mode-hint">
+              Left hand: one key = the whole accompaniment, in {musicalKey}{' '}
+              {getAccompanimentMode(accompanimentMode)!.scale}.
+            </span>
           </div>
         )}
       </div>

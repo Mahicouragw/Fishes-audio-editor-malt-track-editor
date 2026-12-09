@@ -165,6 +165,19 @@ export class AccompanimentEngine {
   private songEvents: SongNoteEvent[] = [];
   private songEventIndex = 0;
 
+  /**
+   * When set, the engine plays this progression by itself, one chord per bar,
+   * instead of waiting for a chord from the player.
+   *
+   * This is the "just play a note and the song is already there" mode: a player
+   * who only knows five keys can still hear a full Telugu accompaniment, and
+   * pressing a key simply tells the engine which chord to start from.
+   */
+  private autoProgression: DetectedChord[] | null = null;
+  private autoProgressionIndex = 0;
+  /** Last chord the player pressed, even while the progression is driving. */
+  private lastPlayerChord: DetectedChord | null = null;
+
   // Recorded timeline for offline rendering
   private recordedEvents: RecordedChordEvent[] = [];
 
@@ -343,8 +356,23 @@ export class AccompanimentEngine {
     return getPattern(this.style, this.section).some((step) => (step.tabla ?? []).length > 0);
   }
 
-  setChord(chord: DetectedChord | null) {
-    if (!chord) return;
+  setChord(incoming: DetectedChord | null) {
+    if (!incoming) return;
+    let chord: DetectedChord = incoming;
+    if (this.autoProgression) {
+      // The progression is already playing. A key press picks where in the
+      // progression to be, so five keys are enough to steer a whole song —
+      // it never overwrites the progression with a single held chord.
+      const index = this.autoProgression.findIndex(
+        (c) => c.root === chord.root && c.type === chord.type,
+      );
+      if (index >= 0) {
+        this.autoProgressionIndex = index;
+        this.pendingChord = this.autoProgression[index];
+      }
+      this.lastPlayerChord = chord;
+      return;
+    }
     if (this.transpose !== 0) {
       const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
       const newRoot = (((chord.root + this.transpose) % 12) + 12) % 12;
@@ -379,6 +407,28 @@ export class AccompanimentEngine {
 
   isActive(): boolean {
     return this.isPlaying;
+  }
+
+  /**
+   * Walks a chord progression by itself, one chord per bar, starting at the
+   * chord the player last pressed (or the first one).
+   *
+   * Pass null to go back to following the player's left hand.
+   */
+  setAutoProgression(chords: DetectedChord[] | null) {
+    this.autoProgression = chords && chords.length > 0 ? chords : null;
+    this.autoProgressionIndex = 0;
+    if (this.autoProgression) {
+      // The first chord is used immediately so there is no silent first bar.
+      this.currentChord = this.autoProgression[0];
+      this.pendingChord = null;
+    }
+  }
+
+  /** The chord the auto-progression is on, for the UI to show. */
+  getAutoProgressionChord(): DetectedChord | null {
+    if (!this.autoProgression) return null;
+    return this.autoProgression[this.autoProgressionIndex % this.autoProgression.length];
   }
 
   start() {
@@ -505,6 +555,12 @@ export class AccompanimentEngine {
       this.bar++;
       if (this.section.startsWith('intro') && this.bar >= 2) {
         this.section = 'mainA';
+      }
+      // Auto-progression: the next chord lands on the bar line, so the harmony
+      // changes exactly where the player expects it to.
+      if (this.autoProgression) {
+        this.autoProgressionIndex = (this.autoProgressionIndex + 1) % this.autoProgression.length;
+        this.pendingChord = this.autoProgression[this.autoProgressionIndex];
       }
     }
   }

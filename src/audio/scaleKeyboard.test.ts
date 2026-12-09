@@ -15,6 +15,8 @@ const SCALES: KeyboardScaleId[] = [
   'minor-blues',
   'pentatonic',
   'minor-pentatonic',
+  'mohanam',
+  'sindhu-bhairavi',
 ];
 /** How many notes each of SCALES has per octave. */
 const SIZE: Record<string, number> = {
@@ -24,6 +26,8 @@ const SIZE: Record<string, number> = {
   'minor-blues': 6,
   pentatonic: 5,
   'minor-pentatonic': 5,
+  mohanam: 5,
+  'sindhu-bhairavi': 7,
 };
 
 describe('scale keyboard', () => {
@@ -108,6 +112,16 @@ describe('scale keyboard', () => {
     expect(layout.map((k) => k.degree).slice(0, 8)).toEqual([1, 2, 3, 4, 5, 6, 7, 1]);
     const roots = layout.filter((k) => k.isRoot);
     expect(roots.every((r) => nameOf(r.midi) === 'C')).toBe(true);
+  });
+
+  it('shows a Telugu rag as five singable keys', () => {
+    // Mohanam is the five-note scale a Telugu song is built on. The keyboard
+    // gives exactly those five notes per octave — no fourth, no seventh — so a
+    // player cannot land on a note the song never uses.
+    const layout = buildScaleKeyLayout('C', 'mohanam', 60, 72);
+    expect(layout.map((k) => k.shortName)).toEqual(['C', 'D', 'E', 'G', 'A', 'C']);
+    expect(layout.map((k) => k.degree)).toEqual([1, 2, 3, 4, 5, 1]);
+    expect(layout.filter((k) => k.isRoot)).toHaveLength(2);
   });
 
   it('numbers pentatonic degrees 1..5 rather than 1..7 with holes', () => {

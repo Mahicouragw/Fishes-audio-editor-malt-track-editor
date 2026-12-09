@@ -18,6 +18,9 @@ export type KeyboardScaleId =
   | 'minor-blues'
   | 'pentatonic'
   | 'minor-pentatonic'
+  /** Raag-based scale used by Telugu/South Indian film and church songs. */
+  | 'mohanam'
+  | 'sindhu-bhairavi'
   | 'chromatic';
 
 export interface ScaleDef {
@@ -103,6 +106,37 @@ export const KEYBOARD_SCALES: readonly ScaleDef[] = [
     intervals: [0, 3, 5, 7, 10],
     degreeChordTypes: {
       0: 'minor',
+      3: 'major',
+      5: 'minor',
+      7: 'minor',
+      8: 'major',
+      10: 'major',
+    },
+  },
+  {
+    // Mohanam: the pentatonic that carries a large share of Telugu melody —
+    // S R2 G3 P D2 (C D E G A). A Telugu song played on these five notes
+    // sounds like a Telugu song; on the full major scale it does not.
+    id: 'mohanam',
+    name: 'Mohanam (Telugu 5-note)',
+    intervals: [0, 2, 4, 7, 9],
+    degreeChordTypes: {
+      0: 'major',
+      2: 'minor',
+      4: 'minor',
+      7: 'major',
+      9: 'minor',
+    },
+  },
+  {
+    // Sindhu Bhairavi: the other workhorse of Telugu devotional melody, a
+    // minor-flavoured scale with both the flat and the natural sixth.
+    id: 'sindhu-bhairavi',
+    name: 'Sindhu Bhairavi (Telugu minor)',
+    intervals: [0, 2, 3, 5, 7, 8, 10],
+    degreeChordTypes: {
+      0: 'minor',
+      2: 'dim',
       3: 'major',
       5: 'minor',
       7: 'minor',

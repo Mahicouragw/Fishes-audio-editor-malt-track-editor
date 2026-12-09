@@ -9,8 +9,8 @@ import {
   isMidiScaleRoot,
 } from './scales';
 
-describe('Key & Scale theory engine (12 keys × 7 scales)', () => {
-  it('exposes all 12 chromatic keys and all 7 required musical scales', () => {
+describe('Key & Scale theory engine (12 keys × 9 scales)', () => {
+  it('exposes all 12 chromatic keys and all 9 required musical scales', () => {
     expect(KEYS).toEqual(['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']);
     expect(KEYBOARD_SCALES.map((s) => s.name)).toEqual([
       'Major',
@@ -19,8 +19,24 @@ describe('Key & Scale theory engine (12 keys × 7 scales)', () => {
       'Minor Blues',
       'Pentatonic',
       'Minor Pentatonic',
+      'Mohanam (Telugu 5-note)',
+      'Sindhu Bhairavi (Telugu minor)',
       'Chromatic',
     ]);
+  });
+
+  it('builds the Telugu scales from the right notes', () => {
+    // Mohanam on C is the five-note S R2 G3 P D2 — no fourth, no seventh.
+    expect(getScaleNoteNames('C', 'mohanam')).toEqual(['C', 'D', 'E', 'G', 'A']);
+    // The same rag on G: G A B D E.
+    expect(getScaleNoteNames('G', 'mohanam')).toEqual(['G', 'A', 'B', 'D', 'E']);
+    // Sindhu Bhairavi is a minor scale with a natural sixth.
+    expect(getScaleNoteNames('C', 'sindhu-bhairavi')).toEqual(['C', 'D', 'D#', 'F', 'G', 'G#', 'A#']);
+    // And the chord each degree gets stays inside the key, so one-finger
+    // accompaniment in Mohanam never produces an out-of-scale triad.
+    expect(chordTypeForKeyScale(0, 'C', 'mohanam')).toBe('major');
+    expect(chordTypeForKeyScale(2, 'C', 'mohanam')).toBe('minor');
+    expect(chordTypeForKeyScale(7, 'C', 'mohanam')).toBe('major');
   });
 
   it('computes C# Minor notes, root highlighting, and diatonic chord qualities accurately', () => {
