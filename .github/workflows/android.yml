@@ -202,6 +202,11 @@ jobs:
             git checkout --detach
             rm -rf ci-logs && mkdir -p ci-logs
             cp /tmp/gradle-test.log ci-logs/gradle-test.log
+            # The console log names the failing test but not why; the XML report
+            # carries the assertion message. One line, with newlines as \n
+            # escapes: a multi-line Python block cannot be re-indented by YAML
+            # without changing what it does.
+            python3 -c 'exec("import glob,xml.etree.ElementTree as E\nfor f in glob.glob(\"app/build/test-results/testReleaseUnitTest/*.xml\"):\n for c in E.parse(f).getroot().iter(\"testcase\"):\n  for b in c.findall(\"failure\")+c.findall(\"error\"):\n   print(\"FAILURE:\",c.get(\"name\"),\"::\",(b.text or \"\").strip()[:300])")' >> ci-logs/gradle-test.log 2>&1 || true
             git checkout -B "$BRANCH"
             git add -f ci-logs/gradle-test.log
             git commit -m "CI: gradle testReleaseUnitTest failed"
@@ -286,6 +291,15 @@ jobs:
           echo "::notice title=Signature::v1/v2/v3 signed with the pinned certificate"
           # Confirm the updater's install permission survived manifest merging.
           BADGING=$("$BT/aapt2" dump badging "$APK")
+          # The shipped manifest, decoded from the APK itself. `dump badging`
+          # does NOT list providers, so provider facts must come from here.
+          xmltree() { "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK"; }
+          echo "$BADGING" > /tmp/badging.txt
+          xmltree > /tmp/xmltree.txt 2>&1 || true
+          {
+            echo "=== provider entries in the shipped manifest"
+            grep -i "provider" /tmp/xmltree.txt || echo "(none)"
+          } > /tmp/verify-diag.txt
           # aapt2 prints permissions by their full name, e.g.
           # 'uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES''.
           PERMS=$(echo "$BADGING" | grep -o "uses-permission: name='[^']*'" | sed "s/uses-permission: name='//;s/'//")
@@ -300,7 +314,37 @@ jobs:
             exit 1
           fi
           echo "::notice title=Permissions::$(echo "$PERMS" | tr '\n' ' ')"
-          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)" 
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion)"
+
+          # The updater hands the installer a content:// URI from its own
+          # single-purpose provider. Asserted against the shipped manifest
+          # decoded from the APK, which is what actually runs on the device.
+          if grep -qi 'UpdateFileProvider' /tmp/xmltree.txt; then
+            echo "::notice title=Provider::UpdateFileProvider is in the shipped manifest"
+          else
+            echo "::error title=Provider::UpdateFileProvider is missing from the shipped APK; the installer would get a URI nothing can open"
+            exit 1
+          fi
+          if grep -qi 'authorities.*com.wishes.audioeditor.updates' /tmp/xmltree.txt; then
+            echo "::notice title=Provider::authority com.wishes.audioeditor.updates is declared"
+          else
+            echo "::error title=Provider::the update provider authority is missing from the shipped APK"
+            exit 1
+          fi
+
+          {
+            echo "=== permissions"
+            echo "$PERMS"
+          } >> /tmp/verify-diag.txt
+
+          # The APK must not be written to the reclaimable cache directory: the
+          # system may evict it while the installer still holds the URI.
+          # Matches code, not the comments that explain why cacheDir is wrong.
+          if grep -Rn "\.cacheDir" app/src/main/java/com/wishes/audioeditor/updates/ ; then
+            echo "::error title=Storage::the update APK is stored in cacheDir, which Android may clear mid-install"
+            exit 1
+          fi
+          echo "::notice title=Storage::update APK is stored in filesDir, not cacheDir"
 
       - name: Name the artefact
         id: apk
@@ -452,6 +496,9 @@ jobs:
           mkdir -p ci-logs
           cp /tmp/gradle-test.log ci-logs/ 2>/dev/null || true
           cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
+          cp /tmp/verify-diag.txt ci-logs/ 2>/dev/null || true
+          cp /tmp/badging.txt ci-logs/ 2>/dev/null || true
+          cp /tmp/xmltree.txt ci-logs/ 2>/dev/null || true
           ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
           git checkout -B "$BRANCH"
           git add -f ci-logs

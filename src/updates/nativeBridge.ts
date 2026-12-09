@@ -36,7 +36,17 @@ export type NativeUpdateState =
   | { state: 'verifying' }
   | { state: 'installing' }
   | { state: 'need-permission' }
-  | { state: 'failed'; message: string };
+  | {
+      state: 'failed';
+      message: string;
+      /**
+       * Which stage failed: download, http, size, hash, apk-format,
+       * apk-identity, permission, installer or storage. Shown to the user as a
+       * short qualifier so "the update failed" becomes actionable, and included
+       * in the log a bug report can quote.
+       */
+      stage?: string;
+    };
 
 export type NativeReply =
   | { type: 'check'; requestId?: string; remote: string | null }
@@ -49,12 +59,21 @@ export type NativeReply =
 interface AndroidBridge {
   info(): string;
   checkForUpdate(manifestUrl: string, requestId: string): void;
-  startUpdate(apkUrl: string): void;
+  /**
+   * `sha256` and `versionCode` come from the release manifest. Without them the
+   * native side can only check the byte count, so a well-sized but wrong file
+   * would still reach Android's installer.
+   */
+  startUpdate(apkUrl: string, sha256?: string | null, versionCode?: number): void;
   cancelUpdate(): void;
   openInstallSettings(): void;
   canInstallPackages(): boolean;
   updateState(): string;
   deleteDownloadedUpdate(): boolean;
+  /** True when a verified APK is already on disk and Retry needs no download. */
+  hasPendingUpdate?(): boolean;
+  /** Re-opens the installer for the pending APK after a cancelled install. */
+  openPendingUpdate?(): boolean;
   requestMicrophone(): void;
   saveExport(base64: string, fileName: string, mimeType: string, requestId: string): void;
 }
@@ -193,12 +212,54 @@ export function fetchManifestNative(manifestUrl: string, timeoutMs = 12_000): Pr
   );
 }
 
-export function startNativeUpdate(apkUrl: string): boolean {
+/**
+ * Starts the native download of `apkUrl`.
+ *
+ * The published hash and version code are passed through so the native side can
+ * reject a file that is the right size but the wrong bytes — the only checks it
+ * could do on its own are structural.
+ */
+export function startNativeUpdate(
+  apkUrl: string,
+  options: { sha256?: string | null; versionCode?: number } = {},
+): boolean {
   const bridge = window.WishesNative;
   if (!bridge) return false;
   try {
-    bridge.startUpdate(apkUrl);
+    bridge.startUpdate(apkUrl, options.sha256 ?? null, options.versionCode);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a verified APK is already on disk, so Retry can skip the download. */
+export function hasPendingNativeUpdate(): boolean {
+  try {
+    return window.WishesNative?.hasPendingUpdate?.() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes the pending APK because the user dismissed the panel.
+ *
+ * Only an explicit dismissal removes a hand-off: a *failed* or cancelled
+ * install keeps the file so Retry does not need the network again.
+ */
+export function discardNativeUpdate(): boolean {
+  try {
+    return window.WishesNative?.deleteDownloadedUpdate() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** Re-opens the installer for the pending APK. */
+export function openPendingNativeUpdate(): boolean {
+  try {
+    return window.WishesNative?.openPendingUpdate?.() ?? false;
   } catch {
     return false;
   }

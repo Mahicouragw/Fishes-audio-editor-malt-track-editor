@@ -58,18 +58,18 @@
             </intent-filter>
         </activity>
 
-        <!-- Serves cacheDir/updates/update.apk to the package installer. Nothing
-             else is exported: the provider is not exported and only grants the
-             installer read access to the one URI it is handed. -->
+        <!-- Serves the downloaded update APK to the package installer, and only
+             that one file. A purpose-built provider rather than a generic
+             FileProvider: the installer queries DISPLAY_NAME and SIZE before it
+             reads, and FileProvider answers those with an API that only exists
+             from Android 11, so an OEM build can fail the query and the
+             installer reports it as "problem parsing the package".
+             Not exported; the one URI is granted read access per intent. -->
         <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
+            android:name=".updates.UpdateFileProvider"
+            android:authorities="${applicationId}.updates"
             android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
+            android:grantUriPermissions="true" />
 
         <!-- Exported mixes, handed to the system share sheet. Separate authority
              so the update provider's single-purpose grant stays single-purpose. -->

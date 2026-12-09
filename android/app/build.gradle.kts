@@ -98,5 +98,10 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Each redirect hop must expose its own status and Content-Length. On a
+    // cross-host redirect HttpURLConnection rebuilds the connection and drops
+    // the entity length, which silently disabled every byte check.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
