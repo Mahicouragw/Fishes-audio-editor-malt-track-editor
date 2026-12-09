@@ -202,6 +202,11 @@ jobs:
             git checkout --detach
             rm -rf ci-logs && mkdir -p ci-logs
             cp /tmp/gradle-test.log ci-logs/gradle-test.log
+            # The console log names the failing test but not why; the XML report
+            # carries the assertion message, which is the part worth reading.
+            for f in app/build/test-results/testReleaseUnitTest/*.xml; do
+              [ -f "$f" ] && sed -n 's/.*<failure message=\(.*\)/FAILURE: \1/p' "$f" >> ci-logs/gradle-test.log
+            done
             git checkout -B "$BRANCH"
             git add -f ci-logs/gradle-test.log
             git commit -m "CI: gradle testReleaseUnitTest failed"
