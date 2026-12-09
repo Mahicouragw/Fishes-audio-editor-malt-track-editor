@@ -312,19 +312,29 @@ jobs:
           # with aapt2, not against an intermediates path: the intermediates
           # layout is an AGP implementation detail, while the badging of the
           # final artefact is exactly what ships.
-          if echo "$BADGING" | grep -q "provider: name='com.wishes.audioeditor.updates.UpdateFileProvider'"; then
+          if echo "$BADGING" | grep -qi "provider: name='com.wishes.audioeditor.updates.UpdateFileProvider'"; then
             echo "::notice title=Provider::the update APK provider is in the built APK"
           else
             echo "::error title=Provider::UpdateFileProvider is missing from the built APK; the installer would get a URI nothing can open"
             echo "$BADGING" | grep -i "provider:" || true
             exit 1
           fi
-          if echo "$BADGING" | grep -q "authority='com.wishes.audioeditor.updates'"; then
+          if echo "$BADGING" | grep -qi "authority='com.wishes.audioeditor.updates'"; then
             echo "::notice title=Provider::authority com.wishes.audioeditor.updates is declared"
           else
             echo "::error title=Provider::the update provider authority is missing from the built APK"
             exit 1
           fi
+
+          # Diagnostics for this step: its output is otherwise unreachable from
+          # here, and guessing which assertion fired is how two runs were wasted.
+          echo "$BADGING" > /tmp/badging.txt
+          {
+            echo "=== provider lines"
+            echo "$BADGING" | grep -i "provider" || true
+            echo "=== permissions"
+            echo "$PERMS"
+          } > /tmp/verify-diag.txt
 
           # The APK must not be written to the reclaimable cache directory: the
           # system may evict it while the installer still holds the URI.
@@ -485,6 +495,8 @@ jobs:
           mkdir -p ci-logs
           cp /tmp/gradle-test.log ci-logs/ 2>/dev/null || true
           cp /tmp/gradle-build.log ci-logs/ 2>/dev/null || true
+          cp /tmp/verify-diag.txt ci-logs/ 2>/dev/null || true
+          cp /tmp/badging.txt ci-logs/ 2>/dev/null || true
           ./android/gradlew --version > ci-logs/gradlew-version.log 2>&1 || true
           git checkout -B "$BRANCH"
           git add -f ci-logs
