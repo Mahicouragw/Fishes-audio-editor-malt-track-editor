@@ -48,7 +48,7 @@ object InstallRequest {
 
     /**
      * `application/vnd.android.package-archive`. A content URI typed `text/plain`
-     * or `*/*` is refused by some installers before they read a byte.
+     * or a wildcard type is refused by some installers before they read a byte.
      */
     const val MIME = "application/vnd.android.package-archive"
 

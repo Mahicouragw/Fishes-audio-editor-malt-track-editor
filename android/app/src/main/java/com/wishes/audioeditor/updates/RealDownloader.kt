@@ -56,6 +56,7 @@ class RealDownloader(
                 }
 
                 val body = response.body
+                    ?: throw UpdateFailure(UpdateStage.HTTP, "The server sent no file at all.", "status=$status")
                 val wrapper = UpdateDownloader.Response(
                     status = status,
                     contentType = response.header("Content-Type"),

@@ -14,7 +14,11 @@ package com.wishes.audioeditor.updates
  */
 data class UpdateFailure(
     val stage: UpdateStage,
-    val message: String,
+    /**
+     * Always overridden: [Throwable.message] is the same value, so
+     * `catch (e: Exception) { e.message }` and the panel show one string.
+     */
+    override val message: String,
     val detail: String? = null,
 ) : Exception(message) {
 
