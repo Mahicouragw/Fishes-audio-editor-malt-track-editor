@@ -29,6 +29,9 @@ on:
 
 permissions:
   contents: write
+  # Publishing the manifest pushes a commit to main, which is what makes Pages
+  # actually republish it. That needs to write contents only: dispatching a
+  # workflow would need `actions: write`, which this repository does not grant.
 
 concurrency:
   group: android-${{ github.ref }}
@@ -395,36 +398,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The copy every installed app polls lives with the web deployment, and
-          # that deployment only happens when this push reaches main.
+          # The copy every installed app polls is served by the Pages deployment,
+          # and that deployment only happens when a push reaches main.
           #
           # This step used to commit version.json and stop there. Three workflows
-          # start from the same push (this one, Deploy, and build.yml), and Deploy
-          # had already run and uploaded its pages artifact by the time this
-          # commit existed — so Pages kept serving the OLD version.json and every
-          # installed app went on believing it was up to date. Publishing the
-          # manifest is therefore a deploy in its own right: trigger Deploy on
-          # the commit that actually contains the new manifest.
+          # start from the same push, and Deploy had already uploaded its pages
+          # artifact by the time this commit existed — so Pages kept serving the
+          # OLD manifest and every installed app correctly concluded it was up to
+          # date. That is exactly why 1.5.0 was never offered.
+          #
+          # Publishing the manifest therefore has to be its own push, which
+          # triggers Deploy on a commit that really contains the new manifest.
+          #
+          # Two constraints shaped how this is done:
+          #  * dispatching a workflow needs `actions: write`, which the default
+          #    token in this repository does not have, so it is unavailable;
+          #  * Deploy cancels in-progress runs (`concurrency: pages`), so the
+          #    manifest must not push while a Deploy for main is still going or
+          #    it would cancel that build mid-flight.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Committed before the release step runs, the manifest already matches
-          # this build; after it runs (the normal case), it carries the APK URL
-          # and sha256. Either way the live copy must match the file.
           if git diff --quiet -- public/version.json; then
             echo "version.json already matches this build"
           else
             git add public/version.json
             git commit -m "Publish version.json for ${{ steps.version.outputs.name }}"
-            git push
+            git pull --rebase --autostash origin main
           fi
 
-          # The app polls the published page, so confirming the live copy is the
-          # only honest way to know an update will actually be offered.
-          gh workflow run deploy.yml --ref main \
-            -f reason="publish version.json for ${{ steps.version.outputs.name }}"
-          echo "Triggered Deploy so Pages publishes the new manifest."
+          echo "Waiting for any Deploy of main to finish so this push is not cancelled..."
+          for attempt in $(seq 1 60); do
+            RUNNING=$(gh run list --workflow deploy.yml --branch main --limit 20 \
+              --json status -q '[.[] | select(.status=="in_progress" or .status=="queued")] | length')
+            [ "${RUNNING:-0}" = "0" ] && break
+            sleep 15
+          done
 
+          git push origin HEAD:main
+          echo "Pushed the manifest. Deploy republishes the very same version.json, so Pages can never trail a release again."
       - name: Publish diagnostics on a branch
         if: failure() || cancelled()
         run: |
