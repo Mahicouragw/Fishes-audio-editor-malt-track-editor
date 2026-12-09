@@ -604,6 +604,17 @@
   background: rgba(245, 158, 11, 0.16);
 }
 
+.scale-keyboard-tip {
+  margin: 6px 2px 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+
+.scale-keyboard-tip strong {
+  color: #6ee7b7;
+}
+
 .kb-range-caption {
   margin: 6px 2px 0;
   font-size: 0.72rem;

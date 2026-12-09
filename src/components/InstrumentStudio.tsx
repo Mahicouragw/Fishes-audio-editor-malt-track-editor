@@ -419,7 +419,14 @@ export function InstrumentStudio({
   const handleScaleChange = useCallback((scaleId: KeyboardScaleId) => {
     setMusicalScale(scaleId);
     const def = getScaleDef(scaleId);
-    store.announce(`Scale set to ${musicalKey} ${def.name}`);
+    // Say what the player will actually SEE, not just the scale's name: with a
+    // scale selected the keyboard drops every note outside it, and a player who
+    // does not know that reads the shorter keyboard as a bug.
+    store.announce(
+      scaleId === 'chromatic'
+        ? `All twelve notes shown for ${musicalKey}`
+        : `${musicalKey} ${def.name}: only the ${def.intervals.length} notes of that scale are on the keyboard`,
+    );
   }, [musicalKey, store]);
 
   const handleOctaveShift = useCallback((delta: number) => {
@@ -909,6 +916,16 @@ export function InstrumentStudio({
           </div>
 
           <div className="inst-chip-row" role="group" aria-label="Musical scales">
+            <span className="row-caption">Show:</span>
+            <button
+              type="button"
+              className={`compact-chip ${musicalScale === 'chromatic' ? 'active' : ''}`}
+              aria-label="Show all twelve notes, chromatic"
+              aria-pressed={musicalScale === 'chromatic'}
+              onClick={() => handleScaleChange('chromatic')}
+            >
+              All 12 notes
+            </button>
             <span className="row-caption">Scale:</span>
             {KEYBOARD_SCALES.map((sc) => (
               <button
@@ -923,6 +940,11 @@ export function InstrumentStudio({
               </button>
             ))}
           </div>
+          <p className="scale-keyboard-tip" role="note">
+            {musicalScale === 'chromatic'
+              ? 'All twelve notes are shown. Pick a scale above to keep only the notes of that key — the sharps and flats that do not belong disappear.'
+              : `Showing only the notes of ${musicalKey} ${scaleDef.name}. Each key is the next note of the scale, numbered 1–${scaleDef.intervals.length}.`}
+          </p>
         </section>
       )}
 

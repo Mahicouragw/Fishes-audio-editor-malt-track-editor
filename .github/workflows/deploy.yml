@@ -4,6 +4,13 @@ on:
   push:
     branches: [main, arena/*]
   workflow_dispatch:
+    # Manual and triggered runs carry a note in the run list so it is obvious
+    # why a deploy happened without a new commit.
+    inputs:
+      reason:
+        description: Why this deploy was triggered
+        required: false
+        default: manual
 
 permissions:
   contents: read

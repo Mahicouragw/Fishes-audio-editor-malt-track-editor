@@ -51,4 +51,31 @@ describe('octave span selector', () => {
     await act(async () => {});
     view.unmount();
   });
+
+  it('says on screen what a selected scale does to the keyboard', async () => {
+    // The update landed but looked like nothing had changed: with the default
+    // C major every scale note is a white key, so a scale-only keyboard is
+    // pixel-for-pixel the old one. The screen now states the rule instead of
+    // leaving the player to notice it.
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
+    const view = render(<StudioHarness />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // The Key & Scale panel is collapsible and starts closed, so open it the
+    // way a player would.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Key and Scale panel/i }));
+    });
+    expect(screen.getByText(/Only the notes of/i)).toBeInTheDocument();
+
+    // "All 12 notes" is one tap away, so nobody is stuck in a scale view.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Show all twelve notes/i }));
+    });
+    expect(screen.getByText(/All twelve notes are shown/i)).toBeInTheDocument();
+    await act(async () => {});
+    view.unmount();
+  });
 });
