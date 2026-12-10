@@ -165,18 +165,25 @@ describe('ambience presets', () => {
     expect(VOCAL_EFFECT_PRESETS['dream-shimmer'].description.toLowerCase()).toContain('no octave-up');
   });
 
-  it('leaves unrelated effects untouched', () => {
+  it('leaves unrelated effects untouched, except where the preset is a full chain', () => {
     const before = defaultVocalEffectsConfig();
-    for (const id of AMBIENCE) {
+    // Cinematic Ambience is deliberately a complete vocal chain - presence,
+    // compression and de-essing are part of its sound, not incidental - so it
+    // is excluded here and covered in cinematicAmbience.test.ts. The other
+    // three are pure space: they must not silently rewrite the vocal chain.
+    const spaceOnly = AMBIENCE.filter((id) => id !== 'cinematic-ambience');
+    for (const id of spaceOnly) {
       const after = VOCAL_EFFECT_PRESETS[id].apply(before);
-      // Applying an ambience preset must not silently rewrite EQ, compression
-      // or the de-esser: the user asked for space, not for a vocal chain.
       expect(after.eq).toEqual(before.eq);
       expect(after.compressor).toEqual(before.compressor);
       expect(after.deEsser).toEqual(before.deEsser);
       // And it must not mutate the config it was given.
       expect(before.reverb.wet).toBe(defaultVocalEffectsConfig().reverb.wet);
     }
+    // Cinematic Ambience does set them, and that is asserted on purpose.
+    const cinematic = VOCAL_EFFECT_PRESETS['cinematic-ambience'].apply(before);
+    expect(cinematic.eq.presenceDb).toBe(3);
+    expect(cinematic.compressor.enabled).toBe(true);
   });
 
   it('does not clip the output', () => {
