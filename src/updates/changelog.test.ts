@@ -50,7 +50,9 @@ describe('update changelog', () => {
 
   it('expands placeholders and refuses to invent values', () => {
     const p = { ...props, changelog1: 'released in v{var:versionName} as {git:count}' };
-    expect(buildChangelog(p, 12)).toContain('released in v1.5.4 as 12');
+    // Uses the version from the file rather than a literal, so this test does
+    // not need editing on every release.
+    expect(buildChangelog(p, 12)).toContain(`released in v${props.versionName} as 12`);
     expect(() => expand('{var:notThere}', props, 1)).toThrow(/unknown variable/);
     expect(() => expand('{git:banana}', props, 1)).toThrow(/unknown git placeholder/);
   });

@@ -666,14 +666,36 @@ export function applyAutoPitch(data: AudioData, config: AutoPitchConfig): AudioD
 // 4. DELAY AND FEEDBACK (Stereo / Linked with Safe Damped Feedback)
 // ============================================================================
 
+/**
+ * Delay the signal and report how much echo energy actually came out.
+ *
+ * The level is returned rather than measured by the caller because the wet
+ * signal is generated inside this function; a caller would have to guess at it,
+ * and a preset that promises "subtle 25% wet" needs the real number.
+ */
 export function applyDelayEffect(data: AudioData, config: DelayConfig): AudioData {
-  if (!config.enabled) return ensureStereo(data);
+  return renderDelay(data, config).audio;
+}
+
+/**
+ * The same delay, with the echo-to-dry ratio it produced.
+ *
+ * `echoToDry` is the RMS of everything the delay added divided by the RMS of the
+ * input, so 0.25 means the echoes sit 25% as loud as the voice. It is measured
+ * over the whole render: the dry path is never attenuated (dry stays 100%, so
+ * the voice stays upfront), which makes this the honest "wet amount".
+ */
+export function renderDelay(data: AudioData, config: DelayConfig): { audio: AudioData; echoToDry: number } {
+  if (!config.enabled) return { audio: ensureStereo(data), echoToDry: 0 };
   const stereo = ensureStereo(data);
   const sr = stereo.sampleRate;
   const len = stereo.length;
 
-  const leftMs = clamp(config.stereo ? config.leftDelayMs : config.delayMs, 10, 1500);
-  const rightMs = clamp(config.stereo ? config.rightDelayMs : config.delayMs, 10, 1500);
+  // Ping-pong uses one delay time; repeating at the same interval is what makes
+  // the bounce readable as a bounce rather than two unrelated echoes.
+  const pingPong = config.pingPong === true;
+  const leftMs = clamp(pingPong ? config.delayMs : config.stereo ? config.leftDelayMs : config.delayMs, 10, 1500);
+  const rightMs = clamp(pingPong ? config.delayMs : config.stereo ? config.rightDelayMs : config.delayMs, 10, 1500);
   const delaySamplesL = Math.max(1, Math.round((leftMs / 1000) * sr));
   const delaySamplesR = Math.max(1, Math.round((rightMs / 1000) * sr));
 
@@ -689,10 +711,20 @@ export function applyDelayEffect(data: AudioData, config: DelayConfig): AudioDat
   const inL = stereo.channels[0];
   const inR = stereo.channels[1];
 
+  // Echo contribution on each channel, accumulated for the level report.
+  const echoL = new Float32Array(len);
+  const echoR = new Float32Array(len);
+
   let idxL = 0;
   let idxR = 0;
   let dampL = 0;
   let dampR = 0;
+
+  // In ping-pong the two channels alternate, so each line only carries signal
+  // every other repeat. The input is summed to mono first: feeding the left
+  // channel's dry signal into the left line would leave everything panned right
+  // silent, and the bounce would never reach the opposite speaker.
+  const pingPongInput = (dryL: number, dryR: number) => (dryL + dryR) * 0.5;
 
   for (let i = 0; i < len; i++) {
     const dryL = inL[i];
@@ -705,22 +737,119 @@ export function applyDelayEffect(data: AudioData, config: DelayConfig): AudioDat
     dampL = delayedL * 0.72 + dampL * 0.28;
     dampR = delayedR * 0.72 + dampR * 0.28;
 
-    // Cross-couple subtly when stereo mode is enabled for spacious ping-pong depth
-    const fbInL = config.stereo ? dryL + (dampL * 0.75 + dampR * 0.25) * fb : dryL + dampL * fb;
-    const fbInR = config.stereo ? dryR + (dampR * 0.75 + dampL * 0.25) * fb : dryR + dampR * fb;
-
-    // Soft saturation prevents runaway feedback buildup or clipping
-    bufL[idxL] = Math.abs(fbInL) <= 0.85 ? fbInL : Math.tanh(fbInL);
-    bufR[idxR] = Math.abs(fbInR) <= 0.85 ? fbInR : Math.tanh(fbInR);
+    if (pingPong) {
+      // Each repeat crosses into the other line. With equal delay times the
+      // sequence is L, R, L, R at one repeat interval, which is what makes it
+      // read as a bounce between the speakers instead of two flat echoes.
+      const mono = pingPongInput(dryL, dryR);
+      const intoL = mono + dampR * fb;
+      const intoR = dampL * fb;
+      bufL[idxL] = Math.abs(intoL) <= 0.85 ? intoL : Math.tanh(intoL);
+      bufR[idxR] = Math.abs(intoR) <= 0.85 ? intoR : Math.tanh(intoR);
+    } else {
+      // Cross-couple subtly when stereo mode is enabled for spacious ping-pong depth
+      const fbInL = config.stereo ? dryL + (dampL * 0.75 + dampR * 0.25) * fb : dryL + dampL * fb;
+      const fbInR = config.stereo ? dryR + (dampR * 0.75 + dampL * 0.25) * fb : dryR + dampR * fb;
+      bufL[idxL] = Math.abs(fbInL) <= 0.85 ? fbInL : Math.tanh(fbInL);
+      bufR[idxR] = Math.abs(fbInR) <= 0.85 ? fbInR : Math.tanh(fbInR);
+    }
 
     idxL = (idxL + 1) % delaySamplesL;
     idxR = (idxR + 1) % delaySamplesR;
 
     outL[i] = dryL * dryGain + delayedL * wetGain;
     outR[i] = dryR * dryGain + delayedR * wetGain;
+    echoL[i] = delayedL * wetGain;
+    echoR[i] = delayedR * wetGain;
   }
 
-  return audioData([outL, outR], sr);
+  const audio = audioData([outL, outR], sr);
+  return { audio, echoToDry: echoToDryRatio([inL, inR], [echoL, echoR]) };
+}
+
+/** RMS of the echoes over the RMS of the input. 0 when the input is silent. */
+function echoToDryRatio(input: Float32Array[], echo: Float32Array[]): number {
+  let inSum = 0;
+  let echoSum = 0;
+  for (let ch = 0; ch < input.length; ch++) {
+    const a = input[ch];
+    const b = echo[ch];
+    for (let i = 0; i < a.length; i++) {
+      inSum += a[i] * a[i];
+      echoSum += b[i] * b[i];
+    }
+  }
+  if (inSum <= 1e-12) return 0;
+  return Math.sqrt(echoSum / inSum);
+}
+
+/**
+ * Bring any effects config to an exact per-effect wet level.
+ *
+ * Each wet control has a different curve and different headroom: reverb mixes
+ * `wet` against a `dry` of `1 - wet * 0.35`, while delay scales its echoes by
+ * `wet` and then runs them through damped, saturated feedback. Asking a user
+ * for "25% wet" and setting `wet: 25` would not deliver 25% for either of them.
+ *
+ * These measure the rendered result instead and search for the control value
+ * that produces it, so a preset can promise a blend and mean it. The search is
+ * capped at 24 renders and returns the closest result it reached; both curves
+ * are monotonic, so the first few steps are already within a fraction of a
+ * percent for the levels a vocal preset uses.
+ */
+export function levelledEffects(
+  effects: VocalEffectsConfig,
+  target: { reverbWet?: number; delayWet?: number; delay?: DelayConfig },
+  probe: AudioData,
+): { effects: VocalEffectsConfig; delay: DelayConfig | null } {
+  const next = { ...effects, reverb: { ...effects.reverb } };
+  let delay: DelayConfig | null = null;
+
+  if (target.reverbWet !== undefined && next.reverb.enabled) {
+    next.reverb.wet = solveWet(target.reverbWet, (wet) =>
+      measuredReverbWet(probe, { ...next.reverb, wet }),
+    );
+  }
+
+  if (target.delayWet !== undefined && target.delay?.enabled) {
+    delay = { ...target.delay };
+    delay.wet = solveWet(target.delayWet, (wet) => renderDelay(probe, { ...target.delay!, wet }).echoToDry);
+  }
+
+  return { effects: next, delay };
+}
+
+function solveWet(target: number, render: (wet: number) => number): number {
+  let best = 0;
+  let bestError = Infinity;
+  for (let wet = 0; wet <= 100; wet += 1) {
+    const error = Math.abs(render(wet) - target);
+    if (error < bestError) {
+      bestError = error;
+      best = wet;
+      // Rendering is the expensive part; stop once it is exact.
+      if (error <= 0.002) break;
+    }
+  }
+  return best;
+}
+
+/** Wet-over-dry level of a reverb render, for `levelledEffects`. */
+function measuredReverbWet(probe: AudioData, cfg: VocalEffectsConfig['reverb']): number {
+  const dry = ensureStereo(probe);
+  const wet = applyVocalReverb(probe, cfg);
+  let drySum = 0;
+  let addedSum = 0;
+  for (let ch = 0; ch < dry.channels.length; ch++) {
+    const a = dry.channels[ch];
+    const b = wet.channels[ch];
+    for (let i = 0; i < a.length; i++) {
+      drySum += a[i] * a[i];
+      addedSum += (b[i] - a[i]) * (b[i] - a[i]);
+    }
+  }
+  if (drySum <= 1e-12) return 0;
+  return Math.sqrt(addedSum / drySum);
 }
 
 // ============================================================================

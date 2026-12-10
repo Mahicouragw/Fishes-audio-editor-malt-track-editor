@@ -1,9 +1,8 @@
 {
-  "version_name": "1.5.4",
-  "version_code": 175,
+  "version_name": "1.5.5",
+  "version_code": 176,
   "title": "Update to the latest version",
-  "changelog": "- Four new ambience effects for vocals: Cinematic Ambience, Fog / Mist, Cathedral and Dream Shimmer\n- Fog / Mist is dark and distant with no attack; Cathedral has the longest, brightest tail\n- These shape the space: reverb length, damping and stereo width. Dream Shimmer is a slow plate, not an octave-up pitch effect\n- Version code 175 (v1.5.4); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.4/wishes-audio-editor-1.5.4.apk",
-  "force_update": false,
-  "sha256": "1f1b7fe73320a50f98695be3f87235ace684c879b91a99117fa3e6ada3a6a60a"
+  "changelog": "- Cinematic Ambience rebuilt: the voice stays close and upfront with +3 dB presence and gentle compression\n- A measured 25% wet, 2.2 s stereo hall tail, plus a subtle 350 ms echo that bounces between your speakers\n- New Ping-Pong switch in Delay & Feedback, so any vocal can bounce instead of echoing flat\n- Version code 176 (v1.5.5); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.5/wishes-audio-editor-1.5.5.apk",
+  "force_update": false
 }

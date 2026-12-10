@@ -12,6 +12,8 @@ import {
   type PanAutomationConfig,
   type VocalEffectsConfig,
 } from '../types';
+import { audioData } from './dsp';
+import { levelledEffects } from './vocalAutomation';
 
 export const MUSICAL_KEYS: MusicalKey[] = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -265,6 +267,13 @@ export const VOCAL_EFFECT_PRESETS: Record<VocalEffectPresetId, {
   label: string;
   description: string;
   apply: (current: VocalEffectsConfig) => VocalEffectsConfig;
+  /**
+   * Optional delay transform for presets whose sound includes an echo.
+   *
+   * Delay is a region field rather than an effect, so a preset that needs one
+   * says so here instead of silently applying only half of its character.
+   */
+  delay?: (current: DelayConfig) => DelayConfig;
 }> = {
   'vocal-presence': {
     label: 'Vocal Presence',
@@ -311,13 +320,24 @@ export const VOCAL_EFFECT_PRESETS: Record<VocalEffectPresetId, {
   // them is a granular or pitch-shifting atmosphere generator, and the preset
   // descriptions say so where a user might otherwise expect one.
   'cinematic-ambience': {
+    // "Close and upfront, but standing in a cathedral" needs three things the
+    // earlier version of this preset did not do: the vocal kept dry and
+    // present, a real ping-pong delay, and blends measured in wet-over-dry
+    // terms instead of guessed control values.
+    //
+    // The wet levels are targets for levelledEffects, which renders the chain
+    // and solves for the control value that hits them. Setting
+    // `reverb.wet = 25` would NOT give 25% wet: the reverb mixes against
+    // `dry = 1 - wet * 0.35`, so the number on the slider is not the blend.
     label: 'Cinematic Ambience',
-    description: 'Wide film-score hall: 4.5 s tail, 30 ms pre-delay, 70% wide, low damping for an open top',
-    apply: (current) => ({
-      ...cloneEffects(current),
-      reverb: { enabled: true, style: 'hall', seconds: 4.5, preDelayMs: 30, damping: 30, wet: 38 },
-      stereoWidener: { enabled: true, width: 170 },
-    }),
+    description:
+      'Close, upfront vocal inside a wide 2.2 s hall: +3 dB presence and gentle compression, 25% hall, subtle 350 ms ping-pong echo',
+    // The delay cannot be set from `apply` (it is a region field, not an effect
+    // setting), so this preset also carries a delay transform. The panel
+    // applies both. Solving once here keeps the two in step: the echo level is
+    // measured against the same chain that will render it.
+    delay: () => cinematicAmbience(defaultVocalEffectsConfig()).delay,
+    apply: (current) => cinematicAmbience(current).effects,
   },
   'fog-mist': {
     // "Fog" means diffuse and dark: nothing arrives with an attack. That is a
@@ -355,6 +375,73 @@ export const VOCAL_EFFECT_PRESETS: Record<VocalEffectPresetId, {
     }),
   },
 };
+
+/**
+ * The full Cinematic Ambience chain: effects plus the region delay.
+ *
+ * Exported because the delay is not part of `VocalEffectsConfig`, and because
+ * the two wet levels are solved against the same probe — the echo is measured
+ * through the delay the user will actually get, not a guess.
+ */
+export function cinematicAmbience(current: VocalEffectsConfig): {
+  effects: VocalEffectsConfig;
+  delay: DelayConfig;
+} {
+  const target = cinematicAmbienceDelayTarget();
+  const base: VocalEffectsConfig = {
+    ...cloneEffects(current),
+    eq: { enabled: true, lowDb: -1, midDb: 0.5, presenceDb: 3, highDb: 1 },
+    compressor: { enabled: true, thresholdDb: -18, ratio: 2.5, attackMs: 8, releaseMs: 130, makeupDb: 2 },
+    deEsser: { enabled: true, thresholdDb: -24, reductionDb: 3, frequencyHz: 7000 },
+    reverb: { enabled: true, style: 'hall', seconds: 2.2, preDelayMs: 26, damping: 40, wet: 25 },
+    stereoWidener: { enabled: true, width: 150 },
+  };
+  const { effects, delay } = levelledEffects(
+    base,
+    { reverbWet: 0.25, delayWet: 0.12, delay: target },
+    vocalProbe(),
+  );
+  return { effects, delay: delay ?? target };
+}
+
+/** Starting shape of the ping-pong echo; `levelledEffects` sets its level. */
+function cinematicAmbienceDelayTarget(): DelayConfig {
+  return {
+    enabled: true,
+    delayMs: 350,
+    stereo: true,
+    pingPong: true,
+    leftDelayMs: 350,
+    rightDelayMs: 350,
+    feedback: 22,
+    wet: 12,
+    dry: 100,
+    preset: 'custom',
+  };
+}
+
+/**
+ * A short synthetic "voice" used to measure wet levels.
+ *
+ * Harmonics and a decaying envelope matter: a pure sine through a compressor
+ * and a comb reverb measures very differently from speech, and the solved wet
+ * value would not transfer to a real recording.
+ */
+function vocalProbe(): ReturnType<typeof audioData> {
+  const sr = 22050;
+  const len = Math.round(sr * 1.2);
+  const samples = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const env = Math.min(1, t / 0.02) * Math.exp(-t * 1.6);
+    samples[i] =
+      0.34 * env * Math.sin(2 * Math.PI * 196 * t) +
+      0.17 * env * Math.sin(2 * Math.PI * 392 * t) +
+      0.09 * env * Math.sin(2 * Math.PI * 588 * t) +
+      0.05 * env * Math.sin(2 * Math.PI * 3000 * t);
+  }
+  return audioData([samples], sr);
+}
 
 export function cloneEffects(effects: VocalEffectsConfig): VocalEffectsConfig {
   return {

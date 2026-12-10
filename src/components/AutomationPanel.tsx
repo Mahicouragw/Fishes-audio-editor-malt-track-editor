@@ -1086,7 +1086,22 @@ export function AutomationPanel({
                 <label className="checkbox">
                   <input
                     type="checkbox"
+                    checked={selectedRegion.delay.pingPong === true}
+                    aria-label="Enable ping-pong delay, bouncing each repeat between the speakers"
+                    onChange={(e) =>
+                      updateSelected((r) => ({
+                        ...r,
+                        delay: { ...r.delay, pingPong: e.target.checked, enabled: e.target.checked ? true : r.delay.enabled },
+                      }))
+                    }
+                  />
+                  Ping-Pong (repeat bounces left / right)
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
                     checked={selectedRegion.delay.stereo}
+                    disabled={selectedRegion.delay.pingPong === true}
                     aria-label="Enable independent Left and Right Stereo Delay"
                     onChange={(e) => updateSelected((r) => ({ ...r, delay: { ...r.delay, stereo: e.target.checked } }))}
                   />
@@ -1217,8 +1232,19 @@ export function AutomationPanel({
                       type="button"
                       className="btn"
                       onClick={() => {
-                        updateSelected((r) => ({ ...r, effects: preset.apply(r.effects) }));
-                        store.announce(`Applied ${preset.label} vocal effect preset`);
+                        updateSelected((r) => ({
+                          ...r,
+                          effects: preset.apply(r.effects),
+                          // A preset whose sound includes an echo sets the delay
+                          // too. Applying only the effects half would leave
+                          // Cinematic Ambience sounding like a plain hall.
+                          delay: preset.delay ? preset.delay(r.delay) : r.delay,
+                        }));
+                        store.announce(
+                          preset.delay
+                            ? `Applied ${preset.label} vocal effect preset with delay`
+                            : `Applied ${preset.label} vocal effect preset`,
+                        );
                       }}
                     >
                       {preset.label}

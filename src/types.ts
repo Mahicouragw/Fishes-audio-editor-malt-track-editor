@@ -152,6 +152,16 @@ export interface DelayConfig {
   delayMs: number;
   /** Enable independent left/right stereo delay times. */
   stereo: boolean;
+  /**
+   * Bounce each repeat across the two speakers instead of running two
+   * independent delays. The first repeat lands in the left channel, the next in
+   * the right, and so on, at the shared `delayMs` time.
+   *
+   * This is a separate flag rather than a `DelayPresetId` because old saved
+   * projects carry a preset id from a build that did not have this mode; a
+   * missing flag reads as "off", so they keep their exact sound.
+   */
+  pingPong?: boolean;
   leftDelayMs: number;
   rightDelayMs: number;
   /** Feedback percentage (0..85, internally limited to prevent buildup/clipping). */
