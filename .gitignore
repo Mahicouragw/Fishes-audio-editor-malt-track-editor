@@ -22,3 +22,6 @@ android/app/build/
 
 # Scratch downloads from connected apps (not app assets)
 google_drive/
+
+# TypeScript incremental build output
+*.tsbuildinfo
