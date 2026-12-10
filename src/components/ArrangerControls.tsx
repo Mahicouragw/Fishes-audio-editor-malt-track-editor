@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { STYLES, SECTIONS, getCustomStyleOptions } from '../audio/arranger';
+import { STYLES, SECTIONS, STYLE_GROUPS, getCustomStyleOptions } from '../audio/arranger';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 import { SONGS, type SongId } from '../audio/songs';
 
@@ -63,9 +63,29 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
         <label className="field">
           <span>Style</span>
           <select aria-label="Accompaniment style" value={style} onChange={e => onStyleChange(e.target.value)}>
-            <optgroup label="Built-in styles">
-              {STYLES.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm {s.timeSig})</option>)}
-            </optgroup>
+            {STYLE_GROUPS.map((group) => {
+              const styles = group.ids
+                .map((id) => STYLES.find((s) => s.id === id))
+                .filter((s): s is (typeof STYLES)[number] => Boolean(s));
+              if (styles.length === 0) return null;
+              return (
+                <optgroup key={group.label} label={group.label}>
+                  {styles.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm {s.timeSig})</option>)}
+                </optgroup>
+              );
+            })}
+            {(() => {
+              // Anything not listed in a group still has to be reachable, or
+              // adding a style in future would silently disappear from the UI.
+              const grouped = new Set(STYLE_GROUPS.flatMap((g) => g.ids));
+              const rest = STYLES.filter((s) => !grouped.has(s.id));
+              if (rest.length === 0) return null;
+              return (
+                <optgroup label="More styles">
+                  {rest.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm {s.timeSig})</option>)}
+                </optgroup>
+              );
+            })()}
             {customStyles.length > 0 && (
               <optgroup label="My styles">
                 {customStyles.map(s => <option key={s.id} value={s.id}>{s.name} — {s.description} ({s.tempo}bpm)</option>)}
