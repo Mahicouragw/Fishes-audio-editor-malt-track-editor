@@ -53,7 +53,13 @@ const manifest = {
   version_name: versionName,
   version_code: versionCode,
   title: 'Update to the latest version',
-  changelog: arg('--changelog') ?? 'Bug fixes, faster performance, and improvements.',
+  // The panel shows this text, so it is worth naming the actual change: a
+  // generic line gives the user no reason to expect the update to work now.
+  changelog: arg('--changelog') ?? [
+    '- In-app updates are now verified before Android is asked to install them',
+    '- The update file is kept until the install finishes, so a slow installer can be retried without downloading again',
+    '- A failed update now says which step failed instead of a generic message',
+  ].join('\n'),
   apk_url: apkUrl,
   force_update: args.includes('--force'),
   ...(sha256 ? { sha256 } : {}),
