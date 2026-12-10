@@ -251,7 +251,15 @@ export const DELAY_PRESETS: Record<Exclude<DelayPresetId, 'custom'>, {
   },
 };
 
-export type VocalEffectPresetId = 'vocal-presence' | 'warm-vocal' | 'hall-reverb' | 'plate-reverb';
+export type VocalEffectPresetId =
+  | 'vocal-presence'
+  | 'warm-vocal'
+  | 'hall-reverb'
+  | 'plate-reverb'
+  | 'cinematic-ambience'
+  | 'fog-mist'
+  | 'cathedral'
+  | 'dream-shimmer';
 
 export const VOCAL_EFFECT_PRESETS: Record<VocalEffectPresetId, {
   label: string;
@@ -292,6 +300,58 @@ export const VOCAL_EFFECT_PRESETS: Record<VocalEffectPresetId, {
     apply: (current) => ({
       ...cloneEffects(current),
       reverb: { enabled: true, style: 'plate', seconds: 1.6, preDelayMs: 12, damping: 25, wet: 28 },
+    }),
+  },
+
+  // --- Ambience ------------------------------------------------------------
+  // These four all drive the same engine (applyVocalReverb), so their names
+  // have to describe what that engine actually does: comb-filter reverb with
+  // room/hall/plate spacing, a pre-delay and a damping coefficient, optionally
+  // with the chorus and stereo widener in front. They shape SPACE. None of
+  // them is a granular or pitch-shifting atmosphere generator, and the preset
+  // descriptions say so where a user might otherwise expect one.
+  'cinematic-ambience': {
+    label: 'Cinematic Ambience',
+    description: 'Wide film-score hall: 4.5 s tail, 30 ms pre-delay, 70% wide, low damping for an open top',
+    apply: (current) => ({
+      ...cloneEffects(current),
+      reverb: { enabled: true, style: 'hall', seconds: 4.5, preDelayMs: 30, damping: 30, wet: 38 },
+      stereoWidener: { enabled: true, width: 170 },
+    }),
+  },
+  'fog-mist': {
+    // "Fog" means diffuse and dark: nothing arrives with an attack. That is a
+    // short pre-delay so the wet never separates from the dry, a long tail,
+    // and heavy damping so every reflection loses its highs. A wide spread
+    // pushes it out to the sides without making it bright.
+    label: 'Fog / Mist',
+    description: 'Dark, diffuse wash: 5 s tail, 8 ms pre-delay, 80% damping, wide — no sharp attack, used low',
+    apply: (current) => ({
+      ...cloneEffects(current),
+      reverb: { enabled: true, style: 'hall', seconds: 5, preDelayMs: 8, damping: 80, wet: 30 },
+      stereoWidener: { enabled: true, width: 150 },
+    }),
+  },
+  cathedral: {
+    label: 'Cathedral',
+    description: 'Longest, brightest tail: 6 s hall, 45 ms pre-delay, only 15% damping so the highs ring',
+    apply: (current) => ({
+      ...cloneEffects(current),
+      reverb: { enabled: true, style: 'hall', seconds: 6, preDelayMs: 45, damping: 15, wet: 42 },
+    }),
+  },
+  'dream-shimmer': {
+    // Named for how it is made, not for a pitch effect: a long bright plate
+    // with slow chorus and a wide spread. It shimmers because a modulated
+    // short-modulated plate tail beats against itself - it is NOT an octave-up
+    // shimmer, and the description says so rather than implying one.
+    label: 'Dream Shimmer',
+    description: 'Long bright plate with slow chorus and 190% width. Space and movement only — no octave-up shimmer',
+    apply: (current) => ({
+      ...cloneEffects(current),
+      reverb: { enabled: true, style: 'plate', seconds: 3.6, preDelayMs: 18, damping: 20, wet: 34 },
+      chorus: { enabled: true, rateHz: 0.35, depthMs: 4, wet: 26 },
+      stereoWidener: { enabled: true, width: 190 },
     }),
   },
 };
