@@ -6,29 +6,29 @@
  * APK is published so `apk_url` points at a real release asset; locally it
  * writes the same file without the URL override.
  *
+ * The changelog lines come from `app-version.properties` too, not from this
+ * file and not from the workflow. That duplication was the bug behind 1.5.4
+ * shipping the 1.5.3 update text: the workflow carried a hardcoded default that
+ * was only updated when someone remembered, so every release inherited it.
+ * Version notes now travel with the version number, in the file that already
+ * has to change for a release.
+ *
  * Usage:
  *   node scripts/write-version-manifest.mjs
  *   node scripts/write-version-manifest.mjs --apk-url https://... --sha256 abc --code 7
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseProps, buildChangelog } from './changelog.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const propsPath = join(root, 'app-version.properties');
 const outPath = join(root, 'public', 'version.json');
 
-const props = Object.fromEntries(
-  readFileSync(propsPath, 'utf8')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#') && line.includes('='))
-    .map((line) => {
-      const i = line.indexOf('=');
-      return [line.slice(0, i).trim(), line.slice(i + 1).trim()];
-    }),
-);
+const props = parseProps(readFileSync(propsPath, 'utf8'));
 
 const args = process.argv.slice(2);
 const arg = (name) => {
@@ -37,7 +37,24 @@ const arg = (name) => {
 };
 
 const versionName = arg('--name') ?? props.versionName;
-const versionCode = Number(arg('--code') ?? props.versionCode);
+
+// The published code is the commit count (the same number CI stamps into the
+// APK), so git is the source of truth locally too. Falls back to the
+// properties file when git is unavailable, e.g. an exported source zip.
+function commitCount() {
+  try {
+    return Number(
+      execFileSync('git', ['rev-list', '--count', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+    );
+  } catch {
+    return 0;
+  }
+}
+
+// Same rule as the Android workflow (`CODE=$(( FILE_CODE > COUNT ? FILE_CODE : COUNT ))`),
+// so the number in the changelog is always the number in the APK.
+const derivedCode = Math.max(Number(props.versionCode) || 0, commitCount());
+const versionCode = Number(arg('--code') ?? derivedCode);
 const apkPath = arg('--apk');
 
 let sha256 = arg('--sha256');
@@ -53,13 +70,10 @@ const manifest = {
   version_name: versionName,
   version_code: versionCode,
   title: 'Update to the latest version',
-  // The panel shows this text, so it is worth naming the actual change: a
-  // generic line gives the user no reason to expect the update to work now.
-  changelog: arg('--changelog') ?? [
-    '- In-app updates are now verified before Android is asked to install them',
-    '- The update file is kept until the install finishes, so a slow installer can be retried without downloading again',
-    '- A failed update now says which step failed instead of a generic message',
-  ].join('\n'),
+  // The panel shows this text verbatim, so it has to describe THIS version.
+  // It comes from app-version.properties, the file a release already has to
+  // edit; an explicit --changelog still wins so a manual dispatch can override.
+  changelog: arg('--changelog') ?? buildChangelog(props, versionCode),
   apk_url: apkUrl,
   force_update: args.includes('--force'),
   ...(sha256 ? { sha256 } : {}),

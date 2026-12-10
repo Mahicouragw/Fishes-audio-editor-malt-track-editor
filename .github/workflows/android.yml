@@ -381,22 +381,28 @@ jobs:
 
       - name: Regenerate version manifest with the real APK
         env:
-          # Written with printf so the newlines are real newlines in the JSON,
-          # not the two characters backslash-n (which is what a YAML/GitHub
-          # expression escape produced, and what users saw in the panel).
+          # Empty unless a manual dispatch supplied its own notes. When it is
+          # empty the script reads the notes from app-version.properties, so
+          # there is no second copy to forget to update: that duplication is
+          # why 1.5.4 shipped with 1.5.3's changelog.
+          #
+          # Passed through a file rather than inline so the newlines are real
+          # newlines in the JSON, not the two characters backslash-n (which is
+          # what a YAML expression escape produced, and what users saw).
           CHANGELOG: ${{ inputs.changelog }}
         run: |
-          if [ -z "${CHANGELOG:-}" ]; then
-            CHANGELOG=$(printf '%s\n%s\n%s' \
-              '- Check for updates now always finishes, even on a slow connection' \
-              '- The update panel can always be closed, so the editor is never blocked' \
-              '- Same signing key as before: updates install in place')
+          if [ -n "${CHANGELOG:-}" ]; then
+            printf '%s' "$CHANGELOG" > /tmp/changelog.txt
+            EXTRA=(--changelog "$(cat /tmp/changelog.txt)")
+          else
+            echo "No --changelog given; using app-version.properties."
+            EXTRA=()
           fi
           node scripts/write-version-manifest.mjs \
             --name "${{ steps.version.outputs.name }}" \
             --code "${{ steps.version.outputs.code }}" \
             --apk "${{ steps.apk.outputs.file }}" \
-            --changelog "$CHANGELOG"
+            "${EXTRA[@]}"
 
       - uses: actions/upload-artifact@v4
         with:
