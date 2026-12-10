@@ -2,7 +2,7 @@
   "version_name": "1.5.4",
   "version_code": 172,
   "title": "Update to the latest version",
-  "changelog": "- Check for updates now always finishes, even on a slow connection\n- The update panel can always be closed, so the editor is never blocked\n- Same signing key as before: updates install in place",
+  "changelog": "- Four new ambience effects for vocals: Cinematic Ambience, Fog / Mist, Cathedral and Dream Shimmer\n- Fog / Mist is dark and distant with no attack; Cathedral has the longest, brightest tail\n- These shape the space: reverb length, damping and stereo width. Dream Shimmer is a slow plate, not an octave-up pitch effect\n- Version code 172 (v1.5.4); same signing key, so it installs in place over your current app",
   "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.4/wishes-audio-editor-1.5.4.apk",
   "force_update": false,
   "sha256": "185bc4406f68f266f2a7ae8085312c2797f5888886d53f3ed6f1290195ce3566"
