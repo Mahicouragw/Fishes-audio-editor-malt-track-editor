@@ -1,7 +1,7 @@
 /**
  * Compact Professional Piano Keyboard (BandLab-inspired clean usability, zero BandLab assets).
  * - Realistic white & black keys with clear note names (C, D, E, F, G, A, B, C)
- * - Selectable Octaves 2–6 (e.g. Oct 3–5, Oct 2–6, or single/multi-octave zoom)
+ * - Selectable octave ranges from A0 up to C7, one shared rule with the studio
  * - Key & Scale visual guidance (root note badge + scale degree highlight)
  * - Full multi-touch polyphony & clean independent note release
  * - Sustain pedal & computer keyboard shortcuts
@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScaleContext } from '../audio/arranger';
+import { rangeLabel, resolveKeyboardRange } from '../audio/keyboardRange';
 import { buildScaleKeyLayout } from '../audio/scales';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -88,12 +89,10 @@ export function InstrumentKeyboard({
 
   const resolvedOctave = octave ?? startOctave ?? 3;
   const resolvedCount = octaveCount ?? octaves ?? 2;
-  const safeOctave = Math.max(2, Math.min(5, resolvedOctave));
-  // Up to five octaves on screen. The old cap of `6 - safeOctave` quietly
-  // turned "5 octaves" into four, which is exactly the span the user asked for.
-  const safeCount = Math.max(1, Math.min(7 - safeOctave, 5, resolvedCount));
-  const startMidi = (safeOctave + 1) * 12; // octave 2 -> C2 (36), octave 3 -> C3 (48)
-  const endMidi = Math.min(96, startMidi + safeCount * 12); // inclusive top C (e.g. C6 = 84)
+  // One shared rule with InstrumentStudio, so the keyboard drawn and the range
+  // the toolbar reports can never disagree again.
+  const range = resolveKeyboardRange(resolvedOctave, resolvedCount);
+  const { startMidi, endMidi } = range;
 
   const active = activeNotes ?? internalActive;
 
@@ -307,7 +306,7 @@ export function InstrumentKeyboard({
       <div
         className="piano-scroll-frame"
         role="group"
-        aria-label={`Piano keyboard, Octaves ${safeOctave} to ${topOctave}`}
+        aria-label={`Piano keyboard, ${rangeLabel(range)}`}
       >
         {highlightScale ? (
           /* Scale-only keyboard: one key per scale note, in order. Every key is

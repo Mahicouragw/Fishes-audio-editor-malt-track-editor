@@ -3,7 +3,7 @@
  * - Left Hand (below split point): Plays real polyphonic piano/instrument notes (individual bass notes & chords)
  *   WITH smooth independent note release AND simultaneously detects chords (key/scale-aware) for accompaniment!
  * - Right Hand (split point & above): Plays real polyphonic melody notes.
- * - Supports selectable Octaves 2–6, Key/Scale guidance, realistic white & black keys,
+ * - Supports selectable ranges from A0 to C7, Key/Scale guidance, realistic white & black keys,
  *   multi-touch pointer handling for Android tablets & mobile Chrome, and full TalkBack labels.
  *
  * With a scale selected the keyboard shows ONLY that scale: the foreign keys are
@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { detectChord, type DetectedChord, type ScaleContext } from '../audio/arranger';
+import { resolveKeyboardRange } from '../audio/keyboardRange';
 import { buildScaleKeyLayout } from '../audio/scales';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -19,7 +20,7 @@ const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 
 export interface ArrangerKeyboardProps {
   splitPoint: number; // MIDI note (default 60 = C4)
   startOctave?: number; // Default 2 (C2)
-  octaveCount?: number; // Default 4 (C2..B5) or up to 5 (C2..C6)
+  octaveCount?: number; // Default 4 (C2..B5); the shared range rule caps the span
   singleFingerMode: boolean;
   scaleContext?: ScaleContext;
   onLeftChord: (chord: DetectedChord | null, heldNotes: number[]) => void;
@@ -50,10 +51,11 @@ export function ArrangerKeyboard({
   const leftHeldRef = useRef<Set<number>>(new Set());
   const rightHeldRef = useRef<Set<number>>(new Set());
 
-  const safeStartOct = Math.max(2, Math.min(5, startOctave));
-  const safeOctCount = Math.max(1, Math.min(7 - safeStartOct, 5, octaveCount));
-  const minMidi = (safeStartOct + 1) * 12; // e.g., octave 2 -> C2 (36)
-  const maxMidi = Math.min(96, minMidi + safeOctCount * 12); // inclusive top C (e.g. C6 = 84 or up to C7)
+  // Same shared rule as the studio keyboard. The old clamp here required
+  // `7 - start` octaves of headroom, so C2 + 5 octaves silently became 4.
+  const range = resolveKeyboardRange(startOctave, octaveCount);
+  const minMidi = range.startMidi;
+  const maxMidi = range.endMidi;
 
   const handleLeftDown = useCallback((midi: number) => {
     if (disabled || leftHeldRef.current.has(midi)) return;
