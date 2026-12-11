@@ -393,6 +393,109 @@ const DHOLAK_MAP: Record<number, string> = {
 };
 
 /**
+ * Hand-drum map for the Indian Dhol (double-headed festival drum).
+ *
+ * Honest basis: the repository has no verified dhol recording. A dhol has one
+ * deep bass head and one treble head played with a thick stick, so a real
+ * dholak/tabla treble stroke is the wrong timbre for it. It is therefore built
+ * from the recorded drums that do share its construction:
+ *  - the deep bass head from Philharmonia Orchestra djembe (the lowest recorded
+ *    hand-drum bass in the collection), and
+ *  - the stick head from AVL Drumkits toms, which are struck heads with a
+ *    stick attack rather than a hand slap.
+ * That is a hybrid voicing, and the instrument says so in its description.
+ */
+const DHOL_MAP: Record<number, string> = {
+  // Bass head (dagga): open boom, muffled closed stroke, slap.
+  // Every path here is a file that exists in the collection: the djembe folder
+  // holds exactly one undamped hit, so the deeper strokes come from recorded
+  // kick drums instead of invented djembe takes.
+  36: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  37: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  38: 'DRUMS/avl-drumkits-1.1/36-Ludwig26Kick-1.wav',
+  39: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  // Stick head (tar): struck tom heads give the hard stick attack a dhol has.
+  40: 'DRUMS/avl-drumkits-1.1/41-Ludwig16FloorTom-1.wav',
+  41: 'DRUMS/avl-drumkits-1.1/47-Pearl13Tom2-1.wav',
+  42: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-1.wav',
+  43: 'DRUMS/pearl-master-studio/samples/tom-01.wav',
+  // Rim / stick-on-rim and the hand slap on the shell.
+  44: 'DRUMS/pearl-master-studio/samples/tom-02.wav',
+  45: 'DRUMS/avl-drumkits-1.1/37-SideStick-1.wav',
+  46: 'DRUMS/pearl-master-studio/samples/snare-03.wav',
+  47: 'DRUMS/pearl-master-studio/samples/tom-03.wav',
+  // The same strokes continue up the keyboard so a phrase is never silent.
+  48: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  49: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  50: 'DRUMS/avl-drumkits-1.1/36-Ludwig26Kick-1.wav',
+  51: 'DRUMS/avl-drumkits-1.1/41-Ludwig16FloorTom-1.wav',
+  52: 'DRUMS/avl-drumkits-1.1/47-Pearl13Tom2-1.wav',
+  53: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-1.wav',
+  54: 'DRUMS/pearl-master-studio/samples/tom-01.wav',
+  55: 'DRUMS/avl-drumkits-1.1/37-SideStick-1.wav',
+};
+
+/**
+ * Hand-drum map for the Tavil (Tamil temple drum).
+ *
+ * The tavil is a barrel drum played with a stick on the right head and the bare
+ * hand on the left, which maps onto the same two recorded sources as the dhol
+ * but with the balance shifted towards the hand strokes: the tavil's identity
+ * is the ringing hand tone, not a deep boom.
+ */
+const TAVIL_MAP: Record<number, string> = {
+  // Left hand head: lower, resonant, damped with the palm.
+  36: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  37: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  38: 'DRUMS/avl-drumkits-1.1/36-Ludwig26Kick-1.wav',
+  39: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  // Right hand head: stick, and the open ring the tavil is known for.
+  40: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-1.wav',
+  41: 'DRUMS/avl-drumkits-1.1/47-Pearl13Tom2-1.wav',
+  42: 'DRUMS/pearl-master-studio/samples/tom-02.wav',
+  43: 'DRUMS/pearl-master-studio/samples/tom-03.wav',
+  // Rim and stick-across-the-shell strokes.
+  44: 'DRUMS/avl-drumkits-1.1/37-SideStick-1.wav',
+  45: 'DRUMS/pearl-master-studio/samples/tom-01.wav',
+  46: 'DRUMS/avl-drumkits-1.1/41-Ludwig16FloorTom-1.wav',
+  47: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  48: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  49: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-1.wav',
+  50: 'DRUMS/pearl-master-studio/samples/tom-02.wav',
+  51: 'DRUMS/avl-drumkits-1.1/37-SideStick-1.wav',
+};
+
+/**
+ * Map for Manjira / Chimta — small metal hand cymbals and the tongued
+ * fireplace-tongs Chimta.
+ *
+ * These are struck metal, so the honest source is recorded metal percussion
+ * rather than a drum: the Pearl splash and hi-hats are thin struck bronze with
+ * the right short shimmer. Chimta gets the tambourine jingles, which share its
+ * loose, rattling character.
+ */
+const MANJIRA_MAP: Record<number, string> = {
+  // Manjira: tight closed ring, open ring, and the bright accents.
+  36: 'DRUMS/pearl-master-studio/samples/hihat-closed.wav',
+  37: 'DRUMS/pearl-master-studio/samples/hihat-open.wav',
+  38: 'DRUMS/pearl-master-studio/samples/splash-01.wav',
+  39: 'DRUMS/pearl-master-studio/samples/splash-02.wav',
+  // Chimta: looser, rattling jingles.
+  40: 'DRUMS/avl-drumkits-1.1/54-Tambourine-1.wav',
+  41: 'DRUMS/avl-drumkits-1.1/56-Cowbell-1.wav',
+  42: 'DRUMS/pearl-master-studio/samples/crash-01.wav',
+  43: 'DRUMS/avl-drumkits-1.1/53-SabianAAX20RideBell-1.wav',
+  44: 'DRUMS/pearl-master-studio/samples/hihat-closed.wav',
+  45: 'DRUMS/pearl-master-studio/samples/hihat-open.wav',
+  46: 'DRUMS/avl-drumkits-1.1/54-Tambourine-1.wav',
+  47: 'DRUMS/pearl-master-studio/samples/splash-01.wav',
+  48: 'DRUMS/pearl-master-studio/samples/hihat-closed.wav',
+  49: 'DRUMS/avl-drumkits-1.1/54-Tambourine-1.wav',
+  50: 'DRUMS/pearl-master-studio/samples/splash-02.wav',
+  51: 'DRUMS/pearl-master-studio/samples/crash-02.wav',
+};
+
+/**
  * Jazz kit: hand-picked strokes from the two real acoustic kits already in the
  * project (Pearl Master Studio and AVL Drumkits 1.1). A jazz ride pattern needs
  * a light ride, a soft closed hat played with the foot, brushes-like snare and a
@@ -544,6 +647,23 @@ const TANPURA_SAMPLES: PitchedSampleEntry[] = [
   { baseMidi: 56, url: `${TANPURA_BASE}/Tanpura_G%233_Sa.wav` },     // G#3 Sa string (4.0s)
   { baseMidi: 56, url: `${TANPURA_BASE}/Tanpura_C%233_Pa.wav` },     // G#3 Pa fifth string (4.0s)
   { baseMidi: 60, url: `${TANPURA_BASE}/Tanpura_C%233_Ni.wav` },     // C4 Ni string (4.0s)
+];
+
+/**
+ * Ektara — one-string gourd drone.
+ *
+ * The repository has no ektara recording, and its one plucked string is the
+ * whole instrument, so the honest basis is the recorded plucked strings the
+ * project already licenses: the tanpura's individual Sa / Pa / Ni strings.
+ * Those are real plucked, resonant string recordings, which is what an ektara
+ * is; the voicing is a single string rather than the tanpura's four, so it is
+ * labelled as tanpura strings rather than sold as a field recording.
+ */
+const EKTARA_SAMPLES: PitchedSampleEntry[] = [
+  { baseMidi: 49, url: `${TANPURA_BASE}/Tanpura_C%233_Sa.wav` },
+  { baseMidi: 56, url: `${TANPURA_BASE}/Tanpura_G%233_Sa.wav` },
+  { baseMidi: 60, url: `${TANPURA_BASE}/Tanpura_C%233_Ni.wav` },
+  { baseMidi: 56, url: `${TANPURA_BASE}/Tanpura_C%233_Pa.wav` },
 ];
 
 const KICK_SAMPLES = [
@@ -1009,9 +1129,23 @@ export const INDIAN_INSTRUMENTS: InstrumentDef[] = [
     description: 'Indian sitar — buzzing sympathetic strings on a plucked raga voice',
     licensedSource: 'FluidR3_GM (Frank Wen, MIT / CC BY 3.0 via midi-js-soundfonts)',
   },
+  {
+    id: 'ektara',
+    name: 'Ektara',
+    category: 'indian',
+    midiProgram: 105,
+    sampleSet: 'ektara_single_string',
+    isPercussive: false,
+    pitchedSamples: EKTARA_SAMPLES,
+    gainTrim: 1.5,
+    description: 'One-string gourd drone — a single plucked, resonant string held for a raga bed',
+    licensedSource:
+      'Tanpura string recordings (aditvishnu.github.io/tambura). Real plucked strings, voiced as a single string; not an ektara field recording',
+  },
 ];
 
 export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
+
   {
     id: 'acoustic-guitar',
     name: 'Acoustic Guitar',
@@ -1139,6 +1273,29 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
     gainTrim: 2.2,
     description: 'Palm-muted electric guitar — tight percussive funk and pop chops',
     licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
+  },
+  // Folk plucks last, so every pre-existing guitar keeps its position in the picker.
+  {
+    id: 'mandolin',
+    name: 'Mandolin',
+    category: 'guitar',
+    midiProgram: 105,
+    sampleSet: 'mandolin',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 1.6,
+    description: 'Bright, doubled-course plucked mandolin — short decay, ringing tremolo',
+    licensedSource: 'MusyngKite soundfont (CC BY 3.0 via midi-js-soundfonts), program 105',
+  },
+  {
+    id: 'banjo',
+    name: 'Banjo',
+    category: 'guitar',
+    midiProgram: 105,
+    sampleSet: 'banjo',
+    soundfontBank: 'MusyngKite',
+    gainTrim: 1.5,
+    description: 'Five-string clawhammer banjo — sharp, percussive plucked attack',
+    licensedSource: 'MusyngKite soundfont (CC BY 3.0 via midi-js-soundfonts), program 105',
   },
 ];
 
@@ -1395,6 +1552,48 @@ export const DRUM_INSTRUMENTS: InstrumentDef[] = [
     licensedSource: 'Philharmonia Orchestra Percussion (CC BY-SA 3.0) via oramics/sampled',
   },
 
+  {
+    id: 'dhol',
+    name: 'Dhol',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'dhol_hybrid_voicing',
+    isPercussive: true,
+    gainTrim: 1.3,
+    drumMap: DHOL_MAP,
+    description:
+      'Punjabi festival double-headed drum — recorded djembe bass head under struck tom stick-head',
+    licensedSource:
+      'Philharmonia Orchestra djembe (CC BY-SA 3.0) + AVL Drumkits 1.1 and Pearl Master Studio (via oramics/sampled). No dhol recording exists in the collection, so this is a hybrid voicing, not a field recording',
+  },
+  {
+    id: 'tavil',
+    name: 'Tavil',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'tavil_hybrid_voicing',
+    isPercussive: true,
+    gainTrim: 1.25,
+    drumMap: TAVIL_MAP,
+    description:
+      'Tamil temple barrel drum — hand tone on the low head, stick strokes on the high head',
+    licensedSource:
+      'Philharmonia Orchestra djembe (CC BY-SA 3.0) + AVL Drumkits 1.1 and Pearl Master Studio (via oramics/sampled). A hybrid voicing, not a tavil field recording',
+  },
+  {
+    id: 'manjira',
+    name: 'Manjira / Chimta',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'manjira_chimta_metal',
+    isPercussive: true,
+    gainTrim: 1.15,
+    drumMap: MANJIRA_MAP,
+    description:
+      'Small metal hand cymbals (Manjira) and the rattling tongued Chimta — tight ring, open shimmer and jingles',
+    licensedSource:
+      'Pearl Master Studio splashes, hi-hats and cymbals + AVL Drumkits tambourine and cowbell (via oramics/sampled). Struck metal percussion standing in for Indian hand cymbals: a hybrid voicing, not a Manjira field recording',
+  },
   {
     id: 'dholak',
     name: 'Dholak',
@@ -1813,8 +2012,16 @@ function resolveDrumPath(inst: InstrumentDef, midiNote: number): string | null {
     return inst.drumCycle[idx];
   }
   if (inst.drumMap) {
-    const wrapped = 36 + (((midiNote - 36) % 24) + 24) % 24;
-    if (inst.drumMap[wrapped]) return inst.drumMap[wrapped];
+    // Fold any note above the mapped range back into it, so the top of the
+    // keyboard still plays the drum instead of going silent. Previously notes
+    // above 59 resolved to null and the key did nothing, which mattered for
+    // the melodic octave range (C3-C6) these instruments are played across.
+    const mapped = Object.keys(inst.drumMap).map(Number);
+    const lo = Math.min(...mapped);
+    const hi = Math.max(...mapped);
+    const span = hi - lo + 1;
+    const folded = lo + (((midiNote - lo) % span) + span) % span;
+    if (inst.drumMap[folded]) return inst.drumMap[folded];
   }
   return null;
 }

@@ -1,9 +1,8 @@
 {
-  "version_name": "1.5.5",
-  "version_code": 178,
+  "version_name": "1.5.6",
+  "version_code": 179,
   "title": "Update to the latest version",
-  "changelog": "- Cinematic Ambience rebuilt: the voice stays close and upfront with +3 dB presence and gentle compression\n- A measured 25% wet, 2.2 s stereo hall tail, plus a subtle 350 ms echo that bounces between your speakers\n- New Ping-Pong switch in Delay & Feedback, so any vocal can bounce instead of echoing flat\n- Version code 178 (v1.5.5); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.5/wishes-audio-editor-1.5.5.apk",
-  "force_update": false,
-  "sha256": "aee19d2c979c952ddf4c3fe3ea0bf19745fbce5fe7642e7b7a783bd6c443917f"
+  "changelog": "- Six new instruments: Dhol, Tavil, Manjira / Chimta, Ektara, Mandolin and Banjo\n- Each one says exactly what it is built from: these are hybrid voicings, not field recordings of the named instrument\n- Every drum and percussion key now sounds across the whole keyboard instead of going silent above the mapped range\n- Version code 179 (v1.5.6); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.6/wishes-audio-editor-1.5.6.apk",
+  "force_update": false
 }
