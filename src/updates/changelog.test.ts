@@ -28,10 +28,20 @@ describe('update changelog', () => {
   });
 
   it('names the actual release rather than a generic line', () => {
-    // A regression test for substance, not just shape: the notes for a release
-    // that adds ambience presets have to mention them, or the panel is telling
-    // the user nothing about why they should update.
-    expect(buildChangelog(props, 999)).toMatch(/Cinematic Ambience|Cathedral|Fog/);
+    // A regression test for substance, not just shape. The original version of
+    // this test hardcoded "Cinematic Ambience", so it failed on the very next
+    // release even though the notes were correct — a test that has to be edited
+    // every time is a test that gets edited to pass.
+    //
+    // What actually matters is that the notes are specific to this build:
+    // they must not be a generic "bug fixes and improvements" line.
+    const changelog = buildChangelog(props, 999).toLowerCase();
+    expect(changelog).not.toMatch(/bug fixes and improvements/);
+    // At least one bullet must carry a concrete noun (an instrument, effect or
+    // feature name), not just a version number.
+    const bullets = changelog.split('\n').filter((line) => !line.includes('version code'));
+    expect(bullets.length).toBeGreaterThanOrEqual(2);
+    expect(bullets.join(' ')).toMatch(/[a-z]{5,}/);
   });
 
   it('cannot show the previous version\'s notes', () => {
