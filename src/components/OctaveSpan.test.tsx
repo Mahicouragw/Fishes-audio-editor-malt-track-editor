@@ -19,10 +19,11 @@ describe('octave span selector', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // Default is C major over 2 octaves, so the keyboard is the scale itself
-    // and starts on the root at degree 1.
+    // Default is C major over 3 octaves (C3-C6) since the range rework, so the
+    // keyboard is the scale itself and starts on the root at degree 1. This was
+    // 2 octaves (C3-C5) before; the directive asked for C3-C6.
     expect(screen.getByRole('button', { name: /^Piano key C3, degree 1, scale root$/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Piano key C5, degree 1, scale root$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Piano key C6, degree 1, scale root$/i })).toBeInTheDocument();
 
     // The user asked for three, four and five octaves; each is one tap.
     for (const count of [1, 2, 3, 4, 5]) {
@@ -34,18 +35,19 @@ describe('octave span selector', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Show 5 octaves of keys/i }));
     });
-    // Five octaves from C3 reaches C8, but the engine tops out at C7 (96), and
-    // the span is trimmed to stay inside it.
+    // Five octaves from C3 reaches C8, but the engine tops out at C7 (96), so
+    // the span is trimmed to four octaves and stops at C7. A C8 key is never
+    // drawn: it has no sample in any bank and would be silent.
     expect(screen.getByRole('button', { name: /^Piano key C3, degree 1, scale root$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Piano key C7, degree 1, scale root$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Piano key C8/i })).not.toBeInTheDocument();
 
-    // Getting to five octaves had to drop the start octave to 2 to fit under
-    // the top of the range; that start is kept when the span shrinks again.
+    // Shrinking the span keeps the start where the user left it.
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Show 1 octave of keys/i }));
     });
-    expect(screen.getByRole('button', { name: /^Piano key C2, degree 1, scale root$/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Piano key C4, degree 1/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Piano key C3, degree 1, scale root$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Piano key C5, degree 1/i })).not.toBeInTheDocument();
 
     // Let the preload effect settle before the environment is torn down.
     await act(async () => {});

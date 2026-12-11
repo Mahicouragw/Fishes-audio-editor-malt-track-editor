@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
 import {
+  KEYBOARD_CEILING_MIDI,
+  KEYBOARD_FLOOR_MIDI,
+  MAX_START_OCTAVE,
+  MIN_START_OCTAVE,
+  rangeLabel,
+  resolveKeyboardRange,
+} from '../audio/keyboardRange';
+import {
   INSTRUMENT_CATEGORIES,
   INSTRUMENT_STYLE_PRESETS,
   getInstrument,
@@ -61,10 +69,14 @@ interface OctaveRangePreset {
 }
 
 const OCTAVE_RANGE_PRESETS: OctaveRangePreset[] = [
+  // Low ranges first, because the point of extending downward is the bass
+  // register. The pinned mid presets stay exactly as they were.
+  { id: '1-4', label: '1–4', startOctave: 1, octaveCount: 3 },
   { id: '2-4', label: '2–4', startOctave: 2, octaveCount: 2 },
   { id: '3-5', label: '3–5', startOctave: 3, octaveCount: 2 },
   { id: '4-6', label: '4–6', startOctave: 4, octaveCount: 2 },
   { id: '2-6', label: '2–6', startOctave: 2, octaveCount: 4 },
+  { id: '1-6', label: '1–6', startOctave: 1, octaveCount: 5 },
 ];
 
 /**
@@ -100,8 +112,10 @@ export function InstrumentStudio({
   const [musicalScale, setMusicalScale] = useState<KeyboardScaleId>('major');
 
   // Piano keyboard range (Octaves 2–6) & play controls
+  // C3-C6 by default: three octaves, which is what the user directive asked
+  // for. The old default was two octaves (C3-C5).
   const [startOctave, setStartOctave] = useState<number>(3);
-  const [octaveCount, setOctaveCount] = useState<number>(2);
+  const [octaveCount, setOctaveCount] = useState<number>(3);
   const [sustain, setSustain] = useState(false);
   const [instVolume, setInstVolume] = useState(0.85);
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
@@ -229,8 +243,7 @@ export function InstrumentStudio({
   // Preload visible keyboard octave samples cleanly when instrument or octave changes
   useEffect(() => {
     let cancelled = false;
-    const minMidi = (startOctave + 1) * 12;
-    const maxMidi = Math.min(96, minMidi + octaveCount * 12);
+    const { startMidi: minMidi, endMidi: maxMidi } = resolveKeyboardRange(startOctave, octaveCount);
     const toPreload: number[] = [];
     for (let m = minMidi; m <= maxMidi; m += 2) toPreload.push(m);
     setLoadingSamples(true);
@@ -431,8 +444,9 @@ export function InstrumentStudio({
 
   const handleOctaveShift = useCallback((delta: number) => {
     setStartOctave((prev) => {
-      const maxStart = Math.max(2, 6 - octaveCount);
-      return Math.max(2, Math.min(maxStart, prev + delta));
+      // Down to octave 0 (A0 is the sampled floor), up so the top stays at C7.
+      const maxStart = Math.max(MIN_START_OCTAVE, MAX_START_OCTAVE - octaveCount + 1);
+      return Math.max(MIN_START_OCTAVE, Math.min(maxStart, prev + delta));
     });
   }, [octaveCount]);
 
@@ -441,7 +455,9 @@ export function InstrumentStudio({
     setOctaveCount(count);
     // Never run past the top of the sample range: 6 octaves of keys max, and
     // never fewer than one, so the keyboard cannot be left empty.
-    setStartOctave((prev) => Math.max(2, Math.min(6 - count, prev)));
+    setStartOctave((prev) =>
+      Math.max(MIN_START_OCTAVE, Math.min(MAX_START_OCTAVE - count + 1, prev)),
+    );
     store.announce(`Keyboard now spans ${count} ${count === 1 ? 'octave' : 'octaves'}`);
   }, [store]);
 
@@ -696,7 +712,8 @@ export function InstrumentStudio({
     if (!active || active === document.body) startRecordingRef.current?.focus({ preventScroll: true });
   }, [isRecording, isSaving]);
 
-  const topVisibleOctave = startOctave + octaveCount;
+  const visibleRange = resolveKeyboardRange(startOctave, octaveCount);
+  const topVisibleOctave = startOctave + visibleRange.octaves;
 
   return (
     <div className="instrument-studio" aria-label="Instrument Studio">
@@ -956,19 +973,23 @@ export function InstrumentStudio({
             type="button"
             className="compact-chip"
             aria-label="Octave down"
-            disabled={startOctave <= 2}
+            disabled={visibleRange.startMidi <= KEYBOARD_FLOOR_MIDI}
             onClick={() => handleOctaveShift(-1)}
           >
             Oct −
           </button>
           <span className="octave-readout" aria-live="off">
             Oct {startOctave}–{topVisibleOctave}
+            <span className="row-caption" style={{ marginLeft: 6 }}>
+              {rangeLabel(visibleRange)}
+              {visibleRange.clampedAtCeiling ? ' · stopped at C7 (no C8 samples)' : ''}
+            </span>
           </span>
           <button
             type="button"
             className="compact-chip"
             aria-label="Octave up"
-            disabled={topVisibleOctave >= 6}
+            disabled={visibleRange.endMidi >= KEYBOARD_CEILING_MIDI}
             onClick={() => handleOctaveShift(1)}
           >
             Oct +
