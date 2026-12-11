@@ -1,8 +1,9 @@
 {
   "version_name": "1.5.6",
-  "version_code": 179,
+  "version_code": 182,
   "title": "Update to the latest version",
-  "changelog": "- Six new instruments: Dhol, Tavil, Manjira / Chimta, Ektara, Mandolin and Banjo\n- Each one says exactly what it is built from: these are hybrid voicings, not field recordings of the named instrument\n- Every drum and percussion key now sounds across the whole keyboard instead of going silent above the mapped range\n- Version code 179 (v1.5.6); same signing key, so it installs in place over your current app",
+  "changelog": "- Six new instruments: Dhol, Tavil, Manjira / Chimta, Ektara, Mandolin and Banjo\n- Each one says exactly what it is built from: these are hybrid voicings, not field recordings of the named instrument\n- Every drum and percussion key now sounds across the whole keyboard instead of going silent above the mapped range\n- Version code 182 (v1.5.6); same signing key, so it installs in place over your current app",
   "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.6/wishes-audio-editor-1.5.6.apk",
-  "force_update": false
+  "force_update": false,
+  "sha256": "c49308a6c86fceea8813eee1d343f5145946a9e3d085ec25366116471a64fef1"
 }
