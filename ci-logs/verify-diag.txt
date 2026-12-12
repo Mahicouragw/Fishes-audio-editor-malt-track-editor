@@ -1,0 +1,15 @@
+=== provider entries in the shipped manifest
+          E: provider (line=114)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.wishes.audioeditor.updates.UpdateFileProvider" (Raw: "com.wishes.audioeditor.updates.UpdateFileProvider")
+          E: provider (line=124)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="androidx.core.content.FileProvider" (Raw: "androidx.core.content.FileProvider")
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.support.FILE_PROVIDER_PATHS" (Raw: "android.support.FILE_PROVIDER_PATHS")
+          E: provider (line=146)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="androidx.startup.InitializationProvider" (Raw: "androidx.startup.InitializationProvider")
+=== permissions
+android.permission.INTERNET
+android.permission.ACCESS_NETWORK_STATE
+android.permission.REQUEST_INSTALL_PACKAGES
+android.permission.RECORD_AUDIO
+android.permission.MODIFY_AUDIO_SETTINGS
+com.wishes.audioeditor.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
