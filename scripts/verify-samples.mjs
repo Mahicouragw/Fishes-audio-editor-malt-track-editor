@@ -45,8 +45,16 @@ for (const bank of banks) {
 }
 
 const usedSets = new Map();
-for (const m of src.matchAll(/sampleSet:\s*'([^']+)',\s*\n\s*soundfontBank:\s*'([^']+)'/g)) {
-  usedSets.set(`${m[2]}/${m[1]}`, { set: m[1], bank: m[2] });
+// Match the set and bank in EITHER order and on the same line or different
+// lines. An earlier version required a newline between them and silently
+// skipped single-line entries - it reported "all verified" while a bad set name
+// sat in the file.
+const entryRe = /id:\s*'([^']+)'[\s\S]{0,400}?\}/g;
+for (const block of src.matchAll(entryRe)) {
+  const body = block[0];
+  const set = body.match(/sampleSet:\s*'([^']+)'/);
+  const bank = body.match(/soundfontBank:\s*'([^']+)'/);
+  if (set && bank) usedSets.set(`${bank[1]}/${set[1]}`, { set: set[1], bank: bank[1] });
 }
 for (const { set, bank } of usedSets.values()) {
   if (!bankSets[bank]?.has(set)) {
@@ -55,6 +63,10 @@ for (const { set, bank } of usedSets.values()) {
   }
 }
 console.log(`soundfont sets used: ${usedSets.size}, missing: ${failures}`);
+if (usedSets.size < 40) {
+  console.error(`Only ${usedSets.size} soundfont instruments found - the parser is broken, not the data.`);
+  process.exit(2);
+}
 
 // Regenerate the offline guard used by the tests.
 let out = `/**
