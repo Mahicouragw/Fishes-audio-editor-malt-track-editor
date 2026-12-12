@@ -58,6 +58,7 @@ import type { MusicalKey } from '../types';
 import { formatTime } from '../types';
 import { InstrumentKeyboard } from './InstrumentKeyboard';
 import { ArrangerKeyboard } from './ArrangerKeyboard';
+import { DrumPads } from './DrumPads';
 import { ArrangerControls } from './ArrangerControls';
 import './InstrumentStudio.css';
 
@@ -102,6 +103,13 @@ export function InstrumentStudio({
   // Instrument selection & collapsible panels
   const [selectedCategory, setSelectedCategory] = useState<InstrumentCategory>('keyboard');
   const [selectedInstId, setSelectedInstId] = useState<string>('grand-piano');
+  // Drum pads are a separate performance surface, not a second keyboard: they
+  // stay collapsed until asked for so the main stage keeps its full height.
+  const [showDrumPads, setShowDrumPads] = useState(false);
+  // Swing is a performance feel, not a style property: the same style can be
+  // played straight or shuffled, so it lives with the transport controls.
+  const [swing, setSwing] = useState(0);
+  const [drumKitId, setDrumKitId] = useState('acoustic-kit');
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [showInstrumentPicker, setShowInstrumentPicker] = useState(true);
   const [showKeyScalePanel, setShowKeyScalePanel] = useState(false);
@@ -1188,6 +1196,12 @@ export function InstrumentStudio({
               accompanimentEngine.setSection(sec);
             }}
             onTempo={(bpm) => setTempo(bpm)}
+            swing={swing}
+            onSwing={(value) => {
+              setSwing(value);
+              accompanimentEngine.setSwing(value);
+              store.announce(value === 0 ? 'Swing off, straight time' : `Swing ${Math.round(value * 100)} percent`);
+            }}
             onTimeSig={(sig) => setTimeSig(sig)}
             onTranspose={(semi) => setTranspose(semi)}
             onMasterVolume={(v) => setInstVolume(v)}
@@ -1213,6 +1227,26 @@ export function InstrumentStudio({
             if (meta) setTempo(meta.tempo);
             setShowStyleEditor(false);
           }}
+        />
+      )}
+
+      <div className="control-row">
+        <button
+          type="button"
+          className="btn"
+          aria-expanded={showDrumPads}
+          aria-label={showDrumPads ? 'Hide drum pads' : 'Show drum pads'}
+          onClick={() => setShowDrumPads((v) => !v)}
+        >
+          {showDrumPads ? 'Hide drum pads' : 'Drum pads'}
+        </button>
+      </div>
+
+      {showDrumPads && (
+        <DrumPads
+          kitId={drumKitId}
+          onKitChange={setDrumKitId}
+          announce={(message) => store.announce(message)}
         />
       )}
 

@@ -37,9 +37,12 @@ interface Props {
   onMetronome: (on: boolean) => void;
   onPartVolume: (part: keyof PartVolumes, v: number) => void;
   onTapTempo?: () => void;
+  /** 0 = straight time, 1 = full shuffle. */
+  swing?: number;
+  onSwing?: (value: number) => void;
 }
 
-export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, voiceIntro = false, onVoiceIntroChange, onStyleChange, onEditStyles, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo }: Props) {
+export function ArrangerControls({ style, section, tempo, timeSig, transpose, masterVolume, accompVolume, splitPoint, singleFingerMode, metronome, partVolumes, currentChordName, song = null, onSongChange, voiceIntro = false, onVoiceIntroChange, onStyleChange, onEditStyles, onSection, onTempo, onTimeSig, onTranspose, onMasterVolume, onAccompVolume, onSplitPoint, onChordMode, onMetronome, onPartVolume, onTapTempo, swing = 0, onSwing }: Props) {
   const customStyles = getCustomStyleOptions();
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
@@ -163,6 +166,40 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
       </div>
 
       <div className="control-grid">
+        {onSwing && (
+          <label className="field">
+            <span>Swing: {Math.round(swing * 100)}%</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(swing * 100)}
+              /* Announced as a word, not just a number: "Straight", "Light",
+                 "Shuffle" mean more to a listener than "40 percent". */
+              aria-label={`Swing amount, ${Math.round(swing * 100)} percent`}
+              aria-valuetext={
+                swing === 0
+                  ? 'straight, no swing'
+                  : swing < 0.34
+                    ? `light swing, ${Math.round(swing * 100)} percent`
+                    : swing < 0.67
+                      ? `medium swing, ${Math.round(swing * 100)} percent`
+                      : `full shuffle, ${Math.round(swing * 100)} percent`
+              }
+              onChange={(e) => onSwing(Number(e.target.value) / 100)}
+            />
+            <button
+              type="button"
+              className="btn btn-xs"
+              aria-label="Swing off, back to straight time"
+              onClick={() => onSwing(0)}
+            >
+              Straight
+            </button>
+          </label>
+        )}
+
         <label className="field">
           <span>Tempo: {tempo} BPM {metronome && '♪'}</span>
           <input type="range" min={40} max={200} value={tempo} aria-label={`Tempo ${tempo} beats per minute`} onChange={e => onTempo(parseInt(e.target.value))} />

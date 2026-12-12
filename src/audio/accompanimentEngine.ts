@@ -142,6 +142,8 @@ function bassMidiForStep(chord: DetectedChord, bassIndex: number): number {
 
 export class AccompanimentEngine {
   private readonly engine: InstrumentEngine;
+  private swing = 0;
+
   private isPlaying = false;
   private currentChord: DetectedChord | null = null;
   private pendingChord: DetectedChord | null = null;
@@ -301,6 +303,41 @@ export class AccompanimentEngine {
 
   setTranspose(semi: number) {
     this.transpose = semi;
+  }
+
+  /**
+   * Swing amount, 0 (straight) to 1 (maximum shuffle).
+   *
+   * Swing delays every second sixteenth so pairs land long-short instead of
+   * evenly. It is applied to the START time of a step, not to the step's
+   * length, so the bar stays exactly the same length: a swing setting can
+   * never make the band drift, and switching it off leaves everything on the
+   * grid again.
+   *
+   * At 0.5 the off-beat lands two thirds of the way through the pair, which is
+   * where a real swing eighth sits. 1.0 pushes it to the last moment.
+   */
+  setSwing(amount: number) {
+    const clamped = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0;
+    this.swing = clamped;
+  }
+
+  getSwing(): number {
+    return this.swing;
+  }
+
+  /**
+   * Offset in seconds to add to a step's nominal start.
+   *
+   * Only the odd (off-beat) sixteenths move; even ones stay exactly on the
+   * grid, which is what keeps the downbeat and the backbeat where the drummer
+   * expects them.
+   */
+  private swingOffsetSec(step: number, stepSec: number): number {
+    if (this.swing <= 0 || step % 2 === 0) return 0;
+    // Half a sixteenth is the maximum a pair can rotate before the notes would
+    // swap order, so the delay is scaled inside that half.
+    return (stepSec / 2) * this.swing;
   }
 
   /** The instruments this style plays. */
@@ -878,12 +915,18 @@ export class AccompanimentEngine {
     const stepIndex = this.bar * 16 + this.step;
     const events = this.buildStepEvents(stepData, chord, 0, stepIndex);
     const stepSec = this.stepDurationSec();
-    const anchorSec = this.audioClockNow();
+    // Swing delays the off-beat sixteenths. The schedule anchor absorbs it, so
+    // the notes still fire with the same small human roll on top.
+    const anchorSec = this.audioClockNow() + this.swingOffsetSec(stepIndex, stepSec);
     for (const ev of events) {
       // `startTime` used to be discarded here, so every note of a chord fired
       // in the same tick and the roll was only audible in an export. Schedule
       // it instead, so what you hear is what you get.
-      const startAt = ev.startTime > 0 ? anchorSec + Math.min(ev.startTime, stepSec) : undefined;
+      //
+      // ALWAYS scheduled, even at offset 0: the previous `> 0` check meant a
+      // note sitting exactly on the beat ignored the anchor entirely, so it
+      // skipped the swing along with it.
+      const startAt = anchorSec + Math.min(ev.startTime, stepSec);
       this.engine
         .playNote(ev.midi, ev.velocity, ev.instrumentId, {
           channel: 'accompaniment',
@@ -966,7 +1009,8 @@ export class AccompanimentEngine {
     let activeSection: Section = sortedChords[0].section ?? this.section;
 
     for (let s = 0; s < totalSteps; s++) {
-      const t = s * stepSec;
+      // Same swing math as live playback: the export must be the performance.
+      const t = s * stepSec + this.swingOffsetSec(s, stepSec);
       if (t >= safeDuration) break;
 
       while (chordCursor < sortedChords.length && sortedChords[chordCursor].time <= t + 1e-6) {

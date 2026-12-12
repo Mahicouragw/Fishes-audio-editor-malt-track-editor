@@ -831,3 +831,74 @@
     min-height: 28px;
   }
 }
+
+/* ---------------------------------------------------------------
+   Drum pads
+   A grid of large, square-ish targets: a drum pad you cannot hit while
+   looking away is useless. Sized for a tablet, not a mouse.
+   --------------------------------------------------------------- */
+.drum-pads {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border, #333);
+  border-radius: 12px;
+  background: var(--panel, #16181d);
+}
+
+.drum-pad-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 10px;
+}
+
+.drum-pad-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.drum-pad {
+  position: relative;
+  min-height: 84px;
+  border-radius: 12px;
+  border: 1px solid var(--accent, #4a9eff);
+  background: linear-gradient(180deg, #23262e, #1a1d23);
+  color: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  /* Touch feel: no 300ms delay, no text selection drag on a repeated hit. */
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 60ms ease, background 60ms ease;
+}
+
+.drum-pad:active,
+.drum-pad:focus-visible {
+  background: linear-gradient(180deg, #2f3a4a, #232a35);
+  transform: scale(0.97);
+}
+
+/* A silent pad still has to be reachable and still has to say it is muted in
+   its name; it is dimmed, never removed, so the grid never reflows under a
+   blind player's finger. */
+.drum-pad.is-silent {
+  opacity: 0.45;
+  border-style: dashed;
+}
+
+.drum-pad-name {
+  pointer-events: none;
+}
+
+.drum-pad-key {
+  font-size: 0.7rem;
+  opacity: 0.6;
+  pointer-events: none;
+}
