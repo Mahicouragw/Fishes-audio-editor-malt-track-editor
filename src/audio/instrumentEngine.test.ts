@@ -208,6 +208,60 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     expect(engine.getActiveVoiceCount()).toBe(0);
   });
 
+  it('lets every note of one chord ring, while the next chord still replaces it', async () => {
+    // Regression: every note of a chord carried the same replacement group, so
+    // striking C-E-G in order faded C and E out as G arrived. A chord sounded
+    // like one note plus two ghosts, and a humanized (rolled) strum made it
+    // obvious. Notes are tied together by a chord token now.
+    const harness = createTestAudioHarness();
+    const samples: Record<string, ArrayBuffer> = {
+      [getSampleUrl('grand-piano', 60)]: makeSignedSampleWav(0.25, 0.2),
+      [getSampleUrl('grand-piano', 64)]: makeSignedSampleWav(0.3, 0.25),
+      [getSampleUrl('grand-piano', 67)]: makeSignedSampleWav(0.35, 0.3),
+      [getSampleUrl('grand-piano', 65)]: makeSignedSampleWav(0.28, 0.22),
+      [getSampleUrl('grand-piano', 69)]: makeSignedSampleWav(0.32, 0.26),
+      [getSampleUrl('grand-piano', 72)]: makeSignedSampleWav(0.34, 0.28),
+    };
+    const engine = new InstrumentEngine({
+      contextFactory: () => harness.ctx,
+      fetchFn: createSampleMapFetch(samples),
+    });
+
+    // One chord, struck a few ms apart exactly as a rolled strum is.
+    for (const [i, midi] of [60, 64, 67].entries()) {
+      await engine.playNote(midi, 0.8, 'grand-piano', {
+        channel: 'accompaniment',
+        group: 'chord-piano',
+        chordToken: 1,
+        startAt: i * 0.008,
+        duration: 2,
+        releaseSec: 0.05,
+      });
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    // All three notes of the chord are still sounding.
+    expect(engine.getActiveVoiceCount()).toBe(3);
+
+    // The next chord in the same part replaces the old one, as before.
+    for (const midi of [65, 69, 72]) {
+      await engine.playNote(midi, 0.8, 'grand-piano', {
+        channel: 'accompaniment',
+        group: 'chord-piano',
+        chordToken: 2,
+        startAt: 1,
+        duration: 2,
+        releaseSec: 0.05,
+      });
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    // Only the new chord holds.
+    expect(engine.getActiveVoiceCount()).toBe(3);
+
+    engine.stopAll();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(engine.getActiveVoiceCount()).toBe(0);
+  });
+
   it('isolates stopNote by instrumentId and channel so accompaniment never stops live melody', async () => {
     const harness = createTestAudioHarness();
     const samples: Record<string, ArrayBuffer> = {
