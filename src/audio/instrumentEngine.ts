@@ -57,6 +57,14 @@ export interface PlayNoteOptions {
   /** Optional WebAudio AudioContext timestamp to start at (defaults to immediate). */
   startAt?: number;
   /**
+   * Stereo position for this one voice, -1 (hard left) to 1 (hard right).
+   *
+   * Applied with a real StereoPannerNode, not by scaling a mono gain: a panned
+   * drum pad has to sit somewhere in the stereo field, and faking pan by
+   * changing volume would just make it quieter.
+   */
+  pan?: number;
+  /**
    * See [NoteEvent.group]: a part re-striking replaces its previous chord.
    *
    * `chordToken` says which chord this note belongs to. Notes that share a
@@ -120,6 +128,8 @@ interface ActiveVoice {
   /** Optional replacement group; see [NoteEvent.group]. */
   group?: string;
   /**
+   * Stereo position for this one voice, -1 (hard left) to 1 (hard right).
+   *
    * Identifies the chord this voice belongs to. Voices in the same group only
    * release each other when their chord tokens DIFFER.
    */
@@ -598,7 +608,24 @@ export class InstrumentEngine {
       gain.gain.value = noteGain;
 
       source.connect(gain);
-      gain.connect(this.masterGain ?? ctx.destination);
+      // Pan sits AFTER the note gain and BEFORE the master bus. A browser
+      // without StereoPannerNode (very old Android WebView) still plays, just
+      // centred, rather than failing to make a sound at all.
+      const pan = Math.max(-1, Math.min(1, Number.isFinite(options.pan) ? options.pan! : 0));
+      let panner: StereoPannerNode | null = null;
+      if (Math.abs(pan) > 0.001 && typeof ctx.createStereoPanner === 'function') {
+        try {
+          panner = ctx.createStereoPanner();
+          panner.pan.value = pan;
+          gain.connect(panner);
+          panner.connect(this.masterGain ?? ctx.destination);
+        } catch {
+          panner = null;
+        }
+      }
+      if (!panner) {
+        gain.connect(this.masterGain ?? ctx.destination);
+      }
 
       // The instrument decides how it behaves after the key: a piano's damper,
       // a bowed string's release, or nothing at all for a drum hit. A single
