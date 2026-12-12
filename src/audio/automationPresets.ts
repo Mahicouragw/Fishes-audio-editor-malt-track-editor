@@ -14,6 +14,12 @@ import {
 } from '../types';
 import { audioData } from './dsp';
 import { levelledEffects } from './vocalAutomation';
+export {
+  applyCinematicPreset,
+  createCinematicPreset,
+  settingsFromEffects,
+  type CinematicAmbiencePreset,
+} from './cinematicPreset';
 
 export const MUSICAL_KEYS: MusicalKey[] = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 

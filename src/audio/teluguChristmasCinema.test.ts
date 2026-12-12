@@ -113,6 +113,39 @@ describe('Telugu cinema grooves', () => {
     }
   });
 
+  it('no Christmas or Christian style carries a tanpura', () => {
+    // A tanpura is an Indian classical drone. Under a Christmas carol or a
+    // church processional it reads as the wrong genre, so the user asked for it
+    // to be removed from these styles entirely - not reduced, removed.
+    // Named explicitly rather than pattern-matched: "telugu-cinema-mass" is a
+    // cinema "mass hero entry" groove, not a church Mass, and a regex on "mass"
+    // wrongly swept it in. Christmas and Christian styles are these.
+    const CHRISTIAN_STYLE_IDS = [
+      'christmas',
+      'christmas-waltz',
+      'christmas-bell-choir',
+      'christmas-gospel',
+      'christmas-orchestra',
+      'christmas-folk',
+      'telugu-christmas-carol',
+      'telugu-christmas-dholak',
+      'telugu-christmas-choir',
+      'cinematic-worship',
+    ];
+    const christmasStyles = STYLES.filter((s) => CHRISTIAN_STYLE_IDS.includes(s.id));
+    expect(christmasStyles.length).toBe(CHRISTIAN_STYLE_IDS.length);
+    for (const style of christmasStyles) {
+      // The real section names: mainA/mainB, the fills, the intros and endings.
+      for (const section of ['intro1', 'mainA', 'mainB', 'fillA', 'ending1'] as const) {
+        const pattern = getPattern(style.id, section);
+        expect(
+          pattern.some((step) => (step.tanpura ?? []).length > 0),
+          `${style.id}/${section} still has a tanpura`,
+        ).toBe(false);
+      }
+    }
+  });
+
   it('pathos has no rhythm section, because it is the quiet scene-setter', () => {
     const pathos = getPattern('telugu-cinema-pathos', 'mainA');
     expect(pathos.some((s) => (s.drums ?? []).length > 0)).toBe(false);

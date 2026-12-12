@@ -92,6 +92,30 @@ describe('AutomationPanel & Studio Vocal Automation Accessibility (Android TalkB
     expect(autoPitchToggle.checked).toBe(false);
   });
 
+  it('applies Cinematic Ambience to a region, for each starting point', async () => {
+    render(<StudioHarness />);
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Time Range/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Vocal Effects/i }));
+
+    // The three starting points are the whole point of the preset: speech,
+    // singing and an instrument need different spaces.
+    for (const [label, name] of [
+      ['Spoken', /Cinematic Ambience for spoken cues/i],
+      ['Singing', /Cinematic Ambience for sustained singing/i],
+      ['Instrument', /Cinematic Ambience for melodic instruments/i],
+    ] as const) {
+      const button = screen.getByRole('button', { name });
+      expect(button.textContent).toBe(label);
+      await act(async () => {
+        fireEvent.click(button);
+      });
+    }
+
+    // Applying it turns the hall on and leaves room to tweak.
+    expect(screen.getByRole('group', { name: /Cinematic Ambience preset/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Save the current chain as a Cinematic Ambience preset/i })).toBeTruthy();
+  });
+
   it('saves, renames, applies, and deletes reusable custom automation presets', async () => {
     render(<StudioHarness />);
 

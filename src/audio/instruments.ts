@@ -221,19 +221,40 @@ const ARTICULATIONS: Record<string, InstrumentArticulation> = {
  * Articulation for an instrument. Explicit entries win; otherwise the category
  * decides, so drums are always hit-like and pads always sustain.
  */
-export function getArticulation(instrumentId: string): InstrumentArticulation {
+/**
+ * Overrides applied by a sound preset, keyed by the category the preset targets.
+ *
+ * A preset cannot know which instrument the user has chosen, so it names the
+ * behaviour it wants for a class of sound ("pads should swell, not click") and
+ * this resolves it per instrument.
+ */
+export type ArticulationOverrides = Partial<Record<InstrumentCategory, Partial<InstrumentArticulation>>>;
+
+export function getArticulation(
+  instrumentId: string,
+  overrides?: ArticulationOverrides,
+): InstrumentArticulation {
   const explicit = ARTICULATIONS[instrumentId];
-  if (explicit) return explicit;
   const inst = getInstrument(instrumentId);
-  if (!inst) return { mode: 'natural', releaseSec: 0.35 };
-  if (inst.isPercussive || inst.category === 'drums') {
-    return { mode: 'percussive', releaseSec: 0.05 };
-  }
-  if (inst.category === 'strings') return SUSTAINED_DEFAULTS;
-  if (inst.category === 'keyboard') return { mode: 'natural', releaseSec: 0.45 };
-  if (inst.category === 'guitar') return { mode: 'natural', releaseSec: 0.35 };
-  if (inst.category === 'bass') return { mode: 'natural', releaseSec: 0.3 };
-  return { mode: 'natural', releaseSec: 0.35 };
+  const base = (() => {
+    if (explicit) return explicit;
+    if (!inst) return { mode: 'natural', releaseSec: 0.35 } as InstrumentArticulation;
+    if (inst.isPercussive || inst.category === 'drums') {
+      return { mode: 'percussive', releaseSec: 0.05 } as InstrumentArticulation;
+    }
+    if (inst.category === 'strings') return SUSTAINED_DEFAULTS;
+    if (inst.category === 'keyboard') return { mode: 'natural', releaseSec: 0.45 } as InstrumentArticulation;
+    if (inst.category === 'guitar') return { mode: 'natural', releaseSec: 0.35 } as InstrumentArticulation;
+    if (inst.category === 'bass') return { mode: 'natural', releaseSec: 0.3 } as InstrumentArticulation;
+    return { mode: 'natural', releaseSec: 0.35 } as InstrumentArticulation;
+  })();
+
+  const override = inst ? overrides?.[inst.category] : undefined;
+  if (!override) return base;
+  // Percussion is never reshaped: a drum hit is a one-shot event, and a longer
+  // release on it would smear the attack into the next stroke.
+  if (base.mode === 'percussive') return base;
+  return { ...base, ...override, loop: override.loop ?? base.loop };
 }
 
 export interface ResolvedSample {
