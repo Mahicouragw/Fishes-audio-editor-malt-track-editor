@@ -12,6 +12,7 @@
  * - Shares `buildStepEvents()` between live playback and `renderToAudioData()` for exact export parity.
  */
 import type { AudioData } from '../types';
+import { noteOffset, type HumanizeContext } from './humanize';
 import { clamp } from '../types';
 import type { DetectedChord, PatternStep, PartVolumes, Section, StyleName } from './arranger';
 import { getPattern, chordTones, DEFAULT_VOLUMES } from './arranger';
@@ -644,6 +645,12 @@ export class AccompanimentEngine {
     stepData: PatternStep,
     chord: DetectedChord,
     startTime: number,
+    /**
+     * Absolute step in the song. Only used to derive human timing, so the same
+     * bar always humanizes identically. Callers that do not pass it (tests,
+     * one-off previews) get the un-humanized grid.
+     */
+    stepIndex = 0,
   ): Array<NoteEvent & { instrumentId: string }> {
     const events: Array<NoteEvent & { instrumentId: string }> = [];
     const tones = chordTones(chord);
@@ -655,6 +662,24 @@ export class AccompanimentEngine {
     const stepSec = this.stepDurationSec();
     if (master <= 0.001) return events;
     const voice = this.voice();
+    /**
+     * Start time for note `i` of `count` in `part`.
+     *
+     * This is where a grid becomes a performance: chords roll across their
+     * strings, and every struck part gets a few milliseconds of slack against
+     * the same shared clock. Bounded and deterministic - see `humanize.ts`.
+     */
+    const when = (part: string, i: number, count: number) =>
+      startTime + noteOffset(part, i, count, { part, stepIndex } as HumanizeContext);
+    /**
+     * One id for this whole struck step.
+     *
+     * Every note of one chord shares it, so the notes ring together instead of
+     * releasing each other, while the NEXT strike of that part (a different
+     * step) still replaces this chord. Derived from the step, so it is stable
+     * across a seek and across an export.
+     */
+    const chordToken = stepIndex;
 
     if (stepData.drums && this.volumes.drums > 0.001) {
       const velocity = clamp(0.85 * master * this.volumes.drums, 0, 1);
@@ -724,36 +749,46 @@ export class AccompanimentEngine {
     if (stepData.guitar && this.volumes.guitar > 0.001) {
       const velocity = clamp(0.65 * master * this.volumes.guitar, 0, 1);
       const guitarDuration = Math.max(stepSec * (stepData.guitarHoldSteps ?? 4), 0.85);
-      for (const idx of stepData.guitar) {
-        const midi = tones.guitar[idx % tones.guitar.length];
+      // Lowest string first: the roll only sounds like a strum if the notes are
+      // struck in pitch order, whatever order the pattern lists them in.
+      const guitarMidis = stepData.guitar
+        .map((idx) => tones.guitar[idx % tones.guitar.length])
+        .sort((a, b) => a - b);
+      guitarMidis.forEach((midi, i) => {
         events.push({
           instrumentId: voice.guitar,
           midi,
           velocity,
-          startTime,
+          startTime: when('guitar', i, guitarMidis.length),
+          chordToken,
           duration: guitarDuration,
           releaseSec: 0.18,
           group: groupFor('guitar'),
         });
-      }
+      });
     }
 
     if (stepData.piano && this.volumes.piano > 0.001) {
       const velocity = clamp(0.62 * master * this.volumes.piano, 0, 1);
       // Full sustained musical chord duration (never a brief premature "tong" cutoff!)
       const pianoDuration = Math.max(stepSec * (stepData.pianoHoldSteps ?? 8), 1.15);
-      for (const idx of stepData.piano) {
-        const midi = tones.piano[idx % tones.piano.length];
+      // A rolled chord, low to high: a real hand cannot put four keys down
+      // together, and the tiny spread is most of what makes a comp sound played.
+      const pianoMidis = stepData.piano
+        .map((idx) => tones.piano[idx % tones.piano.length])
+        .sort((a, b) => a - b);
+      pianoMidis.forEach((midi, i) => {
         events.push({
           instrumentId: voice.piano,
           midi,
           velocity,
-          startTime,
+          startTime: when('piano', i, pianoMidis.length),
+          chordToken,
           duration: pianoDuration,
           releaseSec: 0.24,
           group: groupFor('piano'),
         });
-      }
+      });
     }
 
     if (stepData.strings && this.volumes.strings > 0.001) {
@@ -762,18 +797,23 @@ export class AccompanimentEngine {
       // The Christmas preset uses the warm legato string ensemble; every other
       // style keeps its existing orchestral string section.
       const stringsInstrument = voice.strings;
-      for (const idx of stepData.strings) {
-        const midi = tones.strings[idx % tones.strings.length];
+      // A section bows almost together, so this roll is the shortest of the
+      // three - just enough that the chord is not a single stacked attack.
+      const stringsMidis = stepData.strings
+        .map((idx) => tones.strings[idx % tones.strings.length])
+        .sort((a, b) => a - b);
+      stringsMidis.forEach((midi, i) => {
         events.push({
           instrumentId: stringsInstrument,
           midi,
           velocity,
-          startTime,
+          startTime: when('strings', i, stringsMidis.length),
+          chordToken,
           duration: stringsDuration,
           releaseSec: 0.35,
           group: groupFor('strings'),
         });
-      }
+      });
     }
 
     if (stepData.bells && this.volumes.bells > 0.001) {
@@ -833,18 +873,46 @@ export class AccompanimentEngine {
   }
 
   private playStep(stepData: PatternStep, chord: DetectedChord) {
-    const events = this.buildStepEvents(stepData, chord, 0);
+    // Built against a zero start so each event's `startTime` is already the
+    // offset from this step, then anchored to the audio clock below.
+    const stepIndex = this.bar * 16 + this.step;
+    const events = this.buildStepEvents(stepData, chord, 0, stepIndex);
+    const stepSec = this.stepDurationSec();
+    const anchorSec = this.audioClockNow();
     for (const ev of events) {
+      // `startTime` used to be discarded here, so every note of a chord fired
+      // in the same tick and the roll was only audible in an export. Schedule
+      // it instead, so what you hear is what you get.
+      const startAt = ev.startTime > 0 ? anchorSec + Math.min(ev.startTime, stepSec) : undefined;
       this.engine
         .playNote(ev.midi, ev.velocity, ev.instrumentId, {
           channel: 'accompaniment',
           duration: ev.duration,
           releaseSec: ev.releaseSec,
           group: ev.group,
+          chordToken: ev.chordToken,
+          startAt,
         })
         .catch((err) => {
           this.onError?.(err instanceof Error ? err : new Error(String(err)));
         });
+    }
+  }
+
+  /**
+   * Current position on the audio clock, in seconds.
+   *
+   * Scheduling must be relative to the AudioContext clock, not the wall clock:
+   * `performance.now()` and the audio hardware drift apart, and a note scheduled
+   * against the wrong one lands early or late.
+   */
+  private audioClockNow(): number {
+    try {
+      return this.engine.getCurrentTime();
+    } catch {
+      // A stubbed or not-yet-unlocked engine has no clock; scheduling at 0 is
+      // the same as playing immediately.
+      return 0;
     }
   }
 
@@ -919,7 +987,9 @@ export class AccompanimentEngine {
       const stepData = pattern[stepInBar];
       if (!stepData) continue;
 
-      events.push(...this.buildStepEvents(stepData, activeChord, t));
+      // Pass the absolute step so the export humanizes exactly as playback
+      // does: same bar, same offsets, note for note.
+      events.push(...this.buildStepEvents(stepData, activeChord, t, s));
     }
 
     return this.engine.renderEventsToAudioData(events, safeDuration, sampleRate);

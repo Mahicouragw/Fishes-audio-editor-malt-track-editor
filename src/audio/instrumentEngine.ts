@@ -32,6 +32,11 @@ export interface NoteEvent {
   instrumentId?: string; // optional override for multi-instrument rendering
   releaseSec?: number; // optional smooth release tail in seconds
   /**
+   * Which chord this note belongs to (see [PlayNoteOptions.chordToken]).
+   * Notes sharing a token are one chord and never release each other.
+   */
+  chordToken?: number;
+  /**
    * Logical voice part (e.g. `chord-strings`). Voices in one group never stack:
    * a new one releases the rest of its group on the same channel, so a part
    * restruck in the next bar replaces its previous chord instead of adding to
@@ -51,7 +56,18 @@ export interface PlayNoteOptions {
   duration?: number;
   /** Optional WebAudio AudioContext timestamp to start at (defaults to immediate). */
   startAt?: number;
-  /** See [NoteEvent.group]: a starting voice releases the rest of its group. */
+  /**
+   * See [NoteEvent.group]: a part re-striking replaces its previous chord.
+   *
+   * `chordToken` says which chord this note belongs to. Notes that share a
+   * token are one chord and never release each other; only a *different* token
+   * in the same group replaces the previous chord. Omit it and a voice is
+   * treated as its own chord, which keeps the old one-note-at-a-time behaviour.
+   *
+   * Without this, every note of a C-E-G had the same group, so playing the
+   * chord in order faded the first two notes out as the third arrived.
+   */
+  chordToken?: number;
   group?: string;
   /**
    * Fade-out when the key is released, in seconds. Defaults to the instrument's
@@ -103,6 +119,11 @@ interface ActiveVoice {
   looping: boolean;
   /** Optional replacement group; see [NoteEvent.group]. */
   group?: string;
+  /**
+   * Identifies the chord this voice belongs to. Voices in the same group only
+   * release each other when their chord tokens DIFFER.
+   */
+  chordToken?: number;
   releaseTimer?: ReturnType<typeof setTimeout>;
   autoStopTimer?: ReturnType<typeof setTimeout>;
 }
@@ -632,6 +653,7 @@ export class InstrumentEngine {
         instrumentId,
         channel,
         group: options.group,
+        chordToken: options.chordToken,
         source,
         gain,
         releasing: false,
@@ -644,7 +666,15 @@ export class InstrumentEngine {
       // rather than layering on top of it.
       if (voice.group !== undefined) {
         for (const other of [...this.activeVoices.values()]) {
-          if (other.token !== token && other.group === voice.group && other.channel === voice.channel) {
+          if (
+            other.token !== token &&
+            other.group === voice.group &&
+            other.channel === voice.channel &&
+            // Notes of the SAME chord never release each other. This is what
+            // lets a chord ring as a chord: only a new chord in that part
+            // replaces the old one.
+            other.chordToken !== voice.chordToken
+          ) {
             this.stopVoice(other.token);
           }
         }

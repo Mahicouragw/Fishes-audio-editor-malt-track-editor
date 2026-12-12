@@ -99,8 +99,13 @@ describe('Christmas style preset', () => {
     expect(ids).toContain('sleigh-bells');
     expect(ids).toContain('shaker');
 
-    // Every event lands exactly on the step it belongs to.
-    for (const ev of events) expect(ev.startTime).toBe(4.5);
+    // Every event lands on its step, within the human-timing window. Chords
+    // are rolled rather than stacked, so the notes of one chord may differ by a
+    // few milliseconds - but nothing may ever start before its step.
+    for (const ev of events) {
+      expect(ev.startTime).toBeGreaterThanOrEqual(4.5);
+      expect(ev.startTime).toBeLessThan(4.5 + 0.06);
+    }
     // Bells are pitched in a warm, audible range.
     for (const ev of events.filter((e) => e.instrumentId === 'tubular-bells')) {
       expect(ev.midi).toBeGreaterThanOrEqual(60);

@@ -1,9 +1,8 @@
 {
-  "version_name": "1.5.8",
-  "version_code": 188,
+  "version_name": "1.5.9",
+  "version_code": 189,
   "title": "Update to the latest version",
-  "changelog": "- Cinematic Ambience is now a saveable preset with separate defaults for spoken cues, sustained singing and melodic instruments\n- Reverb tails now ring out past the end of a region instead of stopping dead on the cut\n- New gentle low-cut control, and the tanpura is gone from every Christmas and Christian style\n- Version code 188 (v1.5.8); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.8/wishes-audio-editor-1.5.8.apk",
-  "force_update": false,
-  "sha256": "f82666c76385cb6a03bbe0ae394ac20cf72b91cd1b4f2936e86160f60b2a0ad5"
+  "changelog": "- Guitar and keyboard styles now play chords as a roll instead of stacking every note on one instant\n- That roll is now audible live as well: accompaniment used to fire every note of a chord at once\n- Fixed a chord losing notes: striking C-E-G used to fade C and E out as G arrived\n- Version code 189 (v1.5.9); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.9/wishes-audio-editor-1.5.9.apk",
+  "force_update": false
 }
