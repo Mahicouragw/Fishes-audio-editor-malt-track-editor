@@ -1,8 +1,9 @@
 {
   "version_name": "1.6.1",
-  "version_code": 196,
+  "version_code": 199,
   "title": "Update to the latest version",
-  "changelog": "- A missing sample no longer repeats the error on every key press - it is announced once, and there is a Try Again button\n- A failed sample is remembered instead of being re-downloaded on every note, so a weak connection no longer stalls every key\n- Mandolin removed: it pointed at a sample set that does not exist in any soundfont bank, so it could only ever produce an error\n- Version code 196 (v1.6.1); same signing key, so it installs in place over your current app",
+  "changelog": "- A missing sample no longer repeats the error on every key press - it is announced once, and there is a Try Again button\n- A failed sample is remembered instead of being re-downloaded on every note, so a weak connection no longer stalls every key\n- Mandolin removed: it pointed at a sample set that does not exist in any soundfont bank, so it could only ever produce an error\n- Version code 199 (v1.6.1); same signing key, so it installs in place over your current app",
   "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.1/wishes-audio-editor-1.6.1.apk",
-  "force_update": false
+  "force_update": false,
+  "sha256": "11e15fd007386bc0b411c76ee295c98cb2d753edd96ce74c1e0763a4b924d20b"
 }
