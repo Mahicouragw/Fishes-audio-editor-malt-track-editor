@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioData } from '../types';
 import {
   defaultAppSettings, defaultExportSettings, defaultVocalState, makeId,
-  type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState,
+  type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState, type StoredCinematicPreset,
 } from '../types';
 import { duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
 import * as db from '../storage/db';
@@ -1078,6 +1078,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     return asset;
   }, [updateProject]);
 
+  /**
+   * Saves (or replaces) a user "Cinematic Ambience" preset.
+   *
+   * Kept separate from `saveAutomationPreset`: that one stores a whole region
+   * recipe (key, harmony, pan), while this one stores only the effect chain so
+   * it can be dropped onto a region without disturbing the rest.
+   */
+  const saveCinematicPreset = useCallback(async (preset: StoredCinematicPreset) => {
+    const current = settings.customCinematicPresets ?? [];
+    const exists = current.some((p) => p.id === preset.id);
+    const next = exists
+      ? current.map((p) => (p.id === preset.id ? preset : p))
+      : [...current, preset];
+    await updateSettings({ customCinematicPresets: next });
+    announce(`Saved preset ${preset.name}`);
+  }, [announce, settings.customCinematicPresets, updateSettings]);
+
   const saveAutomationPreset = useCallback(async (preset: AutomationPreset) => {
     const current = settings.customAutomationPresets ?? [];
     const exists = current.some((p) => p.id === preset.id);
@@ -1171,6 +1188,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     saveCustomStyle,
     deleteCustomStyle,
     saveAutomationPreset,
+    saveCinematicPreset,
     renameAutomationPreset,
     deleteAutomationPreset,
     addClip,

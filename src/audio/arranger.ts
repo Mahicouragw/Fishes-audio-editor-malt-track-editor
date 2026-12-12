@@ -984,7 +984,10 @@ function teluguChristmasDholakPatterns(): Record<Section, Pattern> {
   // The dhol phrase is a driving 8-beat kaharva shape: a heavy downbeat, two
   // light strokes, then the lift on the second half of the bar.
   const mainA = emptyPattern();
-  mainA[0] = { drums: ['kick'], tabla: ['dha'], tanpura: [0], bass: 0, bassHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  // No tanpura: it is an Indian classical drone and it does not belong under a
+  // Christmas processional. The low end is carried by the bass and the strings
+  // pad instead, which keeps the groove Indian through the dhol and tabla.
+  mainA[0] = { drums: ['kick'], tabla: ['dha'], bass: 0, bassHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 16 };
   mainA[2] = { tabla: ['na'], sleighBells: true };
   mainA[3] = { drums: ['snare'] };
   mainA[4] = { tabla: ['te'], drums: ['hihat'], sleighBells: true };
@@ -1009,7 +1012,7 @@ function teluguChristmasDholakPatterns(): Record<Section, Pattern> {
   fill[14] = { drums: ['snare'], tabla: ['na', 'ti'] };
 
   const intro = emptyPattern();
-  intro[0] = { tabla: ['dha'], tanpura: [0, 1], strings: [0, 1, 2], stringsHoldSteps: 8 };
+  intro[0] = { tabla: ['dha'], strings: [0, 1, 2], stringsHoldSteps: 8 };
   intro[4] = { sleighBells: true };
   intro[8] = { drums: ['kick'], tabla: ['dha'], bass: 0, bassHoldSteps: 8 };
 

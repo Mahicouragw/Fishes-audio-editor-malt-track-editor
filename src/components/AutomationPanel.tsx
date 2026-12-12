@@ -20,6 +20,10 @@ import {
   MUSICAL_KEYS,
   VOCAL_EFFECT_PRESETS,
   applyPresetToRegion,
+  applyCinematicPreset,
+  createCinematicPreset,
+  settingsFromEffects,
+  type CinematicAmbiencePreset,
   createAutomationRegion,
   harmonyPresetA,
   harmonyPresetB,
@@ -1251,6 +1255,74 @@ export function AutomationPanel({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Cinematic Ambience: the full reusable preset, for vocals and instruments */}
+              <div className="subpanel stack" role="group" aria-label="Cinematic Ambience preset">
+                <strong>Cinematic Ambience</strong>
+                <p className="hint">
+                  Wide, warm hall space with no pitch correction. Pick a starting point, then tweak
+                  anything below. Spoken keeps words clearest, singing gets the longest tail, and an
+                  instrument keeps its own dynamics.
+                </p>
+                <div className="row" role="group" aria-label="Cinematic Ambience starting points">
+                  {(['spoken', 'singing', 'instrument'] as const).map((target) => (
+                    <button
+                      key={target}
+                      type="button"
+                      className="btn"
+                      aria-label={`Apply Cinematic Ambience for ${target === 'spoken' ? 'spoken cues' : target === 'singing' ? 'sustained singing' : 'melodic instruments'}`}
+                      onClick={() => {
+                        const preset = createCinematicPreset(target);
+                        const { effects: presetEffects, delay: presetDelay } = applyCinematicPreset(preset);
+                        updateSelected((r) => ({ ...r, effects: presetEffects, delay: presetDelay }));
+                        store.announce(`Applied Cinematic Ambience for ${target}`);
+                      }}
+                    >
+                      {target === 'spoken' ? 'Spoken' : target === 'singing' ? 'Singing' : 'Instrument'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-label="Save the current chain as a Cinematic Ambience preset"
+                    onClick={() => {
+                      // Reads the region's CURRENT values rather than a stock
+                      // default, so "save" saves what the user actually hears.
+                      const preset: CinematicAmbiencePreset = {
+                        ...createCinematicPreset('spoken'),
+                        id: `cinematic-ambience-user-${Date.now()}`,
+                        name: 'My Cinematic Ambience',
+                        builtIn: false,
+                        settings: settingsFromEffects(selectedRegion.effects),
+                        delay: { ...selectedRegion.delay },
+                      };
+                      void store.saveCinematicPreset(preset);
+                    }}
+                  >
+                    Save as preset
+                  </button>
+                </div>
+                {(store.settings.customCinematicPresets ?? []).length > 0 && (
+                  <div className="row" role="group" aria-label="Saved Cinematic Ambience presets">
+                    <span className="row-caption">Saved:</span>
+                    {(store.settings.customCinematicPresets ?? []).map((saved) => (
+                      <button
+                        key={saved.id}
+                        type="button"
+                        className="btn"
+                        aria-label={`Apply saved preset ${saved.name}`}
+                        onClick={() => {
+                          const { effects: e, delay: d } = applyCinematicPreset(saved);
+                          updateSelected((r) => ({ ...r, effects: e, delay: d }));
+                          store.announce(`Applied saved preset ${saved.name}`);
+                        }}
+                      >
+                        {saved.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Reverb */}

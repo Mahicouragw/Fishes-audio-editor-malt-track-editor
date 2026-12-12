@@ -205,6 +205,16 @@ export interface VocalEffectsConfig {
     midDb: number;
     presenceDb: number;
     highDb: number;
+    /**
+     * Gentle high-pass on the way in, in Hz. 20 Hz is effectively off; 80-120 Hz
+     * is the usual vocal setting, and it is what keeps a long reverb tail from
+     * turning into mud (a low-cut before the reverb removes rumble the tail
+     * would otherwise repeat).
+     *
+     * Optional so projects saved before this existed load unchanged; a missing
+     * value means "no high-pass", which is exactly the old behaviour.
+     */
+    lowCutHz?: number;
   };
   compressor: {
     enabled: boolean;
@@ -240,6 +250,41 @@ export interface AutomationRegion {
   pan: PanAutomationConfig;
   delay: DelayConfig;
   effects: VocalEffectsConfig;
+}
+
+/**
+ * A saved "Cinematic Ambience" preset, in plain JSON-safe form.
+ *
+ * This mirrors `CinematicAmbiencePreset` in `audio/cinematicPreset.ts` without
+ * importing it: settings live in `types.ts` and importing from the audio layer
+ * here would be a cycle. `deserializeCinematicPreset` is the only reader, and
+ * its tests assert the two shapes stay compatible.
+ */
+export interface StoredCinematicPreset {
+  id: string;
+  name: string;
+  description: string;
+  target: 'spoken' | 'singing' | 'instrument';
+  version: number;
+  builtIn: boolean;
+  settings: {
+    hallSizeSec: number;
+    preDelayMs: number;
+    damping: number;
+    dryWet: number;
+    width: number;
+    atmosphere: 'bloom' | 'shimmer' | 'smooth';
+    modulationRateHz: number;
+    modulationDepthMs: number;
+    lowCutHz: number;
+    compressorThresholdDb: number;
+    compressorRatio: number;
+    compressorAttackMs: number;
+    compressorReleaseMs: number;
+    compressorMakeupDb: number;
+    presenceDb: number;
+  };
+  delay: DelayConfig;
 }
 
 export interface AutomationPreset {
@@ -389,6 +434,15 @@ export interface AppSettings {
   recordingLatencyOffsetMs?: number;
   /** User-saved reusable vocal automation presets. */
   customAutomationPresets?: AutomationPreset[];
+  /**
+   * User-saved "Cinematic Ambience" presets: the whole chain as one object,
+   * including the space settings and the echo that goes with it.
+   *
+   * Stored separately from `customAutomationPresets` because that type is the
+   * region-level automation preset; these are effect-chain presets that can be
+   * applied to a region without replacing its key, harmony or pan.
+   */
+  customCinematicPresets?: StoredCinematicPreset[];
   /**
    * User-authored accompaniment styles ("my own style slot"). They appear
    * alongside the built-in styles and are never overwritten by an update.

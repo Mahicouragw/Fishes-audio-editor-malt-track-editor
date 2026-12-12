@@ -96,12 +96,17 @@ describe('cinematic ambience', () => {
     let dry = 0;
     for (let ch = 0; ch < 2; ch++) {
       const src = v.channels[Math.min(ch, v.channels.length - 1)];
+      // The reverb now rings on past the input, so it is LONGER than the dry
+      // signal. Reading past the end gives NaN, and every NaN comparison is
+      // false, which would make this assertion silently vacuous.
       for (let i = 0; i < out.channels[ch].length; i++) {
-        added += (out.channels[ch][i] - src[i]) ** 2;
-        dry += src[i] * src[i];
+        const drySample = i < src.length ? src[i] : 0;
+        added += (out.channels[ch][i] - drySample) ** 2;
+        dry += drySample * drySample;
       }
     }
     const measured = Math.sqrt(added / dry);
+    expect(Number.isFinite(measured), 'wet level measurement produced NaN').toBe(true);
     // 25% is the target; allow a little slop for the 1-step search grid.
     expect(measured).toBeGreaterThan(0.22);
     expect(measured).toBeLessThan(0.28);

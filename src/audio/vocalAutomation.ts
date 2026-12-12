@@ -859,6 +859,12 @@ function measuredReverbWet(probe: AudioData, cfg: VocalEffectsConfig['reverb']):
 export function applyVocalEq(data: AudioData, eq: VocalEffectsConfig['eq']): AudioData {
   if (!eq.enabled) return cloneAudio(data);
   const stages: BiquadCoefficients[] = [];
+  // High-pass first: removing rumble before the reverb matters more than after,
+  // because a long tail repeats whatever low end it is fed.
+  const lowCut = eq.lowCutHz ?? 0;
+  if (lowCut > 25) {
+    stages.push(highpassBiquad(clamp(lowCut, 25, 400), Math.SQRT1_2, data.sampleRate));
+  }
   if (Math.abs(eq.lowDb) > 0.05) stages.push(biquad('lowshelf', 180, 0.7, clamp(eq.lowDb, -12, 12), data.sampleRate));
   if (Math.abs(eq.midDb) > 0.05) stages.push(biquad('peaking', 1000, 0.9, clamp(eq.midDb, -12, 12), data.sampleRate));
   if (Math.abs(eq.presenceDb) > 0.05) stages.push(biquad('peaking', 3200, 1.1, clamp(eq.presenceDb, -12, 12), data.sampleRate));
@@ -1080,6 +1086,17 @@ export function applyVocalReverb(data: AudioData, cfg: VocalEffectsConfig['rever
   const damp = clamp(cfg.damping, 0, 100) / 100;
   const preDelay = Math.max(0, Math.round((clamp(cfg.preDelayMs, 0, 80) / 1000) * sr));
 
+  // Let the tail ring past the end of the input.
+  //
+  // The loop used to run exactly `len` samples, so the wet signal stopped the
+  // moment the recording did. That made every decay time longer than the clip
+  // meaningless: a 4 s hall on a 0.3 s word produced zero tail. The wash now
+  // continues for the requested decay (capped, because rendering is offline and
+  // a 6 s tail on every clip of a long song adds up).
+  const tailSeconds = clamp(cfg.seconds, 0.2, 8);
+  const tailSamples = Math.min(Math.round(tailSeconds * sr), Math.round(4 * sr));
+  const total = len + tailSamples;
+
   // Style-calibrated Schroeder/Freeverb prime comb & allpass times (ms)
   const combMs = cfg.style === 'plate'
     ? [23.1, 27.9, 31.3, 35.7]
@@ -1105,10 +1122,12 @@ export function applyVocalReverb(data: AudioData, cfg: VocalEffectsConfig['rever
       idx: 0,
     }));
 
-    const out = new Float32Array(len);
-    for (let i = 0; i < len; i++) {
-      const drySample = input[i];
-      const feed = i >= preDelay ? input[i - preDelay] : 0;
+    const out = new Float32Array(total);
+    for (let i = 0; i < total; i++) {
+      // Past the end of the recording the dry path is silent and only the comb
+      // network keeps running: that is the tail.
+      const drySample = i < len ? input[i] : 0;
+      const feed = i >= preDelay && i - preDelay < len ? input[i - preDelay] : 0;
       let wetSum = 0;
       for (let c = 0; c < combs.length; c++) {
         const comb = combs[c];
@@ -1302,6 +1321,25 @@ export function applyTrackAutomation(
       }
       nextL[i] = current.channels[0][i] * (1 - fade) + (srcL[pIdx] ?? 0) * fade;
       nextR[i] = current.channels[1][i] * (1 - fade) + (srcR[pIdx] ?? 0) * fade;
+    }
+
+    // Fold the reverb tail that runs past the region's end back into the
+    // buffer, fading it out.
+    //
+    // `processed` is now longer than the slice, because the reverb rings out
+    // instead of being cut at the input length. Without this the tail was
+    // dropped on the floor: a wet region would stop dead at its end timestamp.
+    // It is added rather than crossfaded because the music under it continues,
+    // and a tail is exactly the sound that should overlap what follows.
+    if (processed.length > localStart + regionLen) {
+      const tailFade = Math.min(edge > 0 ? edge * 2 : 0, endSample - startSample);
+      for (let k = 0; k < processed.length - (localStart + regionLen); k += 1) {
+        const outIdx = endSample + k;
+        if (outIdx >= nextL.length) break;
+        const fadeOut = tailFade > 0 ? Math.max(0, 1 - k / tailFade) : 1;
+        nextL[outIdx] += (srcL[localStart + regionLen + k] ?? 0) * fadeOut;
+        nextR[outIdx] += (srcR[localStart + regionLen + k] ?? 0) * fadeOut;
+      }
     }
 
     current = audioData([nextL, nextR], sr);

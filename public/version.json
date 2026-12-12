@@ -1,9 +1,8 @@
 {
-  "version_name": "1.5.7",
-  "version_code": 185,
+  "version_name": "1.5.8",
+  "version_code": 186,
   "title": "Update to the latest version",
-  "changelog": "- The keyboard now opens at C3-C6 (three octaves) instead of two, and can reach down to C1 for bass lines\n- New low range buttons 1-4 and 1-6 in the octave toolbar\n- A range that would run past C7 now says so, and no silent C8 key is ever drawn\n- Version code 185 (v1.5.7); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.7/wishes-audio-editor-1.5.7.apk",
-  "force_update": false,
-  "sha256": "196ba705781bd87711ae481d97db5235bcc4584f568b10560b4450614e1ea5d6"
+  "changelog": "- Cinematic Ambience is now a saveable preset with separate defaults for spoken cues, sustained singing and melodic instruments\n- Reverb tails now ring out past the end of a region instead of stopping dead on the cut\n- New gentle low-cut control, and the tanpura is gone from every Christmas and Christian style\n- Version code 186 (v1.5.8); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.5.8/wishes-audio-editor-1.5.8.apk",
+  "force_update": false
 }
