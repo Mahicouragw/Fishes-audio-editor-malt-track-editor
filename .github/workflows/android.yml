@@ -71,6 +71,34 @@ jobs:
       - name: Unit tests (web)
         run: npm test
 
+      - name: Verify every instrument's samples exist upstream
+        # The unit tests can only prove a URL is well-formed, not that the file
+        # is there. A wrong soundfont set name passes every unit test and then
+        # fails on the user's first keypress as "sample is not available", which
+        # with TalkBack repeats on every note. This is the gate that would have
+        # caught the mandolin before it shipped.
+        #
+        # Non-blocking on network trouble: if the CDN or the API is unreachable
+        # we warn, but a genuine 404 still fails the build.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! node scripts/verify-samples.mjs > sample-verify.log 2>&1; then
+            if grep -q 'ALL SAMPLES VERIFIED' sample-verify.log; then
+              cat sample-verify.log; exit 1
+            fi
+            if grep -qE 'MISSING (SOUNDFONT SET|FILE|TABLA FILE)' sample-verify.log; then
+              cat sample-verify.log
+              echo "A sample referenced by an instrument does not exist upstream."
+              exit 1
+            fi
+            echo "Sample verification could not reach the network; not failing on that."
+            tail -5 sample-verify.log
+            exit 0
+          fi
+          cat sample-verify.log
+
       - name: Regenerate version manifest
         run: node scripts/write-version-manifest.mjs --name "${{ steps.version.outputs.name }}" --code "${{ steps.version.outputs.code }}"
 

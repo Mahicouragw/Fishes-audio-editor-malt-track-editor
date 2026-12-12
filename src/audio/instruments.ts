@@ -1296,17 +1296,13 @@ export const GUITAR_INSTRUMENTS: InstrumentDef[] = [
     licensedSource: 'Musyng Kite SoundFont (CC BY-SA 3.0 via midi-js-soundfonts)',
   },
   // Folk plucks last, so every pre-existing guitar keeps its position in the picker.
-  {
-    id: 'mandolin',
-    name: 'Mandolin',
-    category: 'guitar',
-    midiProgram: 105,
-    sampleSet: 'mandolin',
-    soundfontBank: 'MusyngKite',
-    gainTrim: 1.6,
-    description: 'Bright, doubled-course plucked mandolin — short decay, ringing tremolo',
-    licensedSource: 'MusyngKite soundfont (CC BY 3.0 via midi-js-soundfonts), program 105',
-  },
+  // No mandolin here on purpose. There is no mandolin set in FluidR3_GM,
+  // MusyngKite or FatBoy, and General MIDI has no mandolin program either
+  // (105 is Banjo). This entry used to point at a set that does not exist, so
+  // the instrument could never make a sound - it only ever produced
+  // "sample unavailable". Offering an instrument that cannot be heard is worse
+  // than not offering it, so it is gone until a licensed mandolin sample is
+  // available. See SOUNDFONT_SETS in soundfontSets.ts for the guard test.
   {
     id: 'banjo',
     name: 'Banjo',

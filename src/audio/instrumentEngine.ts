@@ -253,6 +253,17 @@ export class InstrumentEngine {
   private pendingVoices = new Map<number, PendingVoice>();
   private sampleCache = new Map<string, AudioBuffer>();
   private inflightLoads = new Map<string, Promise<AudioBuffer>>();
+  /**
+   * Failures remembered by URL, with the message that caused them.
+   *
+   * Without this, a sample that 404s was retried on EVERY keypress: each press
+   * issued a fresh request, waited up to the fetch timeout, and raised a fresh
+   * error. On screen that is a stuck error banner; with TalkBack it is the same
+   * sentence announced over and over while the user tries to play. A failed
+   * sample is now remembered and fails instantly, so one announcement is all
+   * the user gets.
+   */
+  private failedSamples = new Map<string, string>();
   private nextToken = 1;
 
   private readonly contextFactory: () => AudioContext;
@@ -342,6 +353,9 @@ export class InstrumentEngine {
   /** Clear in-memory decoded buffer cache (useful for tests or memory reclamation). */
   clearCache(): void {
     this.sampleCache.clear();
+    // Uploading a sample, fixing the network or pressing "try again" must be
+    // able to actually retry, so clearing the cache clears the failures too.
+    this.failedSamples.clear();
     this.inflightLoads.clear();
   }
 
@@ -524,6 +538,18 @@ export class InstrumentEngine {
     const cached = this.sampleCache.get(cacheKey);
     if (cached) return cached;
 
+    // A URL that already failed fails again immediately, with the original
+    // reason, without touching the network. This is what stops the repeating
+    // error: the caller still gets a clear failure, but only one round trip
+    // ever happens per missing sample.
+    const remembered = this.failedSamples.get(cacheKey);
+    if (remembered !== undefined) {
+      const inst = getInstrument(instrumentId);
+      return Promise.reject(
+        new SampleUnavailableError(instrumentId, midi, url, remembered),
+      ) as Promise<AudioBuffer>;
+    }
+
     const inflight = this.inflightLoads.get(cacheKey);
     if (inflight) return inflight;
 
@@ -531,6 +557,13 @@ export class InstrumentEngine {
       .then((buffer) => {
         this.sampleCache.set(cacheKey, buffer);
         return buffer;
+      })
+      .catch((err) => {
+        this.failedSamples.set(
+          cacheKey,
+          err instanceof Error ? err.message : String(err),
+        );
+        throw err;
       })
       .finally(() => {
         this.inflightLoads.delete(cacheKey);

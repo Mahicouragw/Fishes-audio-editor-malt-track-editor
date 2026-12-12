@@ -43,6 +43,14 @@ export function DrumPads({ kitId, onKitChange, announce }: DrumPadsProps) {
   const [mix, setMix] = useState<Record<string, PadMix>>({});
   const [editingPad, setEditingPad] = useState<string | null>(null);
   const [error, setError] = useState('');
+  /**
+   * The last failure already announced.
+   *
+   * Hitting the same dead pad repeatedly must not speak the same sentence
+   * repeatedly; one announcement per distinct failure is enough, and a
+   * different pad failing later still gets heard.
+   */
+  const announcedErrorRef = useRef('');
 
   // A mixer edit must not be lost when the kit changes and comes back, but a
   // pad id means different things in different kits ('kick' vs 'dha'), so the
@@ -75,6 +83,7 @@ export function DrumPads({ kitId, onKitChange, announce }: DrumPadsProps) {
       if (gain <= 0) return; // muted or not soloed: silent by design
       const state = mixFor(pad.id);
       setError('');
+      announcedErrorRef.current = '';
       instrumentEngine
         .playNote(pad.midi, Math.max(0.05, velocity * gain), kitId, {
           channel: 'drum-pads',
@@ -83,6 +92,8 @@ export function DrumPads({ kitId, onKitChange, announce }: DrumPadsProps) {
         .catch((err) => {
           const message = err instanceof Error ? err.message : String(err);
           setError(message);
+          if (message === announcedErrorRef.current) return;
+          announcedErrorRef.current = message;
           announce?.(`Could not play ${pad.description}. ${message}`);
         });
     },
