@@ -170,6 +170,16 @@ export function InstrumentStudio({
   const [recordElapsed, setRecordElapsed] = useState(0);
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  /**
+   * The message already shown to the user.
+   *
+   * `role="alert"` speaks again every time its content is re-rendered, and the
+   * note handler used to clear the error and re-set the SAME message on every
+   * keypress. Playing a chord with one missing sample therefore re-announced
+   * "sample unavailable" on every single note - unusable with TalkBack. The
+   * same message is now shown once and then left alone.
+   */
+  const announcedErrorRef = useRef('');
   const [statusMsg, setStatusMsg] = useState('');
 
   // Refs for voice isolation, exact recording capture, and background monitor
@@ -282,19 +292,20 @@ export function InstrumentStudio({
   }, []);
 
   const reportError = useCallback((err: unknown) => {
-    if (err instanceof SampleUnavailableError) {
-      setErrorMsg(err.message);
-    } else if (err instanceof Error) {
-      setErrorMsg(err.message);
-    } else {
-      setErrorMsg(String(err));
-    }
+    const message =
+      err instanceof SampleUnavailableError || err instanceof Error
+        ? err.message
+        : String(err);
+    // Only a NEW message is worth announcing. A repeated failure of the same
+    // sample is already on screen and saying it again is pure noise.
+    if (message === announcedErrorRef.current) return;
+    announcedErrorRef.current = message;
+    setErrorMsg(message);
   }, []);
 
   // Core polyphonic note-on handler (shared by Standard keyboard, Arranger right hand, AND Arranger left hand!)
   const playLiveNote = useCallback(
     (midi: number, velocity: number) => {
-      setErrorMsg('');
       const instId = selectedInstId;
 
       setActiveNotes((prev) => {
@@ -818,9 +829,30 @@ export function InstrumentStudio({
           <span>{errorMsg}</span>
           <button
             type="button"
+            className="compact-btn"
+            aria-label="Try loading the missing sample again"
+            onClick={() => {
+              // A failed sample is remembered so it cannot storm the network.
+              // This is the deliberate way out: forget the failure and try once
+              // more, then say so.
+              instrumentEngine.clearCache();
+              announcedErrorRef.current = '';
+              setErrorMsg('');
+              store.announce('Trying to load the sample again');
+            }}
+          >
+            ↻
+          </button>
+          <button
+            type="button"
             className="compact-btn btn-dismiss"
             aria-label="Dismiss audio sample error"
-            onClick={() => setErrorMsg('')}
+            onClick={() => {
+              setErrorMsg('');
+              // Clearing the memory means the next real failure speaks again;
+              // without this, dismissing once would silence that error forever.
+              announcedErrorRef.current = '';
+            }}
           >
             ✕
           </button>

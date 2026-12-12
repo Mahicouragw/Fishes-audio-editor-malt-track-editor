@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getInstrument, resolveInstrumentSample, ALL_INSTRUMENTS } from './instruments';
 
-const NEW = ['dhol', 'tavil', 'manjira', 'ektara', 'mandolin', 'banjo'];
+const NEW = ['dhol', 'tavil', 'manjira', 'ektara', 'banjo'];
 
 describe('folk & cinema instruments', () => {
   it('are all registered and selectable', () => {
@@ -11,7 +11,9 @@ describe('folk & cinema instruments', () => {
       expect(inst!.description.length).toBeGreaterThan(20);
       expect(inst!.licensedSource.length).toBeGreaterThan(20);
     }
-    expect(ALL_INSTRUMENTS.length).toBeGreaterThanOrEqual(89);
+    // 89 before the mandolin was removed: it pointed at a soundfont set that
+    // does not exist in any of the three banks, so it could never sound.
+    expect(ALL_INSTRUMENTS.length).toBeGreaterThanOrEqual(88);
   });
 
   it('states what each is built from, without claiming to be a field recording', () => {
@@ -27,11 +29,9 @@ describe('folk & cinema instruments', () => {
       // check is for a claim of authenticity, not for the phrase appearing.
       expect(inst.licensedSource.toLowerCase()).toMatch(/not a .*field recording|hybrid voicing|not an ektara field recording/);
     }
-    // Mandolin and banjo are real sampled instruments in a soundfont, and they
-    // say exactly that rather than hiding it.
-    for (const id of ['mandolin', 'banjo']) {
-      expect(getInstrument(id)!.licensedSource).toMatch(/soundfont/i);
-    }
+    // Banjo is a real sampled instrument in a soundfont, and it says exactly
+    // that rather than hiding it.
+    expect(getInstrument('banjo')!.licensedSource).toMatch(/soundfont/i);
   });
 
   it('resolves a playable sample for every key in its range', () => {

@@ -1,9 +1,8 @@
 {
-  "version_name": "1.6.0",
-  "version_code": 195,
+  "version_name": "1.6.1",
+  "version_code": 196,
   "title": "Update to the latest version",
-  "changelog": "- Drum pads: pick a kit and play it by touch, keyboard or TalkBack, with volume, pan, mute and solo per pad\n- Indian kits use real stroke names - Ge, Na, Tin, Dha - instead of borrowed drum names\n- A swing control, so any style can be played straight or shuffled without changing its pattern\n- Version code 195 (v1.6.0); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.0/wishes-audio-editor-1.6.0.apk",
-  "force_update": false,
-  "sha256": "c13d2d8105808c8d8002ec52e533b9998241e192dfaca4bf3d5e32170d228b5c"
+  "changelog": "- A missing sample no longer repeats the error on every key press - it is announced once, and there is a Try Again button\n- A failed sample is remembered instead of being re-downloaded on every note, so a weak connection no longer stalls every key\n- Mandolin removed: it pointed at a sample set that does not exist in any soundfont bank, so it could only ever produce an error\n- Version code 196 (v1.6.1); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.1/wishes-audio-editor-1.6.1.apk",
+  "force_update": false
 }

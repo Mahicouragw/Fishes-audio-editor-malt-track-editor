@@ -254,6 +254,34 @@ describe('InstrumentStudio, Compact Piano Keyboard & Arranger Left-Hand Fix', ()
     expect(alert.textContent).toContain('HTTP 404');
   });
 
+  it('does not re-announce the same sample error on every key press', async () => {
+    // The reported bug: a missing sample made role="alert" repeat the sentence
+    // on every note, so the user heard "sample is not available" continuously
+    // instead of playing. The banner may exist, but it must not be re-created
+    // (re-announced) by a repeat failure.
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
+    vi.spyOn(instrumentEngine, 'playNote').mockRejectedValue(
+      new SampleUnavailableError('grand-piano', 60, 'https://example.invalid/C4.mp3', 'HTTP 404'),
+    );
+
+    const { container } = render(<StudioHarness />);
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Piano key C4/i }));
+    const firstAlert = await screen.findByRole('alert');
+    expect(firstAlert.textContent).toContain('Grand Piano');
+
+    // Hammer several more keys, all failing the same way.
+    for (const key of [/Piano key D4/i, /Piano key E4/i, /Piano key C4/i]) {
+      fireEvent.pointerDown(screen.getByRole('button', { name: key }));
+    }
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Exactly one alert element, and it is the SAME node: the message was not
+    // torn down and rebuilt, which is what makes a screen reader speak again.
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toBe(firstAlert);
+  });
+
   it('offers a one-tap Undo take that removes exactly the recording just saved', async () => {
     let latestStore!: ReturnType<typeof useProjectStore>;
     let tokenCounter = 1;

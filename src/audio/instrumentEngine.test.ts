@@ -262,6 +262,47 @@ describe('InstrumentEngine (genuine sample playback, polyphony, isolation & rend
     expect(engine.getActiveVoiceCount()).toBe(0);
   });
 
+  it('remembers a failed sample instead of re-fetching it on every key', async () => {
+    // Reported bug: with no negative cache, every keypress issued a fresh
+    // request for a sample that had already failed. Each one waited up to the
+    // 12 s fetch timeout and then raised another error, so the app looked like
+    // it was permanently announcing "sample unavailable".
+    const harness = createTestAudioHarness();
+    let fetches = 0;
+    const fetchFn = (async () => {
+      fetches += 1;
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+    const engine = new InstrumentEngine({ contextFactory: () => harness.ctx, fetchFn });
+
+    await expect(engine.playNote(60, 0.8, 'grand-piano')).rejects.toThrow(SampleUnavailableError);
+    expect(fetches).toBe(1);
+
+    // Three more presses of the same dead sample: no further network traffic.
+    for (let i = 0; i < 3; i++) {
+      await expect(engine.playNote(60, 0.8, 'grand-piano')).rejects.toThrow(SampleUnavailableError);
+    }
+    expect(fetches).toBe(1);
+  });
+
+  it('retries again after the cache is cleared', async () => {
+    // A remembered failure must not become permanent: fixing the network, or
+    // pressing "try again", has to be able to work.
+    const harness = createTestAudioHarness();
+    let fetches = 0;
+    const fetchFn = (async () => {
+      fetches += 1;
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+    const engine = new InstrumentEngine({ contextFactory: () => harness.ctx, fetchFn });
+
+    await expect(engine.playNote(60, 0.8, 'grand-piano')).rejects.toThrow(SampleUnavailableError);
+    expect(fetches).toBe(1);
+    engine.clearCache();
+    await expect(engine.playNote(60, 0.8, 'grand-piano')).rejects.toThrow(SampleUnavailableError);
+    expect(fetches).toBe(2);
+  });
+
   it('isolates stopNote by instrumentId and channel so accompaniment never stops live melody', async () => {
     const harness = createTestAudioHarness();
     const samples: Record<string, ArrayBuffer> = {
