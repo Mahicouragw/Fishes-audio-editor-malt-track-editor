@@ -1795,12 +1795,15 @@ function teluguTablaPatterns(): Record<Section, Pattern> {
  *     strokes on the off-beats. It is placed to AVOID the snare backbeat - a
  *     tabla hit landing with the snare is what makes the two fight, and it also
  *     masks the consonant the singer needs to hear.
- *   - Guitar: a quarter-note strum pulse on the off-beats rather than a full
- *     eighth pattern, so it pushes without crowding the voice.
+ *   - Guitar: syncopated pushes (steps 1, 3, 7, 9, 11, 15) rather than a
+ *     straight four or a wall of eighths, so it drives the bar without
+ *     crowding the voice.
  *   - Piano: chord tone changes in the second half of the bar guide the singer's
  *     pitch without doubling the string pad into mud.
- *   - Strings: long held chords for depth. Brass: short swells on the peak
- *     steps only, so they read as emphasis instead of constant noise.
+ *   - Strings: long held chords for depth, lifted an octave on the peak steps
+ *     (stringsHigh). Brass: short swells on the peak steps only, so they read
+ *     as emphasis instead of constant noise, and voiced below the strings so
+ *     they answer the voice rather than thicken it.
  *
  * The four main sections build: mainC drops the kit to a percussion groove (the
  * brief's rhythmic mid-song shift), and mainD is the full triumphant swell.
