@@ -139,6 +139,34 @@ export function buildModeProgression(
   });
 }
 
+/**
+ * The chord progression for the Telugu Grand Anthem style, written as scale
+ * DEGREES rather than as absolute chords.
+ *
+ * Writing it in degrees keeps it original and transposable: the same sequence
+ * works in whatever key the congregation sings, and it is a harmonic shape, not
+ * a quotation of any song.
+ *
+ * IMPORTANT - what a degree means here. A degree indexes the mode's OWN scale
+ * (`buildModeProgression`), so it is only valid up to the number of notes that
+ * scale has. This progression is for the five-note Mohanam rag, where
+ * 1 = D, 4 = A, 5 = B, and any degree above 5 would wrap back to the tonic and
+ * silently collapse onto the D major chord. That is why no degree above 5
+ * appears below - it is a musical limit, not a typo.
+ *
+ * Measured result in D Mohanam:
+ *
+ *   bar 1  1  D major    the home statement
+ *   bar 2  4  A major    the lift
+ *   bar 3  5  B minor    the emotional pull
+ *   bar 4  1  D major    the release
+ *   bar 5  1  D major    the second statement
+ *   bar 6  5  B minor    tension
+ *   bar 7  4  A major    the swell
+ *   bar 8  5  B minor    back to the top
+ */
+export const GRAND_ANTHEM_PROGRESSION_DEGREES = [1, 4, 5, 1, 1, 5, 4, 5] as const;
+
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
 export function pitchClass(midi: number): number {
@@ -680,6 +708,7 @@ export type StyleName =
   | 'telugu-dholak'
   | 'telugu-tabla'
   | 'telugu-pop'
+  | 'telugu-grand-anthem'
   | 'english-worship'
   | 'cinematic-worship'
   | 'strings-quartet'
@@ -734,6 +763,13 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'telugu-dholak', name: 'Telugu Dholak Band', description: 'Telugu Christian band — dholak, bells, bass & strings (the Sunday song sound)', tempo: 88, timeSig: '4/4' },
   { id: 'telugu-tabla', name: 'Telugu Tabla Bhajan', description: 'Telugu bhajan — tabla keherwa, harmonium & tanpura drone', tempo: 82, timeSig: '4/4' },
   { id: 'telugu-pop', name: 'Telugu Christian Pop', description: 'Upbeat Telugu worship — bright piano, driving kit & syncopated bass', tempo: 108, timeSig: '4/4' },
+  {
+    id: 'telugu-grand-anthem',
+    name: 'Telugu Grand Anthem',
+    description: 'Majestic devotional anthem — driving kit with tabla, strummed guitar, lush strings, brass swells and a piano that anchors the vocal',
+    tempo: 96,
+    timeSig: '4/4',
+  },
   { id: 'english-worship', name: 'English Worship', description: 'Contemporary English worship — pad, electric guitar, stadium kit', tempo: 72, timeSig: '4/4' },
   { id: 'cinematic-worship', name: 'Cinematic Worship', description: 'Wide film-score worship — swelling strings, deep piano, timpani & choir', tempo: 76, timeSig: '4/4' },
   // --- Strings-led --------------------------------------------------------
@@ -811,7 +847,7 @@ export const STYLE_GROUPS: ReadonlyArray<{ label: string; ids: readonly StyleNam
   },
   {
     label: 'Telugu worship',
-    ids: ['telugu-worship', 'telugu-dholak', 'telugu-tabla', 'telugu-pop'],
+    ids: ['telugu-worship', 'telugu-dholak', 'telugu-tabla', 'telugu-pop', 'telugu-grand-anthem'],
   },
   {
     label: 'Indian & film',
@@ -869,7 +905,7 @@ export type TablaBol = 'dha' | 'dhin' | 'ge' | 'na' | 'tin' | 'tun' | 'te' | 'ke
 
 // Accompaniment pattern: 16 steps per 4/4 bar with explicit musical sustain lengths (in 16th steps)
 export interface PatternStep {
-  drums?: Array<'kick' | 'snare' | 'hihat' | 'crash' | 'ride'>;
+  drums?: Array<'kick' | 'snare' | 'hihat' | 'crash' | 'ride' | 'tom'>;
   tabla?: TablaBol[];
   tanpura?: number[];
   bass?: number;
@@ -905,11 +941,23 @@ function mapSections(
   fill: Pattern,
   intro: Pattern,
   ending: Pattern,
+  /**
+   * Optional separate patterns for Main C and Main D.
+   *
+   * Most styles only need two main bars, so C repeats A and D repeats B by
+   * default. A style with a real build (a percussion groove, then a peak)
+   * passes these, because otherwise the sections it wrote would be thrown away
+   * and the song would sound the same all the way through.
+   */
+  mainC: Pattern = mainA,
+  mainD: Pattern = mainB,
 ): Record<Section, Pattern> {
   const result = {} as Record<Section, Pattern>;
   for (const s of SECTIONS) {
-    if (s.id === 'mainA' || s.id === 'mainC') result[s.id] = mainA;
-    else if (s.id === 'mainB' || s.id === 'mainD') result[s.id] = mainB;
+    if (s.id === 'mainA') result[s.id] = mainA;
+    else if (s.id === 'mainC') result[s.id] = mainC;
+    else if (s.id === 'mainB') result[s.id] = mainB;
+    else if (s.id === 'mainD') result[s.id] = mainD;
     else if (s.id.startsWith('fill')) result[s.id] = fill;
     else if (s.id.startsWith('intro')) result[s.id] = intro;
     else if (s.id.startsWith('ending')) result[s.id] = ending;
@@ -1715,6 +1763,163 @@ function teluguTablaPatterns(): Record<Section, Pattern> {
  * backbeat, off-beat stabs from a bright piano and a syncopated bass that
  * pushes the line along. Faster and dotted where the worship style is smooth.
  */
+/**
+ * Telugu Grand Anthem: a majestic, devotional anthem.
+ *
+ * ORIGINALITY: every rhythm here is written for this style. The grooves are
+ * built from the brief's ingredients rather than from any song - there is no
+ * quotation of a melody, hook or riff, because a 16-step accompaniment pattern
+ * carries rhythm and harmony only. A lead singer brings their own tune over it.
+ *
+ * How the brief maps onto the 16 steps (one bar of 4/4):
+ *
+ *   - Drums: a firm kick on 1 and 3 with a punchy snare on 2 and 4, crash on
+ *     phrase starts (step 0) and tom/snare fills into each section change.
+ *   - Tabla: an open bass stroke on the downbeat of each half bar, crisp treble
+ *     strokes on the off-beats. It is placed to AVOID the snare backbeat - a
+ *     tabla hit landing with the snare is what makes the two fight, and it also
+ *     masks the consonant the singer needs to hear.
+ *   - Guitar: a quarter-note strum pulse on the off-beats rather than a full
+ *     eighth pattern, so it pushes without crowding the voice.
+ *   - Piano: chord tone changes in the second half of the bar guide the singer's
+ *     pitch without doubling the string pad into mud.
+ *   - Strings: long held chords for depth. Brass: short swells on the peak
+ *     steps only, so they read as emphasis instead of constant noise.
+ *
+ * The four main sections build: mainC drops the kit to a percussion groove (the
+ * brief's rhythmic mid-song shift), and mainD is the full triumphant swell.
+ */
+function teluguGrandAnthemPatterns(): Record<Section, Pattern> {
+  // --- Main A: the full, steady anthem groove -------------------------------
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick', 'crash'],
+    tabla: ['dha'],
+    bass: 0, bassHoldSteps: 4,
+    guitar: [0, 1, 2], guitarHoldSteps: 2,
+    piano: [0, 1, 2], pianoHoldSteps: 4,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    brass: [0, 2], brassHoldSteps: 2,
+  };
+  // Off-beat guitar pulse + treble tabla, deliberately NOT on the snare.
+  mainA[2] = { drums: ['hihat'], tabla: ['tin'], guitar: [1, 2], guitarHoldSteps: 1 };
+  mainA[4] = { drums: ['kick', 'snare'], tabla: ['ge'], bass: 1, bassHoldSteps: 2 };
+  mainA[6] = { drums: ['hihat'], tabla: ['na'], guitar: [0, 2], guitarHoldSteps: 1 };
+  mainA[8] = {
+    drums: ['kick'],
+    tabla: ['dha'],
+    bass: 0, bassHoldSteps: 4,
+    guitar: [0, 1, 2], guitarHoldSteps: 2,
+    piano: [1, 2, 3], pianoHoldSteps: 4,
+    brass: [1, 3], brassHoldSteps: 2,
+  };
+  mainA[10] = { drums: ['hihat'], tabla: ['tin'], guitar: [1, 2], guitarHoldSteps: 1 };
+  mainA[12] = { drums: ['kick', 'snare'], tabla: ['ge'], bass: 1, bassHoldSteps: 2 };
+  mainA[14] = { drums: ['snare'], tabla: ['na'], guitar: [0, 1], guitarHoldSteps: 1 };
+  mainA[15] = { drums: ['hihat'], tabla: ['ti'] };
+
+  // --- Main B: the same spine, with a moving bass and extra guitar push -----
+  const mainB = mainA.map((step) => ({ ...step }));
+  mainB[3] = { drums: ['hihat'], tabla: ['te'], guitar: [2, 3], guitarHoldSteps: 1 };
+  mainB[5] = { tabla: ['na'], piano: [2, 3], pianoHoldSteps: 2 };
+  mainB[7] = { drums: ['hihat'], tabla: ['ke'], guitar: [0, 1], guitarHoldSteps: 1, brass: [0, 1], brassHoldSteps: 1 };
+  mainB[11] = { drums: ['hihat'], tabla: ['te'], guitar: [1, 2], guitarHoldSteps: 1 };
+  mainB[13] = { tabla: ['na'], piano: [0, 2], pianoHoldSteps: 2 };
+
+  // --- Main C: the rhythmic shift. Kit drops out, tabla and hand drums carry
+  // the bar, with a toms-and-tabla build back into the anthem. --------------
+  const mainC = emptyPattern();
+  mainC[0] = {
+    tabla: ['dha', 'dhin'],
+    bass: 0, bassHoldSteps: 4,
+    guitar: [0, 1, 2], guitarHoldSteps: 1,
+    strings: [0, 1, 2], stringsHoldSteps: 8,
+    piano: [0], pianoHoldSteps: 4,
+  };
+  mainC[2] = { tabla: ['na'], drums: ['hihat'], guitar: [1, 2], guitarHoldSteps: 1 };
+  mainC[3] = { tabla: ['ti', 'te'] };
+  mainC[4] = { tabla: ['ge'], drums: ['tom'], bass: 1, bassHoldSteps: 2, piano: [1, 2], pianoHoldSteps: 2 };
+  mainC[6] = { tabla: ['na'], drums: ['hihat'], guitar: [0, 2], guitarHoldSteps: 1 };
+  mainC[7] = { tabla: ['te'] };
+  mainC[8] = {
+    tabla: ['dha', 'dhin'],
+    bass: 0, bassHoldSteps: 4,
+    guitar: [0, 1, 2], guitarHoldSteps: 1,
+    strings: [1, 2, 3], stringsHoldSteps: 8,
+    brass: [0, 2], brassHoldSteps: 2,
+  };
+  mainC[10] = { tabla: ['na'], drums: ['tom'], guitar: [1, 2], guitarHoldSteps: 1 };
+  mainC[11] = { tabla: ['ti', 'te'] };
+  mainC[12] = { tabla: ['ge'], drums: ['tom', 'snare'], bass: 1, bassHoldSteps: 2 };
+  mainC[13] = { drums: ['tom'], tabla: ['na'] };
+  mainC[14] = { drums: ['tom', 'snare'], tabla: ['te'] };
+  mainC[15] = { drums: ['snare'], tabla: ['ti'] };
+
+  // --- Main D: the triumphant swell. Everything, brass on every peak --------
+  const mainD = emptyPattern();
+  mainD[0] = {
+    drums: ['kick', 'crash'],
+    tabla: ['dha'],
+    bass: 0, bassHoldSteps: 8,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 2,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 8,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    brass: [0, 1, 2, 3], brassHoldSteps: 4,
+  };
+  mainD[2] = { drums: ['hihat'], tabla: ['tin'], guitar: [1, 2, 3], guitarHoldSteps: 1 };
+  mainD[4] = { drums: ['kick', 'snare'], tabla: ['ge'], bass: 3, bassHoldSteps: 2, brass: [1, 3], brassHoldSteps: 2 };
+  mainD[6] = { drums: ['hihat'], tabla: ['na'], guitar: [0, 2, 3], guitarHoldSteps: 1 };
+  mainD[8] = {
+    drums: ['kick', 'crash'],
+    tabla: ['dha'],
+    bass: 0, bassHoldSteps: 8,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 2,
+    piano: [1, 2, 3], pianoHoldSteps: 8,
+    brass: [0, 1, 2, 3], brassHoldSteps: 4,
+  };
+  mainD[10] = { drums: ['hihat'], tabla: ['tin'], guitar: [1, 2, 3], guitarHoldSteps: 1 };
+  mainD[12] = { drums: ['kick', 'snare'], tabla: ['ge'], brass: [2, 3], brassHoldSteps: 2 };
+  mainD[14] = { drums: ['snare'], tabla: ['na'], guitar: [0, 1, 2], guitarHoldSteps: 1 };
+  mainD[15] = { drums: ['snare'], tabla: ['ti'] };
+
+  // --- Fill: toms and snare building into the next section -----------------
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick', 'crash'], tabla: ['dha'], bass: 0, bassHoldSteps: 4, strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+  fill[4] = { drums: ['snare'], tabla: ['ge'], piano: [1, 2], pianoHoldSteps: 2 };
+  fill[8] = { drums: ['tom'], tabla: ['na'], brass: [0, 1], brassHoldSteps: 2 };
+  fill[10] = { drums: ['tom'], tabla: ['te'] };
+  fill[12] = { drums: ['snare', 'tom'], tabla: ['ke'] };
+  fill[13] = { drums: ['snare'], tabla: ['ti'] };
+  fill[14] = { drums: ['snare', 'tom'] };
+  fill[15] = { drums: ['crash', 'snare'], tabla: ['dha'] };
+
+  // --- Intro: bold and spacious, no kit. Strings state the harmony. --------
+  const intro = emptyPattern();
+  intro[0] = {
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    brass: [0], brassHoldSteps: 4,
+  };
+  intro[4] = { tabla: ['dha'], guitar: [0, 1], guitarHoldSteps: 2 };
+  intro[8] = { piano: [1, 2, 3], pianoHoldSteps: 8, brass: [2, 3], brassHoldSteps: 4, guitar: [1, 2], guitarHoldSteps: 2 };
+  intro[12] = { tabla: ['ge'], drums: ['hihat'] };
+
+  // --- Ending: the grand cadence, everything held -------------------------
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'],
+    tabla: ['dha', 'dhin'],
+    bass: 0, bassHoldSteps: 16,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    brass: [0, 1, 2, 3], brassHoldSteps: 16,
+  };
+  ending[8] = { drums: ['snare'], tabla: ['na'] };
+
+  return mapSections(mainA, mainB, fill, intro, ending, mainC, mainD);
+}
+
 function teluguPopPatterns(): Record<Section, Pattern> {
   const mainA = emptyPattern();
   mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 2, piano: [0, 1, 2], pianoHoldSteps: 2 };
@@ -2874,6 +3079,7 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'telugu-dholak': teluguDholakPatterns,
   'telugu-tabla': teluguTablaPatterns,
   'telugu-pop': teluguPopPatterns,
+  'telugu-grand-anthem': teluguGrandAnthemPatterns,
   'english-worship': englishWorshipPatterns,
   'cinematic-worship': cinematicWorshipPatterns,
   'strings-quartet': stringsQuartetPatterns,

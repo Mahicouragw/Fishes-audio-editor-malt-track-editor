@@ -49,7 +49,15 @@ interface StyleVoice {
   bass: string;
   strings: string;
   drums: string;
+  /**
+   * The brass/synth swell. Optional: every style that does not name one keeps
+   * `brass-section`, which is what the brass part has always played.
+   */
+  brass?: string;
 }
+
+/** The brass instrument the brass part plays when a style does not name its own. */
+const DEFAULT_BRASS = 'brass-section';
 
 const DEFAULT_VOICE: StyleVoice = {
   piano: 'grand-piano',
@@ -95,6 +103,10 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   'telugu-dholak': { piano: 'harmonium', strings: 'orchestral-strings', bass: 'fingerstyle-bass', drums: 'dholak' },
   'telugu-tabla': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
   'telugu-pop': { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'warm-strings' },
+  // The grand anthem is a bigger band than the rest of the Telugu family: the
+  // kit and tabla carry the groove, the guitar strums clean and warm, and the
+  // strings sit wide under a real brass section rather than a synth pad.
+  'telugu-grand-anthem': { piano: 'studio-piano', guitar: 'acoustic-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'orchestral-strings', brass: 'brass-section' },
   'english-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'cinematic-strings', bass: 'pick-bass', drums: 'acoustic-kit' },
   'cinematic-worship': { piano: 'concert-piano', strings: 'epic-orchestra', bass: 'double-bass', drums: 'acoustic-kit' },
   // Strings-led: each uses a different string section so they are audibly
@@ -118,6 +130,10 @@ const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
   hihat: { instrumentId: 'hihat', midi: 42 },
   crash: { instrumentId: 'cymbals', midi: 49 },
   ride: { instrumentId: 'cymbals', midi: 51 },
+  // Mid tom. `instrumentId` must be a real instrument - a drum kit, not the
+  // drum-pad id `tom-mid` - because the tom is selected by its note number on
+  // the kit (47 is the standard GM mid tom), the same way kick and snare are.
+  tom: { instrumentId: 'acoustic-kit', midi: 47 },
 };
 
 const CHORD_INTERVALS: Record<DetectedChord['type'], number[]> = {
@@ -895,7 +911,7 @@ export class AccompanimentEngine {
       for (const idx of stepData.brass) {
         const midi = tones.piano[idx % tones.piano.length];
         events.push({
-          instrumentId: 'brass-section',
+          instrumentId: voice.brass ?? DEFAULT_BRASS,
           midi,
           velocity,
           startTime,

@@ -6,7 +6,10 @@ import { getInstrument } from './instruments';
 const STRINGS = ['strings-quartet', 'strings-soaring', 'strings-pizzicato'] as const;
 const DJ = ['dj-house', 'dj-techno', 'dj-trap', 'dj-lofi'] as const;
 const CINEMATIC = ['cinematic-epic', 'cinematic-suspense'] as const;
-const ALL = [...STRINGS, ...DJ, ...CINEMATIC];
+// The grand anthem names a brass voice of its own, so it belongs in the
+// instrument-existence check below.
+const ANTHEM = ['telugu-grand-anthem'] as const;
+const ALL = [...STRINGS, ...DJ, ...CINEMATIC, ...ANTHEM];
 
 const SECTIONS = ['mainA', 'mainB', 'fill1', 'intro1', 'ending1'] as const;
 
