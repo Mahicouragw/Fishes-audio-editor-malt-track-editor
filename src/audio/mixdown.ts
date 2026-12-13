@@ -18,6 +18,17 @@ export interface PrepareClipOptions {
   onProgress?: ProgressFn;
   /** Test hook: override where clip/stem audio is loaded from. */
   load?: (assetId: string) => Promise<AudioData>;
+  /**
+   * Bake the vocal-automation chain into the buffer. Defaults to true, which is
+   * what export always does.
+   *
+   * The player sets this to false ONLY when it is inserting the live chain for
+   * the same regions (`realtimeEligibility.ts`). Baking as well would apply
+   * every effect twice - double reverb and a level that climbs with each stage -
+   * and would also make live parameter changes inaudible, because the baked
+   * copy would keep overwriting them.
+   */
+  bakeAutomation?: boolean;
 }
 
 /**
@@ -64,7 +75,9 @@ export async function prepareClipData(track: Track, clip: Clip, options: Prepare
     if (!result.data) throw new Error(`Effect ${effect.type} produced no audio`);
     out = result.data;
   }
-  const activeAutomation = (track.automationRegions ?? []).filter(isRegionActive);
+  const activeAutomation = options.bakeAutomation === false
+    ? []
+    : (track.automationRegions ?? []).filter(isRegionActive);
   if (activeAutomation.length > 0) {
     const autoResult = await runDspJob(
       {

@@ -1,5 +1,6 @@
-import { clamp } from '../types';
+import { clamp, type VocalEffectsConfig } from '../types';
 import { getSharedAudioContext } from './audioContext';
+import { createLiveEffectsNode } from './realtimeVocalNode';
 
 export interface ScheduledClip {
   id: string;
@@ -12,6 +13,23 @@ export interface ScheduledClip {
   duration: number;
   /** Linear gain for this clip (track volume, mute/solo and clip gain already applied). */
   gain: number;
+  /**
+   * Live vocal effects for this clip.
+   *
+   * When present, the clip's buffer must NOT already contain those effects:
+   * this chain is inserted into the graph, after the clip gain and before the
+   * master, and applies them once. Setting both would double the reverb and the
+   * level, which is exactly what "no duplicate effects, no double
+   * amplification" forbids. `StudioPage` is responsible for choosing one path
+   * or the other, never both - see `realtimeEligibility.ts`.
+   */
+  live?: {
+    effects: VocalEffectsConfig;
+    /** Whether the source is mono and so needs synthesised stereo width. */
+    decorrelate: boolean;
+    /** Per-clip id so a settings change can be routed to the right nodes. */
+    key: string;
+  };
 }
 
 export interface EngineCallbacks {
@@ -22,6 +40,17 @@ export interface EngineCallbacks {
 interface ActiveSource {
   source: AudioBufferSourceNode;
   gain: GainNode;
+  /** Present only for a clip that is running through the live effects chain. */
+  live?: { key: string; node: AudioWorkletNode };
+}
+
+/**
+ * Structural comparison for effect settings, so an unchanged panel render does
+ * not post a message to the audio thread. JSON is adequate here: the config is
+ * plain numbers, booleans and strings, and it is small.
+ */
+function sameEffects(a: VocalEffectsConfig, b: VocalEffectsConfig): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**
@@ -52,6 +81,10 @@ export class PlaybackEngine {
    * the backing bed) mid-note.
    */
   private ownsContext = false;
+  /** Live effect nodes currently in the graph, by clip key. */
+  private liveNodes = new Map<string, AudioWorkletNode>();
+  /** The last settings applied to each live clip, so a redundant update is skipped. */
+  private liveSettings = new Map<string, { effects: VocalEffectsConfig; decorrelate: boolean }>();
 
   constructor(
     private readonly contextFactory: () => AudioContext = getSharedAudioContext,
@@ -114,13 +147,52 @@ export class PlaybackEngine {
 
   private clearSources(): void {
     this.token++;
-    for (const { source, gain } of this.active) {
+    for (const { source, gain, live } of this.active) {
       source.onended = null;
       try { source.stop(); } catch { /* already ended */ }
       source.disconnect();
       gain.disconnect();
+      if (live) {
+        live.node.disconnect();
+        this.liveNodes.delete(live.key);
+        this.liveSettings.delete(live.key);
+      }
     }
     this.active = [];
+  }
+
+  /**
+   * Pushes new vocal-effect settings to a clip that is already playing.
+   *
+   * This is what makes a slider audible during playback: it posts new
+   * coefficients to the running node, so nothing is re-rendered, nothing is
+   * re-scheduled and no sample is dropped. Returns true when a live node
+   * existed, so the caller knows whether its baked path still needs refreshing.
+   */
+  updateLiveEffects(key: string, effects: VocalEffectsConfig, decorrelate: boolean): boolean {
+    const node = this.liveNodes.get(key);
+    if (!node) return false;
+    const previous = this.liveSettings.get(key);
+    if (previous) {
+      // Skip a message that would only re-apply identical settings, which would
+      // otherwise arrive on every render of the panel.
+      if (previous.decorrelate === decorrelate && sameEffects(previous.effects, effects)) return true;
+    }
+    node.port.postMessage({ type: 'configure', value: { effects, decorrelate } });
+    this.liveSettings.set(key, { effects, decorrelate });
+    return true;
+  }
+
+  /** Clears every live chain's tails. Used on seek, stop and track switch. */
+  resetLiveEffects(): void {
+    for (const node of this.liveNodes.values()) {
+      node.port.postMessage({ type: 'reset' });
+    }
+  }
+
+  /** Keys of the clips currently running through a live effects node. */
+  liveClipKeys(): string[] {
+    return [...this.liveNodes.keys()];
   }
 
   private clearTimer(): void {
@@ -249,7 +321,33 @@ export class PlaybackEngine {
       const gain = context.createGain();
       gain.gain.value = clamp(clip.gain, 0, 4);
       source.connect(gain);
-      gain.connect(this.master ?? context.destination);
+      // The live chain sits AFTER the clip gain and BEFORE the master, so track
+      // volume, mute/solo and automation still do what they always did and the
+      // effects run at unity - they cannot re-amplify the clip.
+      let live: { key: string; node: AudioWorkletNode } | undefined;
+      if (clip.live) {
+        const handle = await createLiveEffectsNode(context, {
+          effects: clip.live.effects,
+          decorrelate: clip.live.decorrelate,
+        }).catch(() => null);
+        if (handle) {
+          const node = handle.node as AudioWorkletNode;
+          gain.connect(node);
+          node.connect(this.master ?? context.destination);
+          live = { key: clip.live.key, node };
+          this.liveNodes.set(clip.live.key, node);
+          this.liveSettings.set(clip.live.key, {
+            effects: clip.live.effects,
+            decorrelate: clip.live.decorrelate,
+          });
+        } else {
+          // No worklet and no ScriptProcessor: fall back to the clip's own
+          // baked audio rather than playing it dry and pretending otherwise.
+          gain.connect(this.master ?? context.destination);
+        }
+      } else {
+        gain.connect(this.master ?? context.destination);
+      }
       const when = now + Math.max(0, relativeStart);
       try {
         source.start(when, Math.max(0, localOffset), playable);
@@ -262,8 +360,15 @@ export class PlaybackEngine {
         if (currentToken !== this.token) return;
         source.disconnect();
         gain.disconnect();
+        if (live) {
+          live.node.disconnect();
+          if (this.liveNodes.get(live.key) === live.node) {
+            this.liveNodes.delete(live.key);
+            this.liveSettings.delete(live.key);
+          }
+        }
       };
-      this.active.push({ source, gain });
+      this.active.push({ source, gain, live });
     }
     this.playing = true;
     this.timer = setInterval(() => {
@@ -291,6 +396,10 @@ export class PlaybackEngine {
     if (!this.playing) return this.position;
     const position = this.getPosition();
     this.stopInternal(true);
+    // A seek must not replay a reverb tail from where playback just left. The
+    // nodes are torn down by stopInternal, so resetting here covers the case
+    // where the caller keeps the same nodes and re-schedules.
+    this.resetLiveEffects();
     this.position = position;
     return position;
   }

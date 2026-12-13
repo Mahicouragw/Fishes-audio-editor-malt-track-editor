@@ -1034,6 +1034,28 @@ export function applyDoublerEffect(data: AudioData, cfg: VocalEffectsConfig['dou
   return audioData([outL, outR], sr);
 }
 
+/**
+ * True when a source is effectively mono and so must be widened by
+ * synthesising a side signal rather than scaling an existing one.
+ *
+ * Exported because the real-time widener has to reach the SAME verdict as
+ * export. A block-streaming kernel only ever sees a block, so it cannot decide
+ * this for itself - the player measures the clip once up front and passes the
+ * answer in. If the two disagreed, a centred vocal would widen live and not in
+ * the exported file (or vice versa).
+ */
+export function needsWidenerDecorrelation(inL: Float32Array, inR: Float32Array, len: number): boolean {
+  let sideEnergy = 0;
+  let midEnergy = 0;
+  for (let i = 0; i < len; i += 4) {
+    const m = 0.5 * (inL[i] + inR[i]);
+    const s = 0.5 * (inL[i] - inR[i]);
+    midEnergy += m * m;
+    sideEnergy += s * s;
+  }
+  return sideEnergy < midEnergy * 1e-4;
+}
+
 export function applyStereoWidener(data: AudioData, cfg: VocalEffectsConfig['stereoWidener']): AudioData {
   if (!cfg.enabled) return ensureStereo(data);
   const stereo = ensureStereo(data);
@@ -1046,16 +1068,7 @@ export function applyStereoWidener(data: AudioData, cfg: VocalEffectsConfig['ste
 
   // Check if source has genuine stereo side energy; if mono and widening (>100%),
   // synthesize a gentle phase-decorrelated side signal via an allpass delay so mono vocals widen cleanly!
-  let sideEnergy = 0;
-  let midEnergy = 0;
-  for (let i = 0; i < len; i += 4) {
-    const m = 0.5 * (inL[i] + inR[i]);
-    const s = 0.5 * (inL[i] - inR[i]);
-    midEnergy += m * m;
-    sideEnergy += s * s;
-  }
-
-  const needsDecorrelation = width > 1.01 && sideEnergy < midEnergy * 1e-4;
+  const needsDecorrelation = width > 1.01 && needsWidenerDecorrelation(inL, inR, len);
   const apLen = Math.max(8, Math.round(0.007 * stereo.sampleRate));
   const apBuf = new Float32Array(apLen);
   let apIdx = 0;

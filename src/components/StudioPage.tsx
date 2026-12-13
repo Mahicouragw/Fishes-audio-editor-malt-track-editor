@@ -17,6 +17,8 @@ import { audioDataToAudioBuffer, decodeAudioFile, extractAudioFromVideo, validat
 import { decodeWav } from '../audio/wav';
 import { encodeWavBlob } from '../audio/wav';
 import { prepareClipData, effectivePitchSemis, harmonyClipFactor } from '../audio/mixdown';
+import { needsWidenerDecorrelation, isRegionActive } from '../audio/vocalAutomation';
+import { trackFullyLive } from '../audio/realtimeEligibility';
 import { sliceAudio } from '../audio/dsp';
 import { runDspJob } from '../audio/dspRunner';
 import { useDsp } from '../audio/useDsp';
@@ -27,9 +29,24 @@ import { clamp, formatTime, makeId, projectDuration } from '../types';
 export type StudioTab = 'effects' | 'automation' | 'record' | 'silence' | 'merge';
 
 interface Prepared {
+  /**
+   * Result of the whole-clip mono test the stereo widener needs. Computed once
+   * here because a block-streaming widener cannot decide it per block without
+   * disagreeing with the export.
+   */
+  widenerDecorrelation: boolean;
   key: string;
   buffer: AudioBuffer;
   duration: number;
+}
+
+/**
+ * Whether this track's committed vocal chain should run live rather than be
+ * baked into the clip buffer. See `realtimeEligibility.ts` for why this is
+ * all-or-nothing per track.
+ */
+function usesLiveChain(track: Track): boolean {
+  return trackFullyLive(track);
 }
 
 function clipKey(track: Track, clip: Clip): string {
@@ -39,7 +56,15 @@ function clipKey(track: Track, clip: Clip): string {
       ? `stems|${v.vocalAssetId}|${v.instrumentalAssetId ?? 'none'}|${v.pitchSemis}|${v.preserveTempo}|${v.vocalVolume}|${v.mixWithAccompaniment}`
       : 'fallback')
     : 'off';
-  const automationKey = track.automationRegions?.length ? JSON.stringify(track.automationRegions) : 'no-auto';
+  // A live track's cache key deliberately EXCLUDES its effect settings: the
+  // whole point is that moving a slider reaches the running node instead of
+  // forcing a re-render. Baking them in would also double-apply them.
+  const live = usesLiveChain(track);
+  const automationKey = live
+    ? 'live'
+    : track.automationRegions?.length
+      ? JSON.stringify(track.automationRegions)
+      : 'no-auto';
   return [
     clip.assetId,
     clip.start,
@@ -65,6 +90,12 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
   const engineRef = useRef<PlaybackEngine | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const preparedRef = useRef(new Map<string, Prepared>());
+  /**
+   * The decorrelation verdict per scheduled clip, captured when the clip was
+   * prepared. The live update path needs it, and the prepared-cache key is not
+   * the clip id, so it is recorded directly rather than searched for.
+   */
+  const liveDecorrelationRef = useRef(new Map<string, boolean>());
   const prepTokenRef = useRef(0);
   const positionRef = useRef(0);
   const fallbackAnnouncedRef = useRef<Set<string>>(new Set());
@@ -116,6 +147,9 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
 
   const toScheduledClip = useCallback((track: Track, clip: Clip, prepared: Prepared): ScheduledClip => {
     const playable = Math.max(0, Math.min(clip.duration, prepared.duration - clip.sourceStart));
+    const liveRegion = usesLiveChain(track)
+      ? (track.automationRegions ?? []).find((r) => isRegionActive(r) && r.scope === 'whole-track')
+      : undefined;
     return {
       id: clip.id,
       buffer: prepared.buffer,
@@ -123,6 +157,15 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       sourceStart: clip.sourceStart,
       duration: playable,
       gain: track.volume * clip.gain * harmonyClipFactor(track, clip, project.harmonies),
+      // Only the effects are live; gain stays where it was, so nothing is
+      // amplified twice.
+      live: liveRegion
+        ? {
+            effects: liveRegion.effects,
+            decorrelate: prepared.widenerDecorrelation,
+            key: clip.id,
+          }
+        : undefined,
     };
   }, [project.harmonies]);
 
@@ -148,13 +191,25 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             store.announce(`${track.name}: vocal processing is ON but no stems exist — pitch is applied to the whole track. Run vocal separation for stem-only processing.`);
           }
           setPrep({ busy: true, progress: i / todo.length, message: `Rendering ${clip.name}` });
+          const live = usesLiveChain(track);
           const data = await prepareClipData(track, clip, {
+            bakeAutomation: !live,
             onProgress: (p, m) => {
               if (token === prepTokenRef.current) setPrep({ busy: true, progress: (i + p) / todo.length, message: `${m} — ${clip.name}` });
             },
           });
           const buffer = await audioDataToAudioBuffer(getAudioContext(), data);
-          preparedRef.current.set(key, { key, buffer, duration: buffer.duration });
+          // The widener's mono/stereo decision is made once over the whole
+          // clip, exactly as `applyStereoWidener` does, and handed to the live
+          // chain. A per-block decision would widen a centred vocal live but
+          // not in the export.
+          const widenerDecorrelation = needsWidenerDecorrelation(
+            data.channels[0],
+            data.channels[1] ?? data.channels[0],
+            data.length,
+          );
+          preparedRef.current.set(key, { key, buffer, duration: buffer.duration, widenerDecorrelation });
+          liveDecorrelationRef.current.set(clip.id, widenerDecorrelation);
         }
       } finally {
         if (token === prepTokenRef.current) setPrep({ busy: false, progress: 0, message: '' });
@@ -162,6 +217,34 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     }
     return wanted.map((w) => toScheduledClip(w.track, w.clip, preparedRef.current.get(w.key)!));
   }, [getAudioContext, project, store, toScheduledClip]);
+
+  /**
+   * Pushes vocal-effect edits into the running chain, so a slider is audible
+   * during playback with no re-render and no restart (requirement 4).
+   *
+   * Only clips already running through the live chain are touched; anything
+   * baked keeps its old behaviour, where the edit lands on the next playback.
+   * This effect is deliberately silent: it announces nothing and touches no
+   * state that TalkBack reads, because it runs on every slider tick.
+   */
+  useEffect(() => {
+    const engine = getEngine();
+    if (!playing) return;
+    const liveKeys = new Set(engine.liveClipKeys());
+    if (liveKeys.size === 0) return;
+    for (const track of project.tracks) {
+      const region = (track.automationRegions ?? []).find((r) => isRegionActive(r) && r.scope === 'whole-track');
+      if (!region) continue;
+      for (const clip of track.clips) {
+        if (!liveKeys.has(clip.id)) continue;
+        engine.updateLiveEffects(
+          clip.id,
+          region.effects,
+          liveDecorrelationRef.current.get(clip.id) ?? false,
+        );
+      }
+    }
+  }, [getEngine, playing, project.tracks]);
 
   const startPlayback = useCallback(async (from: number, stopAt?: number) => {
     setError('');
