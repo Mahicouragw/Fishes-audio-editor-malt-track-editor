@@ -49,7 +49,22 @@ interface StyleVoice {
   bass: string;
   strings: string;
   drums: string;
+  /**
+   * The brass/synth swell. Optional: every style that does not name one keeps
+   * `brass-section`, which is what the brass part has always played.
+   */
+  brass?: string;
+  /**
+   * Where the brass is voiced. 'piano' (the default) keeps every existing
+   * style exactly as it was, doubling the piano's octave. 'section' drops it
+   * to its own lower band so it answers under the strings and voice instead of
+   * thickening the middle. Opt-in, so no existing style changes.
+   */
+  brassVoicing?: 'piano' | 'section';
 }
+
+/** The brass instrument the brass part plays when a style does not name its own. */
+const DEFAULT_BRASS = 'brass-section';
 
 const DEFAULT_VOICE: StyleVoice = {
   piano: 'grand-piano',
@@ -95,6 +110,10 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   'telugu-dholak': { piano: 'harmonium', strings: 'orchestral-strings', bass: 'fingerstyle-bass', drums: 'dholak' },
   'telugu-tabla': { piano: 'harmonium', strings: 'string-quartet', bass: 'tanpura', drums: 'tabla' },
   'telugu-pop': { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'warm-strings' },
+  // The grand anthem is a bigger band than the rest of the Telugu family: the
+  // kit and tabla carry the groove, the guitar strums clean and warm, and the
+  // strings sit wide under a real brass section rather than a synth pad.
+  'telugu-grand-anthem': { piano: 'studio-piano', guitar: 'acoustic-guitar', bass: 'pick-bass', drums: 'acoustic-kit', strings: 'orchestral-strings', brass: 'brass-section', brassVoicing: 'section' },
   'english-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'cinematic-strings', bass: 'pick-bass', drums: 'acoustic-kit' },
   'cinematic-worship': { piano: 'concert-piano', strings: 'epic-orchestra', bass: 'double-bass', drums: 'acoustic-kit' },
   // Strings-led: each uses a different string section so they are audibly
@@ -118,6 +137,10 @@ const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {
   hihat: { instrumentId: 'hihat', midi: 42 },
   crash: { instrumentId: 'cymbals', midi: 49 },
   ride: { instrumentId: 'cymbals', midi: 51 },
+  // Mid tom. `instrumentId` must be a real instrument - a drum kit, not the
+  // drum-pad id `tom-mid` - because the tom is selected by its note number on
+  // the kit (47 is the standard GM mid tom), the same way kick and snare are.
+  tom: { instrumentId: 'acoustic-kit', midi: 47 },
 };
 
 const CHORD_INTERVALS: Record<DetectedChord['type'], number[]> = {
@@ -836,8 +859,11 @@ export class AccompanimentEngine {
       const stringsInstrument = voice.strings;
       // A section bows almost together, so this roll is the shortest of the
       // three - just enough that the chord is not a single stacked attack.
+      // `stringsHigh` puts the section an octave up for a peak phrase. The
+      // pattern asks for it; everything else keeps the middle register.
+      const stringBed = stepData.stringsHigh ? tones.highStrings : tones.strings;
       const stringsMidis = stepData.strings
-        .map((idx) => tones.strings[idx % tones.strings.length])
+        .map((idx) => stringBed[idx % stringBed.length])
         .sort((a, b) => a - b);
       stringsMidis.forEach((midi, i) => {
         events.push({
@@ -892,10 +918,13 @@ export class AccompanimentEngine {
     if (stepData.brass && this.volumes.brass > 0.001) {
       const velocity = clamp(0.6 * master * this.volumes.brass, 0, 1);
       const brassDuration = Math.max(stepSec * (stepData.brassHoldSteps ?? 6), 1.0);
+      // Styles that opt in voice brass in its own lower band; every other
+      // style keeps the historic piano-octave doubling untouched.
+      const brassTones = voice.brassVoicing === 'section' ? tones.brass : tones.piano;
       for (const idx of stepData.brass) {
-        const midi = tones.piano[idx % tones.piano.length];
+        const midi = brassTones[idx % brassTones.length];
         events.push({
-          instrumentId: 'brass-section',
+          instrumentId: voice.brass ?? DEFAULT_BRASS,
           midi,
           velocity,
           startTime,

@@ -6,7 +6,10 @@ import { getInstrument } from './instruments';
 const STRINGS = ['strings-quartet', 'strings-soaring', 'strings-pizzicato'] as const;
 const DJ = ['dj-house', 'dj-techno', 'dj-trap', 'dj-lofi'] as const;
 const CINEMATIC = ['cinematic-epic', 'cinematic-suspense'] as const;
-const ALL = [...STRINGS, ...DJ, ...CINEMATIC];
+// The grand anthem names a brass voice of its own, so it belongs in the
+// instrument-existence check below.
+const ANTHEM = ['telugu-grand-anthem'] as const;
+const ALL = [...STRINGS, ...DJ, ...CINEMATIC, ...ANTHEM];
 
 const SECTIONS = ['mainA', 'mainB', 'fill1', 'intro1', 'ending1'] as const;
 
@@ -118,11 +121,18 @@ describe('Strings-led, DJ and big-cinematic styles', () => {
   });
 
   it('every instrument these styles name actually exists', () => {
+    // A voice entry is not always an instrument id: `brassVoicing` is a
+    // setting ('piano' | 'section'), and checking it as an instrument would
+    // fail for a perfectly valid style. Only the instrument fields are looked
+    // up, so adding another non-instrument setting cannot silently weaken (or
+    // wrongly break) this test.
+    const INSTRUMENT_PARTS = new Set(['piano', 'guitar', 'bass', 'strings', 'drums', 'brass']);
     for (const id of ALL) {
-      const voice = STYLE_VOICES[id] ?? {};
+      const voice: Record<string, unknown> = STYLE_VOICES[id] ?? {};
       for (const [part, instrumentId] of Object.entries(voice)) {
-        if (!instrumentId) continue;
-        expect(getInstrument(instrumentId), `${id}.${part} -> ${instrumentId}`).toBeDefined();
+        if (!INSTRUMENT_PARTS.has(part)) continue;
+        expect(typeof instrumentId, `${id}.${part} should be an id`).toBe('string');
+        expect(getInstrument(String(instrumentId)), `${id}.${part} -> ${String(instrumentId)}`).toBeDefined();
       }
     }
   });
