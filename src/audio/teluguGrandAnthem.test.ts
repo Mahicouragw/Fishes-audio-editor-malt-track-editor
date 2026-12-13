@@ -127,6 +127,44 @@ describe('Telugu Grand Anthem style', () => {
     }
   });
 
+  it('spreads its layers across octaves instead of stacking them in one', () => {
+    // Piano, strings and brass all used to be voiced C4-B5, so a "wide"
+    // arrangement was one clump of notes in the middle. Each layer must now
+    // occupy its own band, and the peak must lift above the verse.
+    const engine = new AccompanimentEngine();
+    engine.setStyle(ID);
+    engine.setTempo(96);
+    const chord = {
+      root: 2, rootName: 'D', type: 'major' as const, name: 'D Major',
+      midiNotes: [50, 54, 57], bassMidi: 38,
+    };
+    const range = (events: Array<{ midi: number }>) => {
+      const midis = events.map((e) => e.midi);
+      return { low: Math.min(...midis), high: Math.max(...midis) };
+    };
+    const bar = (section: Parameters<typeof getPattern>[1]) =>
+      getPattern(ID, section).flatMap((step, i) => engine.buildStepEvents(step, chord, 0, i));
+
+    const mainD = bar('mainD');
+    const brass = range(mainD.filter((e) => e.instrumentId === 'brass-section'));
+    const strings = range(mainD.filter((e) => e.instrumentId === 'orchestral-strings'));
+    const piano = range(mainD.filter((e) => e.instrumentId === 'studio-piano'));
+
+    // Brass answers UNDER the strings; strings reach ABOVE the piano.
+    expect(brass.high).toBeLessThanOrEqual(strings.low);
+    expect(strings.high).toBeGreaterThan(piano.high);
+
+    // The peak really is higher than the verse, not just marked as such.
+    const mainAStrings = range(bar('mainA').filter((e) => e.instrumentId === 'orchestral-strings'));
+    expect(strings.high).toBeGreaterThan(mainAStrings.high);
+
+    // Nothing is voiced into an unplayable or inaudible extreme.
+    for (const event of mainD) {
+      expect(event.midi).toBeGreaterThanOrEqual(21);
+      expect(event.midi).toBeLessThanOrEqual(108);
+    }
+  });
+
   it('carries an original, well-formed chord progression', () => {
     expect(GRAND_ANTHEM_PROGRESSION_DEGREES).toEqual([1, 4, 5, 1, 1, 5, 4, 5]);
     // Degrees index the mode's own scale, and this progression is written for

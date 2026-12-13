@@ -95,15 +95,21 @@ describe('My Styles editor', () => {
       fireEvent.click(screen.getByRole('button', { name: /Save my style and use it/i }));
     });
 
-    await waitFor(() => expect(s.store().settings.customStyles?.length).toBe(1));
+    // Wait for the thing being asserted, not for a state update that React
+    // applies BEFORE the database write finishes. `updateSettings` calls
+    // setSettings() and only then awaits db.saveSettings(); `onUseStyle` runs
+    // after that await. Waiting on `settings` alone therefore lets this
+    // assertion run mid-save and fail as "0 calls" - for no product reason.
+    // That is exactly how this test flaked on CI while passing locally.
+    await waitFor(() => expect(s.onUse).toHaveBeenCalled());
+    const savedId = s.onUse.mock.calls[0][0];
     const saved = s.store().settings.customStyles![0];
     expect(saved.name).toBe('Sunday Groove');
     expect(isCustomStyleId(saved.id)).toBe(true);
+    expect(saved.id).toBe(savedId);
     // The pattern really became playable.
     const pattern = getPattern(saved.id, 'mainA');
     expect(pattern[0].drums).toEqual(['kick']);
-    // And the arranger was told to use it.
-    expect(s.onUse).toHaveBeenCalledWith(saved.id);
   });
 
   it('persists a saved style to the database so it survives a reload', async () => {
@@ -112,11 +118,14 @@ describe('My Styles editor', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Save my style and use it/i }));
     });
-    await waitFor(() => expect(s.store().settings.customStyles?.length).toBe(1));
-
+    // Same race: the state update lands before the write it is waiting on.
+    // Poll the database itself so the assertion cannot run mid-save.
+    await waitFor(async () => {
+      const fromDb = await db.loadSettings();
+      expect(fromDb?.customStyles?.length).toBe(1);
+    });
     const fromDb = await db.loadSettings();
     expect(fromDb).not.toBeNull();
-    expect(fromDb!.customStyles?.length).toBe(1);
     expect(fromDb!.customStyles![0].name).toBe('Persisted');
   });
 

@@ -286,6 +286,10 @@ export function chordTones(chord: DetectedChord): {
   piano: number[];
   strings: number[];
   tanpura: number[];
+  /** Harmony one octave above the strings: a soaring top line for an anthem. */
+  highStrings: number[];
+  /** Brass sits below the top strings, where a real section would be voiced. */
+  brass: number[];
 } {
   const root = chord.root;
   const type = chord.type;
@@ -311,6 +315,13 @@ export function chordTones(chord: DetectedChord): {
     piano: base.map((iv) => noteAt(5, iv)), // C4–B5
     strings: base.slice(0, 3).map((iv) => noteAt(5, iv)), // C4–B5
     tanpura: [noteAt(4, 0), noteAt(4, 7), noteAt(5, 0)], // Sa, Pa, upper Sa
+    // Registers, not just pitches. Piano, strings and brass all voiced the same
+    // C4-B5 band before, so a "wide" arrangement was really one clump of notes
+    // in the middle. Giving each layer its own octave is what makes it read as
+    // depth: the strings hold the middle, the top strings ring above them, and
+    // the brass answers underneath instead of doubling the piano.
+    highStrings: base.slice(0, 3).map((iv) => noteAt(6, iv)), // C5-B6
+    brass: base.slice(0, 3).map((iv) => noteAt(4, iv)), // C3-B4
   };
 }
 
@@ -916,6 +927,11 @@ export interface PatternStep {
   pianoHoldSteps?: number;
   strings?: number[];
   stringsHoldSteps?: number;
+  /**
+   * Play this step's strings an octave up. Used for a peak phrase, where the
+   * section lifts above the voice instead of sitting behind it.
+   */
+  stringsHigh?: boolean;
   brass?: number[];
   brassHoldSteps?: number;
   /** Christmas bells (tubular bells) — chord-tone indices, pitched an octave above the piano voicing. */
@@ -1863,7 +1879,7 @@ function teluguGrandAnthemPatterns(): Record<Section, Pattern> {
     bass: 0, bassHoldSteps: 8,
     guitar: [0, 1, 2, 3], guitarHoldSteps: 2,
     piano: [0, 1, 2, 3], pianoHoldSteps: 8,
-    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16, stringsHigh: true,
     brass: [0, 1, 2, 3], brassHoldSteps: 4,
   };
   mainD[2] = { drums: ['hihat'], tabla: ['tin'], guitar: [1, 2, 3], guitarHoldSteps: 1 };
@@ -1875,6 +1891,7 @@ function teluguGrandAnthemPatterns(): Record<Section, Pattern> {
     bass: 0, bassHoldSteps: 8,
     guitar: [0, 1, 2, 3], guitarHoldSteps: 2,
     piano: [1, 2, 3], pianoHoldSteps: 8,
+    strings: [1, 2, 3], stringsHoldSteps: 8, stringsHigh: true,
     brass: [0, 1, 2, 3], brassHoldSteps: 4,
   };
   mainD[10] = { drums: ['hihat'], tabla: ['tin'], guitar: [1, 2, 3], guitarHoldSteps: 1 };
@@ -1912,7 +1929,7 @@ function teluguGrandAnthemPatterns(): Record<Section, Pattern> {
     bass: 0, bassHoldSteps: 16,
     guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
     piano: [0, 1, 2, 3], pianoHoldSteps: 16,
-    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16, stringsHigh: true,
     brass: [0, 1, 2, 3], brassHoldSteps: 16,
   };
   ending[8] = { drums: ['snare'], tabla: ['na'] };
