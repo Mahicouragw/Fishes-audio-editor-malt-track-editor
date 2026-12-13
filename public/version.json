@@ -1,9 +1,8 @@
 {
-  "version_name": "1.6.1",
-  "version_code": 199,
+  "version_name": "1.6.2",
+  "version_code": 200,
   "title": "Update to the latest version",
-  "changelog": "- A missing sample no longer repeats the error on every key press - it is announced once, and there is a Try Again button\n- A failed sample is remembered instead of being re-downloaded on every note, so a weak connection no longer stalls every key\n- Mandolin removed: it pointed at a sample set that does not exist in any soundfont bank, so it could only ever produce an error\n- Version code 199 (v1.6.1); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.1/wishes-audio-editor-1.6.1.apk",
-  "force_update": false,
-  "sha256": "11e15fd007386bc0b411c76ee295c98cb2d753edd96ce74c1e0763a4b924d20b"
+  "changelog": "- New Grand Hall Vocal preset: compressor, de-esser, 40 ms pre-delay and a large hall, applied in one tap\n- The reverb has a real Space Size control now - a hall was previously a small room with a longer decay\n- De-esser now targets the sibilance band instead of dulling the voice, and a reverb tail at the end of a clip is no longer cut off on export\n- Version code 200 (v1.6.2); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.2/wishes-audio-editor-1.6.2.apk",
+  "force_update": false
 }

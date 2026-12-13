@@ -880,9 +880,15 @@ export function applyVocalEq(data: AudioData, eq: VocalEffectsConfig['eq']): Aud
 export function applyDeEsser(data: AudioData, cfg: VocalEffectsConfig['deEsser']): AudioData {
   if (!cfg.enabled || cfg.reductionDb <= 0.1) return cloneAudio(data);
   const sr = data.sampleRate;
-  // True 4th-order Linkwitz-Riley (LR4) phase-coherent split-band crossover:
-  // LP4 + HP4 sums to an exact unity-magnitude allpass (zero phase cancellation or ripple!)
-  const crossoverHz = clamp(cfg.frequencyHz * 0.72, 2500, sr / 2 - 400);
+  // SPLIT-BAND de-esser: only the sibilant band is levelled, the body is left
+  // alone, and the two bands sum back to the original signal.
+  //
+  // The crossover used to be `frequencyHz * 0.72`, so asking for 6 kHz actually
+  // split at 4.3 kHz and asking for 8 kHz split at 5.8 kHz - both well below the
+  // sibilance band, which meant the de-esser ducked vowel body and dulled the
+  // voice instead of taming "s". It is now the requested frequency itself,
+  // clamped so the split is always musically usable and inside Nyquist.
+  const crossoverHz = clamp(cfg.frequencyHz, 4000, Math.min(10000, sr / 2 - 400));
   const butterQ = Math.SQRT1_2;
   const lp = lowpassBiquad(crossoverHz, butterQ, sr);
   const hp = highpassBiquad(crossoverHz, butterQ, sr);
@@ -1085,6 +1091,8 @@ export function applyVocalReverb(data: AudioData, cfg: VocalEffectsConfig['rever
   const dry = 1 - wet * 0.35;
   const damp = clamp(cfg.damping, 0, 100) / 100;
   const preDelay = Math.max(0, Math.round((clamp(cfg.preDelayMs, 0, 80) / 1000) * sr));
+  // 0/absent means "do not cut", so old projects are bit-identical.
+  const feedHighPassHz = clamp(cfg.lowCutHz ?? 0, 0, 400);
 
   // Let the tail ring past the end of the input.
   //
@@ -1097,14 +1105,47 @@ export function applyVocalReverb(data: AudioData, cfg: VocalEffectsConfig['rever
   const tailSamples = Math.min(Math.round(tailSeconds * sr), Math.round(4 * sr));
   const total = len + tailSamples;
 
-  // Style-calibrated Schroeder/Freeverb prime comb & allpass times (ms)
-  const combMs = cfg.style === 'plate'
+  // Style-calibrated Schroeder/Freeverb prime comb & allpass times (ms).
+  //
+  // These BASE times describe a mid-sized room. The actual delays are scaled by
+  // `size` below. Scaling the delays is what changes the physical space; scaling
+  // only the decay (which is all this used to do) just makes a small room ring
+  // longer, which is why a hall preset could still sound boxy.
+  const baseCombMs = cfg.style === 'plate'
     ? [23.1, 27.9, 31.3, 35.7]
     : cfg.style === 'room'
       ? [19.4, 24.7, 28.9, 33.1]
       : [31.7, 37.3, 43.1, 49.9]; // hall
-  const apMs = cfg.style === 'plate' ? [4.7, 2.3] : [5.5, 1.9];
+  const baseApMs = cfg.style === 'plate' ? [4.7, 2.3] : [5.5, 1.9];
 
+  /**
+   * Physical scale of the space.
+   *
+   * size 0 -> 0.5x (a tight booth), 50 -> 1x (the base room), 100 -> 2.2x.
+   * At 100 the hall's first comb is about 110 ms, which is unmistakably a
+   * large hall: reflections that late cannot read as a small room, and a vocal
+   * in it sits far back. Beyond about 2.2x a vocal stops sounding placed in a
+   * space and starts sounding smeared, so the ceiling is deliberate.
+   */
+  // An ABSENT size is not the same as size 50.
+  //
+  // size 50 means "the base room these comb times describe". An absent size
+  // means "a project saved before this parameter existed", and those projects
+  // had a space that grew with the decay time. Inferring a proportional size
+  // keeps them sounding as they did, instead of quietly giving every old
+  // preset a much smaller room than it had. A 3.6 s preset lands near the
+  // middle, a 2 s one in a small room, a 6 s one in a hall.
+  const sizePct = clamp(cfg.size ?? 22 + (clamp(cfg.seconds, 0.2, 8) / 4) * 56, 0, 100);
+  // 0.5x at the smallest, 2.2x at the largest. Exponential because perceived
+  // size tracks the RATIO of reflection times, not their difference.
+  const sizeScale = 0.5 * Math.pow(2.2 / 0.5, sizePct / 100);
+
+  const combMs = baseCombMs.map((ms) => ms * sizeScale);
+  const apMs = baseApMs.map((ms) => ms * sizeScale);
+
+  // Decay is driven by the requested tail time, not by the room scale: that is
+  // what lets "large hall, short decay" and "small room, long decay" be
+  // different sounds instead of one knob.
   const roomScale = clamp(cfg.seconds / 3.5, 0.12, 1.0);
   const feedbacks = combMs.map((_, idx) => clamp(0.68 + roomScale * 0.24 - idx * 0.008, 0.5, 0.94));
   const dampCoeff = clamp(0.15 + damp * 0.65, 0.1, 0.85);
@@ -1122,12 +1163,19 @@ export function applyVocalReverb(data: AudioData, cfg: VocalEffectsConfig['rever
       idx: 0,
     }));
 
+    // High-pass the FEED, never the dry. Bass that enters a hall builds up and
+    // turns a vocal to mud; removing it before the tail is cleaner than
+    // filtering the wet output, because by then it has already smeared.
+    const highPassedInput = feedHighPassHz > 25
+      ? filterBiquad(filterBiquad(input, highpassBiquad(feedHighPassHz, Math.SQRT1_2, sr)), highpassBiquad(feedHighPassHz, Math.SQRT1_2, sr))
+      : input;
+
     const out = new Float32Array(total);
     for (let i = 0; i < total; i++) {
       // Past the end of the recording the dry path is silent and only the comb
       // network keeps running: that is the tail.
       const drySample = i < len ? input[i] : 0;
-      const feed = i >= preDelay && i - preDelay < len ? input[i - preDelay] : 0;
+      const feed = i >= preDelay && i - preDelay < len ? highPassedInput[i - preDelay] : 0;
       let wetSum = 0;
       for (let c = 0; c < combs.length; c++) {
         const comb = combs[c];
@@ -1302,8 +1350,17 @@ export function applyTrackAutomation(
     const requestedEdge = Math.round((clamp(region.transitionMs ?? region.pan.transitionMs ?? 40, 0, 500) / 1000) * sr);
     const edge = Math.min(requestedEdge, Math.floor(regionLen / 4));
 
-    const nextL = new Float32Array(current.channels[0]);
-    const nextR = new Float32Array(current.channels[1]);
+    // The buffer must be able to HOLD the tail. A long hall on a region that
+    // ends at the last sample of the clip used to write its tail past the end
+    // of `nextL` and silently drop it, so an exported file lost the reverb
+    // exactly where it is most obvious - the end of the take. Room is reserved
+    // here for however much tail the processed region actually produced.
+    const tailLength = Math.max(0, processed.length - (localStart + regionLen));
+    const neededLength = Math.max(current.length, endSample + tailLength);
+    const nextL = new Float32Array(neededLength);
+    const nextR = new Float32Array(neededLength);
+    nextL.set(current.channels[0]);
+    nextR.set(current.channels[1]);
     const srcL = processed.channels[0];
     const srcR = processed.channels[1];
 

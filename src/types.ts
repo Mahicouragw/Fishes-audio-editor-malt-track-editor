@@ -181,6 +181,29 @@ export interface VocalEffectsConfig {
     preDelayMs: number;
     damping: number; // 0..100%
     wet: number; // 0..100%
+    /**
+     * Physical size of the space, 0..100.
+     *
+     * This is the parameter that decides whether a reverb sounds like a room or
+     * a hall. Before it existed, the comb delays were fixed per style (about
+     * 31-50 ms for "hall") and only the DECAY scaled - so turning the decay up
+     * made a small room ring for longer rather than making a big room. That is
+     * exactly the "still sounds like a small room" problem, and no amount of
+     * pre-delay fixes it, because pre-delay only moves the tail later.
+     *
+     * Optional: a missing value means 50, which reproduces the old fixed
+     * delays, so projects saved before this load unchanged.
+     */
+    size?: number;
+    /**
+     * High-pass on the way INTO the reverb, in Hz.
+     *
+     * Bass builds up in a hall and turns a vocal muddy. Cutting below this
+     * before the tail means the tail is never fed the boom in the first place,
+     * which is cleaner than filtering the wet output afterwards (that only
+     * removes the low end after it has already smeared into the mix).
+     */
+    lowCutHz?: number;
   };
   chorus: {
     enabled: boolean;

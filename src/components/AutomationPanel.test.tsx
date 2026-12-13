@@ -116,6 +116,47 @@ describe('AutomationPanel & Studio Vocal Automation Accessibility (Android TalkB
     expect(screen.getByRole('button', { name: /Save the current chain as a Cinematic Ambience preset/i })).toBeTruthy();
   });
 
+  it('applies Grand Hall Vocal in one action and exposes the hall controls', async () => {
+    render(<StudioHarness />);
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Time Range/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Vocal Effects/i }));
+
+    const presetButton = screen.getByRole('button', { name: /Apply Grand Hall Vocal preset/i });
+    // The accessible name spells out the chain, so a TalkBack user knows what
+    // they are about to apply without having to explore the panel afterwards.
+    expect(presetButton.getAttribute('aria-label')).toMatch(/compressor/i);
+    expect(presetButton.getAttribute('aria-label')).toMatch(/de-esser/i);
+    expect(presetButton.getAttribute('aria-label')).toMatch(/large hall/i);
+
+    await act(async () => {
+      fireEvent.click(presetButton);
+    });
+
+    // The size control is the one that makes it a hall rather than a room, so
+    // it has to be present and labelled.
+    const size = screen.getByLabelText(/Reverb space size/i);
+    expect(size).toBeTruthy();
+    // Pre-delay and the tail low-cut are individually adjustable.
+    expect(screen.getByLabelText(/Reverb pre-delay milliseconds/i)).toBeTruthy();
+    expect(screen.getByLabelText(/Reverb tail low cut/i)).toBeTruthy();
+    // The decay slider must reach a hall-length decay.
+    const decay = screen.getByLabelText(/Reverb decay seconds/i) as HTMLInputElement;
+    expect(Number(decay.max)).toBeGreaterThanOrEqual(8);
+  });
+
+  it('speaks the room size in words, not just a number', async () => {
+    render(<StudioHarness />);
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Time Range/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Vocal Effects/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Apply Grand Hall Vocal preset/i }));
+    });
+    const size = screen.getByLabelText(/Reverb space size/i);
+    // A blind user cannot see the slider position, so the value has to say
+    // "large hall" out loud.
+    expect(size.getAttribute('aria-valuetext')).toMatch(/large hall/i);
+  });
+
   it('saves, renames, applies, and deletes reusable custom automation presets', async () => {
     render(<StudioHarness />);
 
