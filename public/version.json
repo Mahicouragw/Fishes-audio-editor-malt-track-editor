@@ -1,9 +1,8 @@
 {
-  "version_name": "1.6.2",
-  "version_code": 202,
+  "version_name": "1.6.3",
+  "version_code": 203,
   "title": "Update to the latest version",
-  "changelog": "- New Grand Hall Vocal preset: compressor, de-esser, 40 ms pre-delay and a large hall, applied in one tap\n- The reverb has a real Space Size control now - a hall was previously a small room with a longer decay\n- De-esser now targets the sibilance band instead of dulling the voice, and a reverb tail at the end of a clip is no longer cut off on export\n- Version code 202 (v1.6.2); same signing key, so it installs in place over your current app",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.2/wishes-audio-editor-1.6.2.apk",
-  "force_update": false,
-  "sha256": "b4658403b21cc5cda25df12237463a7325b6842eecb42a6a7ad8973e087e61a2"
+  "changelog": "- Vocal effects now run live while the timeline plays - hear the reverb, de-esser and compressor as you edit instead of only after export\n- Live playback is proven sample-for-sample identical to the exported file, so what you hear is what you publish\n- New Telugu Grand Anthem style: a majestic devotional backing with drums and tabla, strummed guitar, wide strings, brass swells and a piano that anchors the singer\n- Version code 203 (v1.6.3); same signing key, so it installs in place over your current app",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.3/wishes-audio-editor-1.6.3.apk",
+  "force_update": false
 }
