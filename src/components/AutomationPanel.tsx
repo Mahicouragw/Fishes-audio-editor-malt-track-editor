@@ -13,6 +13,7 @@ import {
   type Track,
 } from '../types';
 import type { ProjectStore } from '../store/projectStore';
+import { createGrandHallVocalPreset } from '../audio/grandHallVocal';
 import {
   AUTO_PITCH_PRESETS,
   BUILT_IN_AUTOMATION_PRESETS,
@@ -1257,6 +1258,31 @@ export function AutomationPanel({
                 })}
               </div>
 
+              {/* Grand Hall Vocal: a large hall that stays dry-forward, so the
+                  lead stays upfront. This is the answer to "pre-delay alone
+                  still sounds like a small room" - size and dry/wet do the
+                  work, not the delay. */}
+              <div className="subpanel stack" role="group" aria-label="Grand Hall Vocal preset">
+                <strong>Grand Hall Vocal</strong>
+                <p className="hint">
+                  A large, wide hall with a long smooth tail, set dry-forward so the lead
+                  vocal stays upfront. Large space and a long decay do the work here —
+                  pre-delay only keeps consonants out of the wash.
+                </p>
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label="Apply Grand Hall Vocal preset: compressor, de-esser, 40 millisecond pre-delay and a large hall reverb at 26 percent wet"
+                  onClick={() => {
+                    const preset = createGrandHallVocalPreset();
+                    updateSelected((r) => ({ ...r, effects: preset.effects }));
+                    store.announce('Applied Grand Hall Vocal');
+                  }}
+                >
+                  Apply Grand Hall Vocal
+                </button>
+              </div>
+
               {/* Cinematic Ambience: the full reusable preset, for vocals and instruments */}
               <div className="subpanel stack" role="group" aria-label="Cinematic Ambience preset">
                 <strong>Cinematic Ambience</strong>
@@ -1354,7 +1380,9 @@ export function AutomationPanel({
                     <input
                       type="range"
                       min={0.4}
-                      max={4.5}
+                      /* 8 s matches the engine's cap. At 4.5 s a large hall
+                         could not be dialled in by hand at all. */
+                      max={8}
                       step={0.1}
                       value={selectedRegion.effects.reverb.seconds}
                       aria-label="Reverb decay seconds"
@@ -1371,6 +1399,60 @@ export function AutomationPanel({
                       value={selectedRegion.effects.reverb.wet}
                       aria-label="Reverb wet mix percentage"
                       onChange={(e) => updateSelected((r) => ({ ...r, effects: { ...r.effects, reverb: { ...r.effects.reverb, wet: Number(e.target.value) } } }), false)}
+                    />
+                  </label>
+                </div>
+                <div className="grid-3">
+                  {/* Size is the control that makes a space large or small.
+                      Decay alone cannot do it: a long decay on a small size is
+                      a small room ringing, which is the complaint this answers. */}
+                  <label className="field">
+                    Space Size ({selectedRegion.effects.reverb.size ?? 50}%)
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={selectedRegion.effects.reverb.size ?? 50}
+                      aria-label={`Reverb space size, ${selectedRegion.effects.reverb.size ?? 50} percent`}
+                      aria-valuetext={
+                        (selectedRegion.effects.reverb.size ?? 50) < 30
+                          ? `small room, ${selectedRegion.effects.reverb.size ?? 50} percent`
+                          : (selectedRegion.effects.reverb.size ?? 50) < 65
+                            ? `medium room, ${selectedRegion.effects.reverb.size ?? 50} percent`
+                            : `large hall, ${selectedRegion.effects.reverb.size ?? 50} percent`
+                      }
+                      onChange={(e) => updateSelected((r) => ({ ...r, effects: { ...r.effects, reverb: { ...r.effects.reverb, size: Number(e.target.value) } } }), false)}
+                    />
+                  </label>
+                  <label className="field">
+                    Pre-Delay ({selectedRegion.effects.reverb.preDelayMs} ms)
+                    <input
+                      type="range"
+                      min={0}
+                      max={80}
+                      step={1}
+                      value={selectedRegion.effects.reverb.preDelayMs}
+                      aria-label="Reverb pre-delay milliseconds"
+                      aria-valuetext={`${selectedRegion.effects.reverb.preDelayMs} milliseconds`}
+                      onChange={(e) => updateSelected((r) => ({ ...r, effects: { ...r.effects, reverb: { ...r.effects.reverb, preDelayMs: Number(e.target.value) } } }), false)}
+                    />
+                  </label>
+                  <label className="field">
+                    Tail Low Cut ({selectedRegion.effects.reverb.lowCutHz ?? 0} Hz)
+                    <input
+                      type="range"
+                      min={0}
+                      max={300}
+                      step={5}
+                      value={selectedRegion.effects.reverb.lowCutHz ?? 0}
+                      aria-label="Reverb tail low cut, in hertz"
+                      aria-valuetext={
+                        (selectedRegion.effects.reverb.lowCutHz ?? 0) === 0
+                          ? 'off'
+                          : `${selectedRegion.effects.reverb.lowCutHz} hertz, removes rumble from the tail`
+                      }
+                      onChange={(e) => updateSelected((r) => ({ ...r, effects: { ...r.effects, reverb: { ...r.effects.reverb, lowCutHz: Number(e.target.value) } } }), false)}
                     />
                   </label>
                 </div>

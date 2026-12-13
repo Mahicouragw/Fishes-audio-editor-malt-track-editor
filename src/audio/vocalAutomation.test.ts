@@ -471,7 +471,11 @@ describe('Additional Vocal Effects (Reverb, Chorus, Doubler, Widener, EQ, Compre
     for (const preset of BUILT_IN_AUTOMATION_PRESETS) {
       const region = createAutomationRegion({ start: 0.1, end: 0.9, preset });
       const out = applyTrackAutomation(vocal, [region], 0, 0);
-      expect(out.length).toBe(vocal.length);
+      // NOT exactly `vocal.length` any more. A reverb region whose tail runs
+      // past the end of the clip now extends the buffer to hold that tail,
+      // instead of writing it past the end and dropping it. The old assertion
+      // required the truncation, so it protected the bug.
+      expect(out.length).toBeGreaterThanOrEqual(vocal.length);
       expect(out.channels).toHaveLength(2);
       expect(Number.isFinite(peak(out))).toBe(true);
       expect(peak(out)).toBeLessThanOrEqual(1.0);

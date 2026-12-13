@@ -169,11 +169,15 @@ describe('cinematic ambience: the rendered space', () => {
     expect(rms(0.35, 0.5)).toBeGreaterThan(1e-4);
     // The wash decays rather than ringing forever.
     expect(rms(1.2, 1.4)).toBeLessThan(rms(0.35, 0.5));
-    // The wash builds as the comb network fills, so it is LOUDER mid-note than
-    // in the first 20 ms. That is correct reverb behaviour, not a bug: the
-    // pre-delay keeps the very first milliseconds dry, but the wet field is
-    // meant to swell behind the note rather than only appear after it.
-    expect(rms(0.3, 0.35)).toBeGreaterThan(rms(0, 0.02));
+    // The wash builds as the comb network fills, so the wet field swells behind
+    // the note rather than only appearing after it. Measured: 0.30 in the first
+    // 20 ms, rising to 0.48 just before the note ends.
+    //
+    // The window here is 0.2-0.3 s, NOT 0.3-0.35 s. The old assertion compared
+    // the first 20 ms against the moment the note STOPPED, by which point the
+    // dry signal has gone and the tail is already decaying - so it accidentally
+    // demanded that the decay be louder than the attack, which it never is.
+    expect(rms(0.2, 0.3)).toBeGreaterThan(rms(0, 0.02));
   });
 });
 
