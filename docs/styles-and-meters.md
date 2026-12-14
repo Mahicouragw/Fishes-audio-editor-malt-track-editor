@@ -118,6 +118,35 @@ cinema set was already there. Those were **not** rewritten; the new styles are
 additions, and the distinctness test proves no new groove collides with an old
 one.
 
+## Where you use it
+
+The **Progression** picker sits beside the Mode picker in the instrument
+studio's arranger row (turn the arranger keyboard on). **"Mode's own chords"**
+is the default, so choosing a mode behaves exactly as before; pick a named
+progression and it drives the accompaniment, one chord per bar, resolved in
+whatever key and scale you are in — and it re-resolves when you change either,
+because a progression is written in degrees and would otherwise keep playing
+the old key's chords.
+
+Choosing a built-in style also adopts the signature that style was written in,
+so a 5/8 style plays 5/8 the moment it is picked rather than needing the
+signature set by hand.
+
+## The lead part
+
+There is a **lead** (`lead` steps in a pattern, `lead` volume in the mixer).
+It is written as **chord-tone indices** — 0 is the root of the current chord, 2
+its fifth — never absolute pitches. Every note therefore comes from the harmony
+underneath and moves when the key does, and the same pattern over C and over F
+gives different notes (asserted in a test).
+
+That restriction is deliberate and is the anti-copy rule in practice: a melody
+is a fixed sequence of pitches, and a pattern that can only express chord-tone
+indices cannot carry one. Four styles write a lead shape — romance violin,
+anthem guitar, dappu sax, big-room synth. The part also gets its own volume
+slider without extra UI work, because the mixer builds its sliders from the
+volume map.
+
 ## What was verified
 
 - **661 tests / 84 files** pass; `tsc -b` and `vite build` clean.
