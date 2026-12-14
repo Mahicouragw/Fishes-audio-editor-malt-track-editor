@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
+import type { Connect, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 /**
@@ -26,6 +27,36 @@ function appVersion(): { name: string; code: number } {
 
 const version = appVersion();
 
+/**
+ * Standalone pages that live under `public/`.
+ *
+ * `public/loop-studio/index.html` is a self-contained page, not a route of this
+ * SPA. Vite's dev server answers `/loop-studio/` from the SPA fallback, so the
+ * directory URL showed the EDITOR instead of the loop studio - a wrong-page bug
+ * that only shows up when someone types the short URL. In production the file is
+ * copied to the same path and served directly by the host, so only dev needs
+ * this; it must not change how the app itself is served.
+ */
+const STANDALONE_PAGES = ['loop-studio'];
+
+function standalonePages(): Plugin {
+  return {
+    name: 'standalone-public-pages',
+    configureServer(server) {
+      // `Connect.NextFunction` and `Connect.IncomingMessage` are Vite's own
+      // types for exactly this hook, so no hand-rolled shape is needed (and a
+      // hand-rolled one does not typecheck against the real middleware).
+      const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
+        const path = (req.url ?? '').split('?')[0];
+        const match = STANDALONE_PAGES.find((page) => path === `/${page}` || path === `/${page}/`);
+        if (match) req.url = `/${match}/index.html`;
+        next();
+      };
+      server.middlewares.use(rewrite);
+    },
+  };
+}
+
 export default defineConfig({
   // Relative base works both at a domain root and under GitHub Pages project paths.
   base: './',
@@ -33,7 +64,7 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(version.name),
     __APP_VERSION_CODE__: JSON.stringify(version.code),
   },
-  plugins: [react()],
+  plugins: [react(), standalonePages()],
   worker: { format: 'es' },
   preview: { host: '0.0.0.0', allowedHosts: true },
   server: { host: '0.0.0.0', allowedHosts: true },

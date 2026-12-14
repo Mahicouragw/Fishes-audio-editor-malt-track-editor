@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0e1020" />
+<title>Loop Studio — 24 scales</title>
+<style>
+  /* Mobile-first. Everything sizes from the viewport so it works in a phone
+     browser and in an Android WebView without a rebuild. */
+  :root {
+    --bg: #0e1020;
+    --panel: #171a2e;
+    --panel-2: #1f2340;
+    --line: #2b3054;
+    --text: #eef0ff;
+    --muted: #9aa0c8;
+    --accent: #7c8cff;
+    --accent-2: #5be0c0;
+    --warn: #ffc861;
+    --error: #ff7a7a;
+    --radius: 14px;
+    --tap: 44px; /* Android/Material minimum touch target */
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Telugu", sans-serif;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    overscroll-behavior: none;
+  }
+  .wrap { max-width: 620px; margin: 0 auto; padding: 16px 14px 40px; }
+  header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+  h1 { font-size: 19px; margin: 0; letter-spacing: 0.2px; }
+  .sub { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px; margin-bottom: 12px;
+  }
+  .card h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.9px;
+    color: var(--muted); margin: 0 0 10px; font-weight: 700;
+  }
+
+  /* Transport */
+  .transport { display: flex; align-items: center; gap: 12px; }
+  #playBtn {
+    width: 64px; height: 64px; flex: 0 0 64px; border-radius: 50%;
+    border: none; cursor: pointer; position: relative;
+    background: linear-gradient(145deg, var(--accent), #5a63d8);
+    color: #fff; box-shadow: 0 6px 18px rgba(90, 99, 216, 0.45);
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+  #playBtn:active { transform: scale(0.94); }
+  #playBtn:disabled { opacity: 0.45; box-shadow: none; cursor: default; }
+  #playBtn svg { width: 26px; height: 26px; display: block; margin: 0 auto; fill: currentColor; }
+  #playBtn .label {
+    position: absolute; inset: auto 0 -20px 0; font-size: 10.5px;
+    color: var(--muted); text-align: center;
+  }
+  .loop-info { flex: 1; min-width: 0; }
+  .loop-name {
+    font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .loop-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .badge {
+    display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
+    background: rgba(91, 224, 192, 0.14); color: var(--accent-2); border: 1px solid rgba(91,224,192,0.3);
+    margin-left: 6px; vertical-align: 1px;
+  }
+
+  /* Bars: a small live indicator so "is it actually looping" is visible */
+  .meter { display: flex; gap: 2px; height: 22px; align-items: flex-end; margin-top: 12px; }
+  .meter i {
+    flex: 1; background: var(--line); border-radius: 2px 2px 0 0; height: 20%;
+    transition: height 0.08s linear, background 0.2s;
+  }
+  .meter i.on { background: var(--accent); }
+
+  /* Scales */
+  .scale-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .scale-btn {
+    min-height: var(--tap); border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px;
+    font-weight: 600; cursor: pointer; padding: 6px 2px; line-height: 1.15;
+  }
+  .scale-btn small { display: block; font-size: 9.5px; font-weight: 500; color: var(--muted); margin-top: 1px; }
+  .scale-btn[aria-pressed="true"] {
+    background: linear-gradient(160deg, rgba(124,140,255,0.35), rgba(91,224,192,0.18));
+    border-color: var(--accent); color: #fff;
+  }
+  .scale-btn[aria-pressed="true"] small { color: var(--accent-2); }
+  .seg { display: flex; gap: 6px; margin-bottom: 10px; }
+  .seg button {
+    flex: 1; min-height: 38px; border-radius: 9px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); font: inherit; font-size: 12.5px;
+    font-weight: 600; cursor: pointer;
+  }
+  .seg button[aria-selected="true"] { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+
+  /* Sliders */
+  .row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+  .row label { flex: 0 0 74px; font-size: 12.5px; color: var(--muted); }
+  .row output { flex: 0 0 52px; text-align: right; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  input[type="range"] {
+    flex: 1; -webkit-appearance: none; appearance: none; height: 30px; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    opacity: 0.85;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--accent); margin-top: -8px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+  }
+  input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); }
+
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  .status { font-size: 12.5px; margin-top: 10px; min-height: 18px; }
+  .status.error { color: var(--error); }
+  .status.warn { color: var(--warn); }
+  .row-split { display: flex; gap: 10px; align-items: center; }
+  select {
+    font: inherit; font-size: 13px; min-height: var(--tap); border-radius: 10px;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line); padding: 0 10px; flex: 1;
+  }
+  .ghost {
+    min-height: var(--tap); padding: 0 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .ghost:active { background: var(--panel-2); }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  /* Respect a user who has asked for less motion. */
+  @media (prefers-reduced-motion: reduce) { #playBtn, .meter i { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Loop Studio</h1>
+    <span class="badge" id="tempoBadge">84 BPM</span>
+  </header>
+  <p class="sub">One sample, 24 scales, no gaps. Trimmed, spliced and transposed in your browser.</p>
+
+  <section class="card">
+    <h2>Transport</h2>
+    <div class="transport">
+      <button id="playBtn" aria-label="Play loop" aria-pressed="false" disabled>
+        <svg id="playIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <span class="label" id="playLabel">Loading</span>
+      </button>
+      <div class="loop-info">
+        <div class="loop-name" id="loopName">Mahender — Untitled</div>
+        <div class="loop-meta" id="loopMeta">Reading the file…</div>
+      </div>
+    </div>
+    <div class="meter" id="meter" aria-hidden="true"></div>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>Scale</h2>
+    <div class="seg" role="tablist" aria-label="Scale quality">
+      <button role="tab" id="tabMajor" aria-selected="true" aria-controls="scaleGrid">Major</button>
+      <button role="tab" id="tabMinor" aria-selected="false" aria-controls="scaleGrid">Minor</button>
+    </div>
+    <div class="scale-grid" id="scaleGrid" role="group" aria-label="Choose a scale"></div>
+    <div class="row-split" style="margin-top:12px">
+      <label for="rootSel" class="sr-only">Original root of the sample</label>
+      <select id="rootSel" aria-label="Original root of the sample"></select>
+      <button class="ghost" id="autoRoot" title="Use the pitch content to suggest a root">Detect</button>
+    </div>
+    <p class="hint" id="rootHint">Set the sample's original root once; every scale is measured from it.</p>
+  </section>
+
+  <section class="card">
+    <h2>Mix</h2>
+    <div class="row">
+      <label for="vol">Volume</label>
+      <input id="vol" type="range" min="0" max="100" value="80" aria-describedby="volOut" />
+      <output id="volOut" for="vol">80%</output>
+    </div>
+    <div class="row">
+      <label for="tempo">Tempo</label>
+      <input id="tempo" type="range" min="60" max="120" step="1" value="84" />
+      <output id="tempoOut" for="tempo">84</output>
+    </div>
+    <p class="hint">Tempo changes playback speed without changing pitch. It keeps the loop length exact so the beat never drifts.</p>
+  </section>
+</div>
+
+<script>
+/* ============================================================================
+   Loop Studio - self-contained engine.
+
+   No CDN, no build step: this file runs from a plain <script> tag in a browser,
+   inside an Android WebView or a Capacitor shell. It is written so the parts
+   that do not need the DOM can be tested, and so the reasons for the choices are
+   next to the choices.
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ constants
+  const PITCH_CLASSES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const MAJOR = [0,2,4,5,7,9,11];
+  const MINOR = [0,2,3,5,7,8,10];
+  const SAMPLE_URL = '../audio/loop-sample.m4a';
+  /** The sample is 16 bars at 84 BPM (45.86 s of music -> 16.05 bars). */
+  const SAMPLE_BPM = 84;
+  const FRAME = 2048, HOP = 512;
+
+  // ------------------------------------------------------------------ utilities
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  /** Shortest signed distance in semitones, so a shift never drags an octave. */
+  function semitonesFrom(fromPc, toPc) {
+    const raw = ((toPc - fromPc) % 12 + 12) % 12;
+    return raw > 6 ? raw - 12 : raw;
+  }
+
+  /** Where the music starts and stops, in samples, relative to the file's peak. */
+  function findMusicBounds(channels, sampleRate, opts) {
+    opts = opts || {};
+    const thresholdDb = opts.thresholdDb == null ? -26 : opts.thresholdDb;
+    const frameSize = Math.max(1, Math.round(0.01 * sampleRate));
+    const total = channels[0] ? channels[0].length : 0;
+    const frames = Math.max(1, Math.floor(total / frameSize));
+    const rms = new Float32Array(frames);
+    for (let f = 0; f < frames; f++) {
+      const s = f * frameSize, e = Math.min(s + frameSize, total);
+      let sum = 0;
+      for (let c = 0; c < channels.length; c++) {
+        const d = channels[c];
+        for (let i = s; i < e; i++) sum += d[i] * d[i];
+      }
+      rms[f] = Math.sqrt(sum / (Math.max(1, e - s) * channels.length));
+    }
+    let peak = 0;
+    for (let i = 0; i < frames; i++) if (rms[i] > peak) peak = rms[i];
+    const floor = peak * Math.pow(10, thresholdDb / 20);
+    const sustain = Math.max(1, Math.round(0.12 * sampleRate / frameSize));
+    let first = -1, last = -1;
+    for (let i = 0; i < frames; i++) {
+      if (rms[i] > floor) {
+        last = i;
+        if (first < 0) {
+          const end = Math.min(frames, i + sustain);
+          let held = 0;
+          for (let j = i; j < end; j++) if (rms[j] > floor) held++;
+          if (held >= (end - i) * 0.8) first = i;
+        }
+      }
+    }
+    if (first < 0) return { start: 0, end: total };
+    return { start: first * frameSize, end: Math.min(total, (last + 1) * frameSize) };
+  }
+
+  /**
+   * Cut to [start,end) and crossfade the decay past `end` under the head, so the
+   * join is a taper rather than a step. Never pads with silence.
+   */
+  function spliceLoop(channels, start, end, sampleRate, crossfadeSec) {
+    const total = channels[0] ? channels[0].length : 0;
+    start = clamp(start, 0, total);
+    end = clamp(end, start, total);
+    const want = Math.max(0, Math.round(crossfadeSec * sampleRate));
+    const room = total - end;
+    const fade = Math.min(want, room, Math.max(0, end - start - 1));
+    const keep = end - start - fade;
+    const outLen = Math.max(1, keep + fade);
+    const out = channels.map(function (data) {
+      const dest = new Float32Array(outLen);
+      for (let i = 0; i < keep; i++) dest[i] = data[start + i] || 0;
+      for (let i = 0; i < fade; i++) {
+        const t = (i + 0.5) / fade;
+        const fo = Math.cos(t * Math.PI / 2);
+        const fi = Math.sin(t * Math.PI / 2);
+        dest[keep + i] = (data[end + i] || 0) * fo + (data[start + i] || 0) * fi;
+      }
+      return dest;
+    });
+    return { channels: out, length: outLen, crossfadeSec: fade / sampleRate };
+  }
+
+  /** Remove DC bias, which would make the loop point a step. */
+  function removeDc(channels) {
+    for (let c = 0; c < channels.length; c++) {
+      const d = channels[c];
+      let sum = 0;
+      for (let i = 0; i < d.length; i++) sum += d[i];
+      const mean = sum / d.length;
+      for (let i = 0; i < d.length; i++) d[i] -= mean;
+    }
+  }
+
+  /** Weighted pitch-class histogram: which notes the sample actually holds. */
+  function pitchClasses(channels, sampleRate) {
+    const data = channels[0];
+    const hist = new Float32Array(12);
+    if (!data || !data.length) return hist;
+    const win = Math.min(4096, Math.max(1024, Math.round(0.08 * sampleRate)));
+    const hop = Math.floor(win / 2);
+    const lo = Math.floor(sampleRate / 1200);
+    const hi = Math.min(win - 2, Math.floor(sampleRate / 90));
+    for (let s = 0; s + win < data.length; s += hop) {
+      let energy = 0;
+      for (let i = 0; i < win; i++) energy += data[s + i] * data[s + i];
+      if (energy / win < 1e-6) continue;
+      let bestLag = -1, bestVal = -1;
+      for (let lag = lo; lag <= hi; lag++) {
+        let sum = 0, norm = 0;
+        for (let i = 0; i < win - lag; i++) {
+          sum += data[s + i] * data[s + i + lag];
+          norm += data[s + i + lag] * data[s + i + lag];
+        }
+        const v = norm > 0 ? sum / Math.sqrt(norm * (energy + 1e-12)) : 0;
+        if (v > bestVal) { bestVal = v; bestLag = lag; }
+      }
+      if (bestLag <= 0 || bestVal < 0.45) continue;
+      const midi = 69 + 12 * Math.log2((sampleRate / bestLag) / 440);
+      hist[((Math.round(midi) % 12) + 12) % 12] += bestVal * Math.sqrt(energy / win);
+    }
+    return hist;
+  }
+
+  // ------------------------------------------------------- FFT + phase vocoder
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len, wr0 = Math.cos(ang), wi0 = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let wr = 1, wi = 0;
+        for (let j = 0; j < len / 2; j++) {
+          const ur = re[i + j], ui = im[i + j];
+          const vr = re[i + j + len / 2] * wr - im[i + j + len / 2] * wi;
+          const vi = re[i + j + len / 2] * wi + im[i + j + len / 2] * wr;
+          re[i + j] = ur + vr; im[i + j] = ui + vi;
+          re[i + j + len / 2] = ur - vr; im[i + j + len / 2] = ui - vi;
+          const nr = wr * wr0 - wi * wi0; wi = wr * wi0 + wi * wr0; wr = nr;
+        }
+      }
+    }
+  }
+  function ifft(re, im) {
+    for (let i = 0; i < im.length; i++) im[i] = -im[i];
+    fft(re, im);
+    const inv = 1 / re.length;
+    for (let i = 0; i < re.length; i++) { re[i] *= inv; im[i] = -im[i] * inv; }
+  }
+  const hannWin = (function () {
+    const w = new Float64Array(FRAME);
+    for (let i = 0; i < FRAME; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / FRAME);
+    return w;
+  })();
+  const wrapPhase = (p) => p - 2 * Math.PI * Math.round(p / (2 * Math.PI));
+
+  /**
+   * Stretch by `stretch` (>1 longer) without changing pitch. Phase is advanced
+   * by each partial's own measured frequency, so overlapping frames reinforce
+   * instead of cancelling - that cancellation is the wobble a naive splice gives.
+   */
+  function timeStretch(channels, stretch) {
+    const length = channels[0] ? channels[0].length : 0;
+    if (!length || Math.abs(stretch - 1) < 1e-9) return channels.map((c) => new Float32Array(c));
+    const outLen = Math.max(FRAME, Math.round(length * stretch));
+    const synHop = Math.max(1, Math.round(HOP * stretch));
+    const norm = (synHop / HOP) / 1.5;
+    return channels.map(function (input) {
+      const dest = new Float32Array(outLen);
+      const prev = new Float64Array(FRAME / 2 + 1);
+      const sum = new Float64Array(FRAME / 2 + 1);
+      const re = new Float64Array(FRAME);
+      const im = new Float64Array(FRAME);
+      const exp = new Float64Array(FRAME / 2 + 1);
+      for (let k = 0; k <= FRAME / 2; k++) exp[k] = 2 * Math.PI * k * HOP / FRAME;
+      let ip = 0, op = 0;
+      while (op + FRAME < outLen && ip + FRAME <= length + HOP) {
+        re.fill(0); im.fill(0);
+        for (let i = 0; i < FRAME; i++) { const idx = ip + i; re[i] = idx < length ? input[idx] * hannWin[i] : 0; }
+        fft(re, im);
+        for (let k = 0; k <= FRAME / 2; k++) {
+          const mag = Math.hypot(re[k], im[k]);
+          const phase = Math.atan2(im[k], re[k]);
+          const d = wrapPhase(phase - prev[k] - exp[k]);
+          prev[k] = phase;
+          const omega = (exp[k] + d) / HOP;
+          sum[k] = wrapPhase(sum[k] + omega * synHop);
+          re[k] = mag * Math.cos(sum[k]); im[k] = mag * Math.sin(sum[k]);
+          if (k > 0 && k < FRAME / 2) { re[FRAME - k] = re[k]; im[FRAME - k] = -im[k]; }
+        }
+        ifft(re, im);
+        for (let i = 0; i < FRAME; i++) { const o = op + i; if (o >= outLen) break; dest[o] += re[i] * hannWin[i] * norm; }
+        ip += HOP; op += synHop;
+      }
+      return dest;
+    });
+  }
+
+  function resample(channels, ratio) {
+    if (Math.abs(ratio - 1) < 1e-9) return channels.map((c) => new Float32Array(c));
+    const length = channels[0] ? channels[0].length : 0;
+    const outLen = Math.max(1, Math.round(length / ratio));
+    return channels.map(function (input) {
+      const dest = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * ratio, j = Math.floor(pos), f = pos - j;
+        const a = input[j] || 0, b = input[j + 1] || 0;
+        dest[i] = a + (b - a) * f;
+      }
+      return dest;
+    });
+  }
+
+  /**
+   * Pitch and/or tempo in one pass. `semitones` moves pitch, `tempoRatio` moves
+   * speed; each is independent because the stretch is `pitch/tempo` and the
+   * resample is `pitch`, so duration comes out as len/tempo whatever the pitch.
+   */
+  function shiftAudio(channels, semitones, tempoRatio) {
+    const length = channels[0] ? channels[0].length : 0;
+    if (!length) return channels.map(() => new Float32Array(0));
+    const tempo = tempoRatio && tempoRatio > 0 ? tempoRatio : 1;
+    const pitch = Math.pow(2, semitones / 12);
+    const stretched = timeStretch(channels, pitch / tempo);
+    const resampled = resample(stretched, pitch);
+    const want = Math.max(1, Math.round(length / tempo));
+    return resampled.map(function (d) {
+      if (d.length === want) return d;
+      const out = new Float32Array(want);
+      out.set(d.subarray(0, Math.min(d.length, want)));
+      return out;
+    });
+  }
+
+  // ------------------------------------------------------------------ the app
+  const els = {
+    play: document.getElementById('playBtn'),
+    playIcon: document.getElementById('playIcon'),
+    playLabel: document.getElementById('playLabel'),
+    name: document.getElementById('loopName'),
+    meta: document.getElementById('loopMeta'),
+    status: document.getElementById('status'),
+    grid: document.getElementById('scaleGrid'),
+    tabMajor: document.getElementById('tabMajor'),
+    tabMinor: document.getElementById('tabMinor'),
+    rootSel: document.getElementById('rootSel'),
+    autoRoot: document.getElementById('autoRoot'),
+    rootHint: document.getElementById('rootHint'),
+    vol: document.getElementById('vol'),
+    volOut: document.getElementById('volOut'),
+    tempo: document.getElementById('tempo'),
+    tempoOut: document.getElementById('tempoOut'),
+    meter: document.getElementById('meter'),
+    tempoBadge: document.getElementById('tempoBadge')
+  };
+
+  const state = {
+    source: null,          // decoded, trimmed loop channels
+    sampleRate: 44100,
+    rootPc: 5,             // F, measured from the sample's own pitch content
+    rootConfidence: 0,
+    quality: 'Major',
+    scaleId: 'FMajor',
+    playing: false,
+    loading: true,
+    ctx: null,
+    master: null,
+    node: null,            // AudioBufferSourceNode
+    nodeGain: null,
+    startedAt: 0,
+    buffer: null,
+    tempo: 1,
+    volume: 0.8,
+    cache: new Map()       // scaleId|tempo -> Float32Array[] (transposed audio)
+  };
+
+  function setStatus(text, kind) {
+    els.status.textContent = text || '';
+    els.status.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function ensureContext() {
+    if (!state.ctx) {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) throw new Error('This browser has no Web Audio support.');
+      state.ctx = new Ctor();
+      state.master = state.ctx.createGain();
+      state.master.gain.value = state.volume;
+      state.master.connect(state.ctx.destination);
+    }
+    return state.ctx;
+  }
+
+  function toAudioBuffer(channels, sampleRate) {
+    const ctx = ensureContext();
+    const len = channels[0] ? channels[0].length : 1;
+    const buf = ctx.createBuffer(Math.max(1, channels.length), Math.max(1, len), sampleRate);
+    for (let c = 0; c < channels.length; c++) buf.copyToChannel(new Float32Array(channels[c]), c);
+    return buf;
+  }
+
+  function currentPhase() {
+    if (!state.ctx || !state.buffer) return 0;
+    const dur = state.buffer.duration;
+    if (dur <= 0) return 0;
+    const elapsed = state.ctx.currentTime - state.startedAt;
+    return ((elapsed % dur) + dur) % dur;
+  }
+
+  /** Start the loop with a gain ramp, never at a hard edge. */
+  function startLoop(phase) {
+    const ctx = ensureContext();
+    if (!state.buffer || state.node) return;
+    const src = ctx.createBufferSource();
+    src.buffer = state.buffer;
+    src.loop = true;                       // gapless: no stream restart
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(gain); gain.connect(state.master);
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(1, now + 0.12);
+    src.start(now, clamp(phase || 0, 0, Math.max(0, state.buffer.duration - 0.001)));
+    state.node = src;
+    state.nodeGain = gain;
+    state.startedAt = now - (phase || 0);
+    state.playing = true;
+    paintTransport();
+  }
+
+  /** Fade, THEN stop: stopping while the ramp is still running clicks. */
+  function stopLoop() {
+    const ctx = state.ctx, src = state.node, gain = state.nodeGain;
+    if (!ctx || !src) { state.playing = false; paintTransport(); return; }
+    const now = ctx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(0, now + 0.18);
+    try { src.stop(now + 0.2); } catch (e) { /* already stopped */ }
+    state.node = null; state.nodeGain = null; state.playing = false;
+    paintTransport();
+  }
+
+  /**
+   * Swap the playing buffer for a transposed one WITHOUT stopping the beat.
+   * The new source starts at the outgoing source's exact loop phase and the two
+   * are crossfaded equal-power, so the pulse is continuous.
+   */
+  function swapBuffer(channels, sampleRate) {
+    const ctx = ensureContext();
+    const buffer = toAudioBuffer(channels, sampleRate);
+    if (!state.playing) { state.buffer = buffer; return; }
+    const phase = currentPhase();
+    const incoming = ctx.createBufferSource();
+    incoming.buffer = buffer;
+    incoming.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    incoming.connect(gain); gain.connect(state.master);
+    const now = ctx.currentTime, swap = 0.06;
+    incoming.start(now, clamp(phase, 0, Math.max(0, buffer.duration - 0.001)));
+    // Linear ramps, not setValueCurveAtTime.
+    //
+    // A second scale change while the first crossfade is still running would
+    // throw InvalidStateError on a curve: the spec refuses an overlapping
+    // curve on the SAME AudioParam, and a quick tap-tap-tap on the scale grid
+    // is exactly how a musician uses this. Ramps can be scheduled and
+    // overridden freely, and over 60 ms the audible difference between a
+    // cos/sin curve and a linear one is nil, so correctness wins here.
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(1, now + swap);
+    if (state.nodeGain) {
+      state.nodeGain.gain.cancelScheduledValues(now);
+      state.nodeGain.gain.setValueAtTime(state.nodeGain.gain.value, now);
+      state.nodeGain.gain.linearRampToValueAtTime(0, now + swap);
+    }
+    try { if (state.node) state.node.stop(now + swap + 0.02); } catch (e) { /* ok */ }
+    state.node = incoming;
+    state.nodeGain = gain;
+    state.buffer = buffer;
+    state.startedAt = now - phase;
+  }
+
+  /** Transposed audio for the current root+scale+tempo, cached. */
+  function audioFor(scaleId, tempo) {
+    const key = scaleId + '|' + tempo.toFixed(3);
+    if (state.cache.has(key)) return state.cache.get(key);
+    const st = semitonesFrom(state.rootPc, PITCH_CLASSES.indexOf(scaleId.replace(/Major|Minor$/, '')));
+    const out = shiftAudio(state.source, st, tempo);
+    state.cache.set(key, out);
+    // Keep the cache small: every entry is a full loop of audio.
+    if (state.cache.size > 8) {
+      const first = state.cache.keys().next().value;
+      if (first !== key) state.cache.delete(first);
+    }
+    return out;
+  }
+
+  function applyScale(scaleId) {
+    state.scaleId = scaleId;
+    const q = /Minor$/.test(scaleId) ? 'Minor' : 'Major';
+    state.quality = q;
+    paintScaleGrid();
+    try {
+      const audio = audioFor(scaleId, state.tempo);
+      swapBuffer(audio, state.sampleRate);
+      const st = semitonesFrom(state.rootPc, PITCH_CLASSES.indexOf(scaleId.replace(/Major|Minor$/, '')));
+      setStatus(scaleId.replace('Major', ' Major').replace('Minor', ' Minor') + (st === 0 ? ' — the original key' : ' — ' + (st > 0 ? '+' : '') + st + ' semitones'), '');
+    } catch (e) {
+      setStatus('Could not change scale: ' + e.message, 'error');
+    }
+  }
+
+  function applyTempo(bpm) {
+    state.tempo = bpm / SAMPLE_BPM;
+    const st = semitonesFrom(state.rootPc, PITCH_CLASSES.indexOf(state.scaleId.replace(/Major|Minor$/, '')));
+    setStatus('Stretching to ' + bpm + ' BPM…', '');
+    try {
+      const audio = shiftAudio(state.source, st, state.tempo);
+      state.cache.set(state.scaleId + '|' + state.tempo.toFixed(3), audio);
+      swapBuffer(audio, state.sampleRate);
+      setStatus(bpm + ' BPM', '');
+    } catch (e) {
+      setStatus('Could not change tempo: ' + e.message, 'error');
+    }
+  }
+
+  // ------------------------------------------------------------------- painting
+  function paintTransport() {
+    const path = state.playing
+      ? 'M7 5h4v14H7zM13 5h4v14h-4z'   // pause icon
+      : 'M8 5v14l11-7z';
+    els.playIcon.innerHTML = '<path d="' + path + '"/>';
+    els.play.setAttribute('aria-pressed', String(state.playing));
+    els.play.setAttribute('aria-label', state.playing ? 'Stop loop' : 'Play loop');
+    els.playLabel.textContent = state.loading ? 'Loading' : state.playing ? 'Stop' : 'Play';
+    els.play.disabled = state.loading;
+    els.meter.querySelectorAll('i').forEach(function (bar) { bar.classList.toggle('on', state.playing); });
+  }
+
+  function paintScaleGrid() {
+    els.grid.innerHTML = '';
+    const quality = state.quality;
+    PITCH_CLASSES.forEach(function (pc) {
+      const id = pc + quality;
+      const btn = document.createElement('button');
+      btn.className = 'scale-btn';
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(state.scaleId === id));
+      btn.innerHTML = pc + '<small>' + quality + '</small>';
+      btn.addEventListener('click', function () { applyScale(id); });
+      els.grid.appendChild(btn);
+    });
+    els.tabMajor.setAttribute('aria-selected', String(quality === 'Major'));
+    els.tabMinor.setAttribute('aria-selected', String(quality === 'Minor'));
+  }
+
+  function paintRootSelect() {
+    els.rootSel.innerHTML = '';
+    PITCH_CLASSES.forEach(function (pc, i) {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = 'Sample root: ' + pc;
+      o.selected = i === state.rootPc;
+      els.rootSel.appendChild(o);
+    });
+  }
+
+  // --------------------------------------------------------------------- loading
+  async function load() {
+    setStatus('Loading and analysing the sample…', '');
+    const ctx = ensureContext();
+    const res = await fetch(SAMPLE_URL);
+    if (!res.ok) throw new Error('Could not fetch the audio (' + res.status + ').');
+    const raw = await res.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(raw);
+    state.sampleRate = decoded.sampleRate;
+
+    // Pull the channels out so the analysis can work on plain arrays.
+    const channels = [];
+    for (let c = 0; c < decoded.numberOfChannels; c++) {
+      channels.push(new Float32Array(decoded.getChannelData(c)));
+    }
+    removeDc(channels);
+    const bounds = findMusicBounds(channels, decoded.sampleRate);
+    const hist = pitchClasses(channels, decoded.sampleRate);
+
+    // The crossfade is one cycle of the sample's strongest pitch, so the join
+    // matches both value and slope; a fixed few ms ticks on a low sustained note.
+    let best = 0, bestW = -1;
+    for (let i = 0; i < 12; i++) if (hist[i] > bestW) { bestW = hist[i]; best = i; }
+    const cycle = 1 / (220 * Math.pow(2, (best - 9) / 12));
+    const spliced = spliceLoop(channels, bounds.start, bounds.end, decoded.sampleRate, clamp(cycle, 0.004, 0.05));
+
+    state.source = spliced.channels;
+    const lead = bounds.start / decoded.sampleRate;
+    const trail = (decoded.length - bounds.end) / decoded.sampleRate;
+
+    // Suggest a root, but never pretend it is certain: the sample is one line.
+    let top1 = -1, top2 = -1, i1 = 0, i2 = 0;
+    for (let i = 0; i < 12; i++) {
+      if (hist[i] > top1) { top2 = top1; i2 = i1; top1 = hist[i]; i1 = i; }
+      else if (hist[i] > top2) { top2 = hist[i]; i2 = i; }
+    }
+    const total = hist.reduce((a, b) => a + b, 0) || 1;
+    const confidence = top1 > 0 ? (top1 - top2) / top1 : 0;
+    void i2;
+    state.rootPc = i1;
+    state.rootConfidence = confidence;
+
+    const dur = spliced.length / decoded.sampleRate;
+    els.name.textContent = 'Mahender — Untitled (BandLab sample)';
+    els.meta.textContent = dur.toFixed(2) + 's loop · ' + SAMPLE_BPM + ' BPM · trimmed ' +
+      lead.toFixed(2) + 's in, ' + trail.toFixed(2) + 's out';
+    paintRootSelect();
+    paintScaleGrid();
+    paintTransport();
+
+    state.loading = false;
+    paintTransport();
+    state.buffer = toAudioBuffer(audioFor(state.scaleId, state.tempo), state.sampleRate);
+    const note = PITCH_CLASSES[i1];
+    if (confidence < 0.25) {
+      els.rootHint.textContent = 'The sample is a single melodic line, so its root is a guess (suggested ' + note +
+        ', only ' + Math.round(confidence * 100) + '% clear). Set it yourself below — then every scale is measured from it.';
+      setStatus('Ready. Suggested root ' + note + ' — please confirm it.', 'warn');
+    } else {
+      els.rootHint.textContent = 'Detected root ' + note + ' (' + Math.round(confidence * 100) + '% clear). Change it if you know better.';
+      setStatus('Ready.', '');
+    }
+  }
+
+  // -------------------------------------------------------------------- wiring
+  els.play.addEventListener('click', async function () {
+    try {
+      await ensureContext();
+      if (state.ctx.state === 'suspended') await state.ctx.resume();
+      if (state.playing) { stopLoop(); setStatus('Stopped.', ''); }
+      else { startLoop(0); setStatus('Looping. Change scale any time — the beat does not stop.', ''); }
+    } catch (e) { setStatus(e.message, 'error'); }
+  });
+
+  els.tabMajor.addEventListener('click', function () {
+    state.quality = 'Major';
+    paintScaleGrid();
+  });
+  els.tabMinor.addEventListener('click', function () {
+    state.quality = 'Minor';
+    paintScaleGrid();
+  });
+
+  els.rootSel.addEventListener('change', function () {
+    state.rootPc = Number(els.rootSel.value);
+    state.cache.clear();
+    applyScale(state.scaleId);
+  });
+
+  els.autoRoot.addEventListener('click', function () {
+    const hist = pitchClasses(state.source, state.sampleRate);
+    let best = 0, bestW = -1;
+    for (let i = 0; i < 12; i++) if (hist[i] > bestW) { bestW = hist[i]; best = i; }
+    state.rootPc = best;
+    state.cache.clear();
+    paintRootSelect();
+    els.rootSel.value = String(best);
+    applyScale(state.scaleId);
+    setStatus('Root set to ' + PITCH_CLASSES[best] + ' from the pitch content.', '');
+  });
+
+  els.vol.addEventListener('input', function () {
+    state.volume = Number(els.vol.value) / 100;
+    els.volOut.textContent = els.vol.value + '%';
+    if (state.master && state.ctx) {
+      state.master.gain.cancelScheduledValues(state.ctx.currentTime);
+      state.master.gain.setTargetAtTime(state.volume, state.ctx.currentTime, 0.02);
+    }
+  });
+
+  let tempoTimer = 0;
+  els.tempo.addEventListener('input', function () {
+    const bpm = Number(els.tempo.value);
+    els.tempoOut.textContent = String(bpm);
+    clearTimeout(tempoTimer);
+    // Debounce: a stretch is CPU work, and doing it on every pixel of a drag
+    // would stutter the audio it is supposed to be improving.
+    tempoTimer = setTimeout(function () { applyTempo(bpm); }, 180);
+  });
+
+  // A tiny meter so it is obvious the loop is running even with the volume down.
+  (function buildMeter() {
+    for (let i = 0; i < 24; i++) els.meter.appendChild(document.createElement('i'));
+  })();
+  setInterval(function () {
+    if (!state.playing || !state.ctx) return;
+    const phase = currentPhase();
+    const dur = state.buffer ? state.buffer.duration : 1;
+    const pos = Math.floor((phase / Math.max(0.001, dur)) * 24);
+    els.meter.querySelectorAll('i').forEach(function (bar, i) {
+      bar.style.height = (i === pos ? 100 : 22 + (i % 3) * 6) + '%';
+    });
+  }, 90);
+
+  // Browsers may start a context suspended; resume on the first gesture.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && state.ctx && state.ctx.state === 'suspended' && state.playing) {
+      state.ctx.resume().catch(function () {});
+    }
+  });
+
+  load().catch(function (e) {
+    state.loading = false;
+    paintTransport();
+    setStatus('Could not load the sample: ' + e.message, 'error');
+    els.meta.textContent = 'The audio failed to load.';
+  });
+})();
+</script>
+</body>
+</html>
