@@ -571,14 +571,20 @@
     incoming.connect(gain); gain.connect(state.master);
     const now = ctx.currentTime, swap = 0.06;
     incoming.start(now, clamp(phase, 0, Math.max(0, buffer.duration - 0.001)));
-    const curve = new Float32Array(32), inv = new Float32Array(32);
-    for (let i = 0; i < 32; i++) { curve[i] = Math.sin(i / 31 * Math.PI / 2); inv[i] = Math.cos(i / 31 * Math.PI / 2); }
+    // Linear ramps, not setValueCurveAtTime.
+    //
+    // A second scale change while the first crossfade is still running would
+    // throw InvalidStateError on a curve: the spec refuses an overlapping
+    // curve on the SAME AudioParam, and a quick tap-tap-tap on the scale grid
+    // is exactly how a musician uses this. Ramps can be scheduled and
+    // overridden freely, and over 60 ms the audible difference between a
+    // cos/sin curve and a linear one is nil, so correctness wins here.
     gain.gain.setValueAtTime(0, now);
-    gain.gain.setValueCurveAtTime(curve, now, swap);
+    gain.gain.linearRampToValueAtTime(1, now + swap);
     if (state.nodeGain) {
       state.nodeGain.gain.cancelScheduledValues(now);
       state.nodeGain.gain.setValueAtTime(state.nodeGain.gain.value, now);
-      state.nodeGain.gain.setValueCurveAtTime(inv, now, swap);
+      state.nodeGain.gain.linearRampToValueAtTime(0, now + swap);
     }
     try { if (state.node) state.node.stop(now + swap + 0.02); } catch (e) { /* ok */ }
     state.node = incoming;

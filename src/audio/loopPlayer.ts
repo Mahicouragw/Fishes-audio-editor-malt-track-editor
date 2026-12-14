@@ -256,21 +256,20 @@ export class LoopPlayer {
     const old = this.source;
     const oldGain = old ? (old as AudioBufferSourceNode & { __gain?: GainNode }).__gain : null;
     incoming.start(now, Math.min(phase, Math.max(0, shifted.duration - 0.001)));
-    // Equal-power: cos/sin rather than a straight line, so the sum does not dip.
+    // Linear ramps, NOT setValueCurveAtTime.
+    //
+    // The spec throws InvalidStateError when a curve overlaps another one still
+    // running on the same AudioParam, and changing scale twice in quick
+    // succession is ordinary use - exactly the moment a user is auditioning
+    // keys. Ramps may be scheduled and overridden freely, and across 60 ms the
+    // difference between a cos/sin curve and a straight line is inaudible, so
+    // the version that cannot throw wins.
     gain.gain.setValueAtTime(0, now);
-    gain.gain.setValueCurveAtTime(
-      new Float32Array(Array.from({ length: 32 }, (_, i) => Math.sin((i / 31) * Math.PI * 0.5))),
-      now,
-      swap,
-    );
+    gain.gain.linearRampToValueAtTime(1, now + swap);
     if (oldGain) {
       oldGain.gain.cancelScheduledValues(now);
       oldGain.gain.setValueAtTime(oldGain.gain.value, now);
-      oldGain.gain.setValueCurveAtTime(
-        new Float32Array(Array.from({ length: 32 }, (_, i) => Math.cos((i / 31) * Math.PI * 0.5))),
-        now,
-        swap,
-      );
+      oldGain.gain.linearRampToValueAtTime(0, now + swap);
     }
     try {
       old?.stop(now + swap + 0.02);

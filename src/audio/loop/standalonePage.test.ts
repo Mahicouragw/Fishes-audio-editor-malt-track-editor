@@ -52,6 +52,17 @@ describe('the standalone loop studio page', () => {
     expect(js).toMatch(/src\.stop\(now \+ 0\.2\)/);
   });
 
+  it('never schedules a gain CURVE, which throws if one is still running', () => {
+    // setValueCurveAtTime() raises InvalidStateError when a curve overlaps
+    // another on the same AudioParam. Changing scale twice quickly - the exact
+    // behaviour of someone auditioning keys - is therefore enough to break a
+    // crossfade built on curves. Linear ramps can be rescheduled at will.
+    const html = readFileSync(pagePath, 'utf8');
+    const js = html.slice(html.indexOf('<script>'));
+    expect(js).not.toMatch(/\.setValueCurveAtTime\(/);
+    expect(js).toMatch(/linearRampToValueAtTime/);
+  });
+
   it('declares a viewport for mobile WebView and respects 44px touch targets', () => {
     const html = readFileSync(pagePath, 'utf8');
     expect(html).toContain('width=device-width');

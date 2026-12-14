@@ -10,7 +10,7 @@ transposition into all 12 major and 12 minor scales.
 | Audio asset | `public/audio/loop-sample.m4a` (987 488 B, byte-identical to the Drive file) |
 | Reusable engine (app) | `src/audio/loopPlayer.ts` |
 | Testable DSP | `src/audio/loop/{trimLoop,phaseVocoder,scales,loopAnalysis}.ts` |
-| Tests | 44 (38 DSP + 6 page-integrity, in `src/audio/loop/*.test.ts`) |
+| Tests | 46 (39 DSP + 7 page-integrity, in `src/audio/loop/*.test.ts`) |
 
 Open the page and press play. No build step, no CDN, no framework: one HTML file
 with a classic `<script>` tag, so it runs from `file://`, a phone browser, an
@@ -123,9 +123,12 @@ one sample of drift per scale change would slide the loop off the beat.
   meant to improve.
 - **24 scale buttons**, major/minor tabs, and a root selector.
 - **Scale changes never stop the beat.** The playing source is untouched; the
-  new buffer starts at the *same loop phase* under an equal-power crossfade and
-  the old one fades out over the same 60 ms. Phase is computed from
-  `currentTime` and the buffer length.
+  new buffer starts at the *same loop phase* under a 60 ms crossfade and the old
+  one fades out over the same span. Phase is computed from `currentTime` and the
+  buffer length. The crossfade uses **linear ramps, not
+  `setValueCurveAtTime`**: the spec throws `InvalidStateError` when one curve
+  overlaps another on the same `AudioParam`, so auditioner's quick tap-tap-tap
+  on the scale grid could break it. A regression test now forbids the curve call.
 
 ## 4. Mobile / WebView details
 
@@ -145,7 +148,7 @@ one sample of drift per scale change would slide the loop off the beat.
 
 **Verified by execution:**
 
-- 44 unit tests (`src/audio/loop/*.test.ts`), including the frequency-accuracy
+- 46 unit tests (`src/audio/loop/*.test.ts`), including the frequency-accuracy
   table above, the exact-length guarantee, the seam-vs-internal-step comparison,
   the blip-rejection rule, and the 24-scale mapping.
 - The **real sample file** through the real pipeline (16 kHz decimation of the
