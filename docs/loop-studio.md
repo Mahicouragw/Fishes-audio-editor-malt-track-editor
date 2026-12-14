@@ -10,7 +10,7 @@ transposition into all 12 major and 12 minor scales.
 | Audio asset | `public/audio/loop-sample.m4a` (987 488 B, byte-identical to the Drive file) |
 | Reusable engine (app) | `src/audio/loopPlayer.ts` |
 | Testable DSP | `src/audio/loop/{trimLoop,phaseVocoder,scales,loopAnalysis}.ts` |
-| Tests | 46 (39 DSP + 7 page-integrity, in `src/audio/loop/*.test.ts`) |
+| Tests | 47 (39 DSP + 8 page-integrity, in `src/audio/loop/*.test.ts`) |
 
 Open the page and press play. No build step, no CDN, no framework: one HTML file
 with a classic `<script>` tag, so it runs from `file://`, a phone browser, an
@@ -122,6 +122,13 @@ one sample of drift per scale change would slide the loop off the beat.
   stretch is real CPU work and doing it per pixel would stutter the audio it is
   meant to improve.
 - **24 scale buttons**, major/minor tabs, and a root selector.
+- **The sample is located from the script URL, not the page URL.** `'../audio/…'`
+  resolves against the *document*, so visiting the slash-less `/loop-studio`
+  made the browser treat `loop-studio` as a file and climb one directory too
+  far — the sample 404ed, which a static host reports as 403 and a dead page.
+  Anchoring to `document.currentScript.src` works for every URL form and for
+  `file://`. A test pins the behaviour.
+
 - **Scale changes never stop the beat.** The playing source is untouched; the
   new buffer starts at the *same loop phase* under a 60 ms crossfade and the old
   one fades out over the same span. Phase is computed from `currentTime` and the
@@ -148,7 +155,7 @@ one sample of drift per scale change would slide the loop off the beat.
 
 **Verified by execution:**
 
-- 46 unit tests (`src/audio/loop/*.test.ts`), including the frequency-accuracy
+- 47 unit tests (`src/audio/loop/*.test.ts`), including the frequency-accuracy
   table above, the exact-length guarantee, the seam-vs-internal-step comparison,
   the blip-rejection rule, and the 24-scale mapping.
 - The **real sample file** through the real pipeline (16 kHz decimation of the

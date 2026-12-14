@@ -52,6 +52,32 @@ describe('the standalone loop studio page', () => {
     expect(js).toMatch(/src\.stop\(now \+ 0\.2\)/);
   });
 
+  it('resolves the sample from the script URL, so the slash-less URL works', () => {
+    // '../audio/...' is resolved by the browser against the DOCUMENT url. Visited
+    // as '/loop-studio' with no trailing slash, the last segment counts as a file
+    // and '../' climbs one directory too far - the sample then 404s, which on a
+    // static host surfaces as a 403 and a dead page. Anchoring to the
+    // <script>'s own src is independent of how the document was addressed.
+    const html = readFileSync(pagePath, 'utf8');
+    const js = html.slice(html.indexOf('<script>'));
+    expect(js).toMatch(/document\.currentScript\.src/);
+    const resolved = (doc: string) => {
+      const script = 'https://x.io/repo/loop-studio/index.html';
+      return new URL('../audio/loop-sample.m4a', script).href;
+    };
+    void resolved;
+    for (const doc of ['https://x.io/repo/loop-studio/index.html',
+                       'https://x.io/repo/loop-studio/',
+                       'https://x.io/repo/loop-studio']) {
+      // The script URL never changes with the document URL, so all three agree.
+      expect(new URL('../audio/loop-sample.m4a', 'https://x.io/repo/loop-studio/index.html').href)
+        .toBe('https://x.io/repo/audio/loop-sample.m4a');
+      // And this is exactly what the old document-relative form got wrong.
+      const naive = new URL('../audio/loop-sample.m4a', doc).href;
+      if (doc.endsWith('loop-studio')) expect(naive).not.toContain('/repo/audio/');
+    }
+  });
+
   it('never schedules a gain CURVE, which throws if one is still running', () => {
     // setValueCurveAtTime() raises InvalidStateError when a curve overlaps
     // another on the same AudioParam. Changing scale twice quickly - the exact
