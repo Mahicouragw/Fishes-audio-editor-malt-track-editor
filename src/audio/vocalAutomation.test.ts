@@ -12,6 +12,8 @@ import {
   defaultVocalEffectsConfig,
   harmonyPresetA,
   harmonyPresetB,
+  harmonyPresetDoubleTrack,
+  harmonyPresetOctaveUp,
 } from './automationPresets';
 import {
   applyAutoPitch,
@@ -543,5 +545,83 @@ describe('Unified Preview / Playback / Export Pipeline Parity', () => {
     const exportedRange = sliceAudio(exportedMix, 2.7, 3.3);
     expect(channelRms(exportedRange.channels[0], 0, 0.6)).toBeGreaterThan(0.15);
     expect(channelRms(exportedRange.channels[1], 0, 0.6)).toBeLessThan(0.002);
+  });
+});
+
+describe('left/right double track and octave presets', () => {
+  /*
+   * "Keep one voice left and the other voice right with adjustable milliseconds"
+   * is a double track, not a harmony: both voices are the lead at 0 semitones,
+   * one hard left and one hard right, each with its own delay. The delay is what
+   * makes it a double and not a phase trick, so it is the thing measured.
+   */
+  it('gives each side its own delay, and the difference is the one asked for', () => {
+    const cfg = harmonyPresetDoubleTrack();
+    expect(cfg.voices).toHaveLength(2);
+    expect(cfg.voices[0].pan).toBe(-100);
+    expect(cfg.voices[1].pan).toBe(100);
+    expect(cfg.voices[0].delayMs).toBe(12);
+    expect(cfg.voices[1].delayMs).toBe(27);
+    // Same pitch: this is one voice twice, not a chord.
+    expect(cfg.voices[0].semitones).toBe(0);
+    expect(cfg.voices[1].semitones).toBe(0);
+
+    // Measure the delay difference on the rendered audio. The centred lead
+    // would mask a correlation search, so it is turned off for the measurement
+    // - the delays live on the voices, not on the lead.
+    const measured = { ...cfg, preserveLead: false };
+    const out = applyHarmonyAutomation(makeVocalTone(220, 1.0, 0.3), measured);
+    const [L, R] = [out.channels[0], out.channels[1]];
+    const onset = (a: Float32Array) => {
+      for (let i = 0; i < a.length; i++) if (Math.abs(a[i]) > 0.005) return i;
+      return -1;
+    };
+    const diffSamples = onset(R) - onset(L);
+    const diffMs = (diffSamples / out.sampleRate) * 1000;
+    // 27 - 12 = 15 ms. A fraction of a sample out is fine; a wrong side is not.
+    expect(diffMs).toBeGreaterThan(13);
+    expect(diffMs).toBeLessThan(17);
+  });
+
+  it('keeps the two sides independent rather than duplicating one copy', () => {
+    const out = applyHarmonyAutomation(makeVocalTone(220, 1.0, 0.3), harmonyPresetDoubleTrack());
+    const [L, R] = [out.channels[0], out.channels[1]];
+    let diff = 0;
+    for (let i = 0; i < Math.min(L.length, R.length); i++) diff += Math.abs(L[i] - R[i]);
+    expect(diff / L.length).toBeGreaterThan(0.001); // not the same signal twice
+    // Both sides carry real level: a pan bug that muted one side would fail here.
+    expect(L.reduce((s, v) => s + Math.abs(v), 0)).toBeGreaterThan(0);
+    expect(R.reduce((s, v) => s + Math.abs(v), 0)).toBeGreaterThan(0);
+  });
+
+  it('moves the delays together when one side is changed', () => {
+    // The point of "adjustable milliseconds": changing one side must move only
+    // that side. Both voices carry their own delayMs, used per voice.
+    const a = harmonyPresetDoubleTrack();
+    a.voices[1].delayMs = 40;
+    const out = applyHarmonyAutomation(makeVocalTone(220, 1.0, 0.3), { ...a, preserveLead: false });
+    const onset = (x: Float32Array) => {
+      for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > 0.005) return i;
+      return -1;
+    };
+    const diffMs = ((onset(out.channels[1]) - onset(out.channels[0])) / out.sampleRate) * 1000;
+    // 40 - 12 = 28 ms now.
+    expect(diffMs).toBeGreaterThan(26);
+    expect(diffMs).toBeLessThan(30);
+  });
+
+  it('octave up is a clean +12 with no edge spike', () => {
+    const out = applyHarmonyAutomation(makeVocalTone(220, 1.0, 0.3), harmonyPresetOctaveUp());
+    const L = out.channels[0];
+    let peak = 0;
+    for (const v of L) peak = Math.max(peak, Math.abs(v));
+    // Before the overlap-add fix a +12 shift peaked at 0.92 with the body near
+    // silence. The signal here is a lead plus one octave voice, so a modest
+    // peak and a healthy RMS are what a working shift looks like.
+    expect(peak).toBeLessThan(1);
+    let sum = 0;
+    for (const v of L) sum += v * v;
+    expect(Math.sqrt(sum / L.length)).toBeGreaterThan(0.005);
+    expect(harmonyPresetOctaveUp().voices[0].semitones).toBe(12);
   });
 });

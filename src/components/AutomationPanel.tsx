@@ -28,6 +28,8 @@ import {
   createAutomationRegion,
   harmonyPresetA,
   harmonyPresetB,
+  harmonyPresetDoubleTrack,
+  harmonyPresetOctaveUp,
   makeHarmonyVoice,
   presetFromRegion,
   type VocalEffectPresetId,
@@ -694,6 +696,26 @@ export function AutomationPanel({
                     }}
                   >
                     Preset B (0, +3 @ 23ms, +7 @ 19ms)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      updateSelected((r) => ({ ...r, harmony: harmonyPresetDoubleTrack() }));
+                      store.announce('Loaded Left Right double track: the same voice hard left at 12 milliseconds and hard right at 27 milliseconds. Change each delay in the voice sliders below.');
+                    }}
+                  >
+                    Left / Right Double (12ms left, 27ms right)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      updateSelected((r) => ({ ...r, harmony: harmonyPresetOctaveUp() }));
+                      store.announce('Loaded octave up: your voice, 12 semitones higher, with the formants kept so it still sounds like you.');
+                    }}
+                  >
+                    Octave Up (+12 st)
                   </button>
                 </div>
               </div>

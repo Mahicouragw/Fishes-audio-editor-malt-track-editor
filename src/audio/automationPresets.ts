@@ -180,6 +180,57 @@ export function harmonyPresetB(): HarmonyAutomationConfig {
   };
 }
 
+/**
+ * Left/Right double-track: the SAME voice, twice, one hard left and one hard
+ * right, each with its own delay in milliseconds.
+ *
+ * This is the "keep one voice left and the other right, with adjustable
+ * milliseconds" request. It is deliberately NOT a harmony in pitch: both voices
+ * are the lead at 0 semitones, micro-detuned so they cannot comb-filter. The
+ * width comes from the two delays and the two pans, which is how a real double
+ * track is made - and because the delay lives on the voice, each side can be
+ * moved independently (one at 12 ms, the other at 27 ms, say).
+ *
+ * Why it is not phase-coherent with itself: a 0 ms copy on one side and a 25 ms
+ * copy on the other is the classic Haas trick. Both stay mono sources, so they
+ * never collapse when summed to mono, which a hard-panned stereo-widened voice
+ * does.
+ */
+export function harmonyPresetDoubleTrack(): HarmonyAutomationConfig {
+  return {
+    enabled: true,
+    leadVolume: 100,
+    leadPan: 0,
+    preserveLead: true,
+    preserveFormants: true,
+    voices: [
+      makeHarmonyVoice({ name: 'Left double', semitones: 0, delayMs: 12, volume: 55, pan: -100, detuneCents: -3 }),
+      makeHarmonyVoice({ name: 'Right double', semitones: 0, delayMs: 27, volume: 55, pan: 100, detuneCents: 3 }),
+    ],
+  };
+}
+
+/**
+ * Octave up: the singer's own voice an octave higher, formants preserved.
+ *
+ * +12 is the top of the semitone control and the hardest shift to keep natural.
+ * It is here as a preset because the formant restoration and the phase-vocoder
+ * settings matter far more at an octave than at a third, and a player should
+ * not have to find that combination by hand.
+ */
+export function harmonyPresetOctaveUp(): HarmonyAutomationConfig {
+  return {
+    enabled: true,
+    leadVolume: 45,
+    leadPan: 0,
+    preserveLead: true,
+    preserveFormants: true,
+    voices: [
+      makeHarmonyVoice({ name: 'Octave up (+12)', semitones: 12, delayMs: 0, volume: 45, pan: 0, detuneCents: 0 }),
+    ],
+  };
+}
+
 export const AUTO_PITCH_PRESETS: Record<Exclude<AutoPitchPresetId, 'custom'>, {
   label: string;
   description: string;
