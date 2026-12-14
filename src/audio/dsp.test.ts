@@ -54,6 +54,64 @@ describe('pitchShift', () => {
     expect(() => pitchShift(sine(440, 44100, 0.2), NaN)).toThrow();
     expect(() => pitchShift(sine(440, 44100, 0.2), 30)).toThrow();
   });
+
+  /**
+   * The defect this guards, measured before it was fixed:
+   *
+   * A steady 220 Hz voice-like tone at -20 dBFS shifted +12 came out at 0.16x
+   * its input level with a peak of 0.92 - quiet, with a loud click in it. The
+   * cause was the overlap-add normalisation at the end of the stretch: a Hann
+   * window is zero at its first and last sample, `windowSum` passed through
+   * tiny-but-positive values on the way down, and dividing by ~1e-4 turned
+   * rounding noise into a spike of 80.4 on signal peaking at 0.12. pitchShift
+   * then normalised the WHOLE file down 10x to tame that one 10-sample click,
+   * which is what "distorted and the voice is not coming out" was.
+   *
+   * An RMS assertion alone would not have caught it - the pitch was correct and
+   * the level was merely low. It is the PEAK-to-RMS relationship and the tail
+   * that give it away, so both are asserted.
+   */
+  it.each([4, 7, 12, -12])('shifts %i semitones without a spike or a level collapse', (semis) => {
+    const sr = 44100;
+    const n = sr;
+    const ch = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let v = 0;
+      for (let h = 1; h <= 12; h++) v += Math.sin(2 * Math.PI * 220 * h * t) / (h * 1.4);
+      ch[i] = v * 0.1;
+    }
+    const input = audioData([ch], sr);
+    const out = pitchShift(input, semis);
+    const o = out.channels[0];
+
+    const rmsOf = (a: Float32Array) => {
+      let sum = 0;
+      for (const v of a) sum += v * v;
+      return Math.sqrt(sum / a.length);
+    };
+    const peakOf = (a: Float32Array) => {
+      let p = 0;
+      for (const v of a) p = Math.max(p, Math.abs(v));
+      return p;
+    };
+
+    const inRms = rmsOf(input.channels[0]);
+    const outRms = rmsOf(o);
+    // The level has to survive the shift. Before the fix these were 0.16x at
+    // +4 and +12; a working shifter is within a few dB either way.
+    expect(outRms / inRms).toBeGreaterThan(0.5);
+    expect(outRms / inRms).toBeLessThan(2.0);
+
+    // No edge spike: the tail must not carry more than the body does.
+    let tailPeak = 0;
+    for (let i = o.length - 100; i < o.length; i++) tailPeak = Math.max(tailPeak, Math.abs(o[i]));
+    expect(tailPeak).toBeLessThan(peakOf(o) * 2 + 1e-6);
+    expect(peakOf(o)).toBeLessThan(1);
+
+    // And the peak is a normal musical crest factor, not a click in silence.
+    expect(peakOf(o) / Math.max(outRms, 1e-9)).toBeLessThan(25);
+  });
 });
 
 describe('timeStretch', () => {

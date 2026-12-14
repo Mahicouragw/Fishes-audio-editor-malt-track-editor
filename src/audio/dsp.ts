@@ -155,7 +155,23 @@ export function timeStretch(data: AudioData, factor: number, onProgress?: Progre
       if (onProgress && c === 0 && frame % 16 === 0) onProgress(frame / frames, 'Time stretching');
     }
     for (let i = 0; i < outputLength; i++) {
-      output[i] = windowSum[i] > 1e-8 ? output[i] / windowSum[i] : 0;
+      // Overlap-add normalisation needs a coverage guard, not a zero test.
+      //
+      // The Hann window is exactly zero at its first and last sample, so
+      // `windowSum` passes through tiny-but-positive values on its way to zero.
+      // Dividing there amplifies whatever rounding noise is in the output into
+      // a spike. Measured on a steady 220 Hz tone shifted +12: the last frame's
+      // edge band got divided by ~1e-4 and produced a peak of 80.4 on signal
+      // that peaks at 0.12 - and pitchShift's whole-file normalise then scaled
+      // the ENTIRE track down 10x to tame that one 10-sample click. That is
+      // what a +4/+12 shift sounding quiet and distorted actually was.
+      //
+      // Same guard the noise reducer at MIN_WINDOW_COVERAGE already uses: only
+      // divide where the window coverage is meaningful, and elsewhere keep the
+      // un-normalised sum, which IS the correct overlap-add result when the
+      // frames do not cover the sample.
+      if (windowSum[i] > MIN_WINDOW_COVERAGE) output[i] /= windowSum[i];
+      else output[i] = windowSum[i] > 0 ? output[i] : 0;
     }
   }
   return audioData(result, data.sampleRate);
@@ -291,7 +307,23 @@ function timeStretchProfessional(data: AudioData, factor: number, onProgress?: P
       if (onProgress && c === 0 && frame % 8 === 0) onProgress(frame / frames, 'Time stretching with phase-lock');
     }
     for (let i = 0; i < outputLength; i++) {
-      output[i] = windowSum[i] > 1e-8 ? output[i] / windowSum[i] : 0;
+      // Overlap-add normalisation needs a coverage guard, not a zero test.
+      //
+      // The Hann window is exactly zero at its first and last sample, so
+      // `windowSum` passes through tiny-but-positive values on its way to zero.
+      // Dividing there amplifies whatever rounding noise is in the output into
+      // a spike. Measured on a steady 220 Hz tone shifted +12: the last frame's
+      // edge band got divided by ~1e-4 and produced a peak of 80.4 on signal
+      // that peaks at 0.12 - and pitchShift's whole-file normalise then scaled
+      // the ENTIRE track down 10x to tame that one 10-sample click. That is
+      // what a +4/+12 shift sounding quiet and distorted actually was.
+      //
+      // Same guard the noise reducer at MIN_WINDOW_COVERAGE already uses: only
+      // divide where the window coverage is meaningful, and elsewhere keep the
+      // un-normalised sum, which IS the correct overlap-add result when the
+      // frames do not cover the sample.
+      if (windowSum[i] > MIN_WINDOW_COVERAGE) output[i] /= windowSum[i];
+      else output[i] = windowSum[i] > 0 ? output[i] : 0;
     }
   }
   return audioData(result, data.sampleRate);
