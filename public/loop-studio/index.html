@@ -210,7 +210,14 @@
   const PITCH_CLASSES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
   const MAJOR = [0,2,4,5,7,9,11];
   const MINOR = [0,2,3,5,7,8,10];
-  const SAMPLE_URL = '../audio/loop-sample.m4a';
+  // A relative '../audio/...' resolves against the *document* URL. If the page
+  // is reached as '/loop-studio' with no trailing slash, the browser treats
+  // 'loop-studio' as a file and '../' escapes a directory too far, so the
+  // request lands outside the app and 404s (or 403s on a static host). Deriving
+  // the URL from the script's own location works in every form: /loop-studio,
+  // /loop-studio/, /loop-studio/index.html, and a bundled copy under assets/.
+  const SAMPLE_URL = new URL('../audio/loop-sample.m4a',
+    (document.currentScript && document.currentScript.src) || location.href).href;
   /** The sample is 16 bars at 84 BPM (45.86 s of music -> 16.05 bars). */
   const SAMPLE_BPM = 84;
   const FRAME = 2048, HOP = 512;
