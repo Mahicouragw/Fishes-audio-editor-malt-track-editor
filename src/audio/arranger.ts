@@ -168,7 +168,12 @@ export function buildModeProgression(
  */
 export const GRAND_ANTHEM_PROGRESSION_DEGREES = [1, 4, 5, 1, 1, 5, 4, 5] as const;
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
+/**
+ * Pitch-class names. Exported because the progression picker in the UI has to
+ * name a root the same way the chord detector does — two spellings of the same
+ * note in one screen is the kind of bug that looks like a wrong chord.
+ */
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
 export function pitchClass(midi: number): number {
   return ((midi % 12) + 12) % 12;
@@ -992,6 +997,20 @@ export interface PatternStep {
   sleighBells?: boolean;
   /** Soft shaker on this step. */
   shaker?: boolean;
+  /**
+   * Lead / melody note, as a chord-tone index (0 = root, 1 = third, 2 = fifth…).
+   *
+   * A chord tone, never a fixed pitch: the note moves with the harmony and the
+   * scale, so it cannot clash with the chords underneath. It is also not a
+   * quotation of any tune — a lead written as chord-tone steps is a shape the
+   * player puts over any song, and the anti-copy rule applies here too.
+   *
+   * An array so a step can take a two-note turn (a grace note into the beat).
+   */
+  lead?: number[];
+  leadHoldSteps?: number;
+  /** True for a lead step an octave up, for a peak phrase. */
+  leadHigh?: boolean;
 }
 
 export type Pattern = PatternStep[]; // 16 steps
@@ -3321,6 +3340,9 @@ export interface PartVolumes {
   sleighBells: number;
   /** Soft shaker. */
   shaker: number;
+  /** Lead / melody. The studio's sliders are generated from these keys, so
+   *  adding the part here gives it a volume control for free. */
+  lead: number;
 }
 
 export const DEFAULT_VOLUMES: PartVolumes = {
@@ -3335,6 +3357,8 @@ export const DEFAULT_VOLUMES: PartVolumes = {
   bells: 0.8,
   sleighBells: 0.7,
   shaker: 0.55,
+  // Below the pad and the kit: a lead has to be heard, not dominate.
+  lead: 0.65,
 };
 
 export function transposeChord(chord: DetectedChord, semitones: number): DetectedChord {
@@ -3430,6 +3454,11 @@ function cinematicRomancePatterns(): Record<Section, Pattern> {
   mainA[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 2], pianoHoldSteps: 6 };
   mainA[8] = { piano: [1, 2, 3], pianoHoldSteps: 5, strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
   mainA[6] = { ...mainA[6], piano: [2, 3], pianoHoldSteps: 2 };
+  // A lead shape, not a tune: the fifth held, then a turn down to the third.
+  // Every note is a chord tone, so it moves with the harmony and cannot clash.
+  mainA[0] = { ...mainA[0], lead: [2], leadHoldSteps: 6 };
+  mainA[8] = { ...mainA[8], lead: [1], leadHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], lead: [0], leadHoldSteps: 4 };
 
   const mainB = emptyPattern();
   mainB[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 8 };
@@ -3525,6 +3554,8 @@ function guitarAnthemPatterns(): Record<Section, Pattern> {
   mainA[4] = { ...mainA[4], bass: 1, bassHoldSteps: 4 };
   mainA[8] = { ...mainA[8], bass: 2, bassHoldSteps: 4 };
   mainA[12] = { ...mainA[12], bass: 3, bassHoldSteps: 4, guitar: [0, 1, 2, 3], guitarHoldSteps: 4 };
+  // A two-note turn on the last beat: root into fifth. A shape, not a hook.
+  mainA[12] = { ...mainA[12], lead: [0, 2], leadHoldSteps: 4 };
   for (const i of [2, 6, 10, 14]) mainA[i] = { ...mainA[i], drums: ['hihat'] };
   mainA[10] = { ...mainA[10], piano: [0, 2], pianoHoldSteps: 2 };
 
@@ -3565,7 +3596,7 @@ function djBigroomPatterns(): Record<Section, Pattern> {
 
   const mainB = mainA.map((x) => ({ ...x }));
   // The drop: everything lands on the one.
-  mainB[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2], pianoHoldSteps: 4, brass: [0, 2], brassHoldSteps: 4, bass: 0, bassHoldSteps: 4 };
+  mainB[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2], pianoHoldSteps: 4, brass: [0, 2], brassHoldSteps: 4, bass: 0, bassHoldSteps: 4, lead: [2], leadHoldSteps: 4 };
   mainB[8] = { drums: ['kick', 'crash'], piano: [0, 1, 2], pianoHoldSteps: 4, brass: [1, 3], brassHoldSteps: 4, bass: 2, bassHoldSteps: 4 };
   for (const i of [4, 12]) mainB[i] = { drums: ['kick'], piano: [0, 1, 2], pianoHoldSteps: 2 };
 
@@ -3670,6 +3701,9 @@ function danceDappuPatterns(): Record<Section, Pattern> {
   for (const i of [6, 14]) mainA[i] = { ...mainA[i], drums: ['snare'] };
   mainA[6] = { ...mainA[6], tabla: ['dha'] };
   mainA[14] = { ...mainA[14], tabla: ['dha'] };
+  // A folk-style answer line: two chord tones on the offbeat, high.
+  mainA[6] = { ...mainA[6], lead: [1, 2], leadHoldSteps: 2, leadHigh: true };
+  mainA[14] = { ...mainA[14], lead: [0, 1], leadHoldSteps: 2, leadHigh: true };
   for (const i of [1, 5, 9, 13]) mainA[i] = { tabla: ['ge'] };
   for (const i of [3, 7, 11, 15]) mainA[i] = { ...mainA[i], tabla: ['na', 'ti'] };
   mainA[0] = { ...mainA[0], brass: [0, 1], brassHoldSteps: 2 };

@@ -32,7 +32,9 @@ import {
   getAccompanimentModes,
   getAccompanimentMode,
   getCustomStyleMeta,
+  NOTE_NAMES,
   registerCustomStyles,
+  STYLES,
   type DetectedChord,
   type PartVolumes,
   type ScaleContext,
@@ -40,13 +42,17 @@ import {
   type StyleName,
 } from '../audio/arranger';
 import type { SongId } from '../audio/songs';
+import { PROGRESSIONS, chordsForProgression, progressionById } from '../audio/arranger/progressions';
+import { meterById } from '../audio/arranger/meter';
 import type { CustomStyle } from '../types';
 import { StyleEditor } from './StyleEditor';
 import {
+  chordTypeForKeyScale,
   KEYS,
   KEYBOARD_SCALES,
   getScaleDef,
   getScaleNoteNames,
+  keyToPitchClass,
   type KeyboardScaleId,
 } from '../audio/scales';
 import {
@@ -149,6 +155,20 @@ export function InstrumentStudio({
    * chord, which is the whole reason to have a mode at all.
    */
   const [accompanimentMode, setAccompanimentMode] = useState<string>('off');
+  /**
+   * Which named chord progression drives the auto-accompaniment.
+   *
+   * Empty means "use the mode's own progression" — the behaviour before this
+   * picker existed, kept as the default so choosing a mode still does exactly
+   * what it did. Choosing one overrides it for the current key and scale.
+   */
+  const [progressionId, setProgressionId] = useState<string>('');
+  /**
+   * Set when the key or scale changes under a chosen progression. The effect
+   * below re-resolves the progression with the new key once React has applied
+   * it — resolving inside the click handler would read the OLD key.
+   */
+  const [progressionPending, setProgressionPending] = useState<MusicalKey | null>(null);
   const [metronome, setMetronome] = useState(false);
   const [partVolumes, setPartVolumes] = useState<PartVolumes>({ ...DEFAULT_VOLUMES });
   const [currentChord, setCurrentChord] = useState<DetectedChord | null>(null);
@@ -243,6 +263,10 @@ export function InstrumentStudio({
   useEffect(() => {
     accompanimentEngine.setStyle(style);
     accompanimentEngine.setTempo(tempo);
+    // The metre is a real engine parameter now, so it belongs in the same sync
+    // as the tempo. Leaving it out meant a 5/8 style played its ten-step bar in
+    // 4/4 — the pattern and the bar disagreed.
+    accompanimentEngine.setMeter(timeSig);
     accompanimentEngine.setTranspose(transpose);
     accompanimentEngine.setAccompanimentVolume(accompVolume);
     accompanimentEngine.setSplitPoint(splitPoint);
@@ -386,6 +410,52 @@ export function InstrumentStudio({
    * chord progression, so pressing one key in the left hand starts a whole
    * backing rather than a single held chord.
    */
+  /**
+   * Applies a named progression to the auto-accompaniment, in the key and scale
+   * the player is already in.
+   *
+   * This is the part that was missing: the progression catalogue existed and
+   * nothing could reach it. Resolving here means the picker works whether or
+   * not an accompaniment mode is chosen, and it always uses the CURRENT key —
+   * choosing "I-V-vi-IV" in D gives D A B G, not the same four chords as C.
+   */
+  const applyProgression = useCallback(
+    (id: string) => {
+      setProgressionId(id);
+      const progression = progressionById(id);
+      if (!progression) {
+        store.announce('Progression off — using the mode\u2019s own chords.');
+        return;
+      }
+      const keyPc = keyToPitchClass(musicalKey);
+      const def = getScaleDef(musicalScale);
+      const chords = chordsForProgression(
+        progression,
+        def.intervals,
+        keyPc,
+        // The quality a degree takes from THIS scale, so a minor key gives
+        // minor chords and a five-note rag gives the chords it actually holds.
+        (_scaleIndex, degree) => {
+          const root = (keyPc + def.intervals[(degree - 1) % def.intervals.length]) % 12;
+          return chordTypeForKeyScale(root, musicalKey, musicalScale);
+        },
+        (pc) => NOTE_NAMES[pc] ?? String(pc),
+      ).map((c) => ({
+        root: c.root,
+        rootName: NOTE_NAMES[c.root] ?? String(c.root),
+        type: c.type,
+        name: c.name,
+        midiNotes: [c.root],
+        bassMidi: 36 + (((c.bassRoot - 36) % 12) + 12) % 12,
+      }));
+      if (chords.length === 0) return;
+      accompanimentEngine.setAutoProgression(chords);
+      setCurrentChord(chords[0]);
+      store.announce(`${progression.name} in ${musicalKey} ${musicalScale}`);
+    },
+    [musicalKey, musicalScale],
+  );
+
   const applyAccompanimentMode = useCallback((id: string) => {
     setAccompanimentMode(id);
     const mode = getAccompanimentMode(id);
@@ -446,7 +516,20 @@ export function InstrumentStudio({
   const handleKeyChange = useCallback((key: MusicalKey) => {
     setMusicalKey(key);
     store.announce(`Key set to ${key} ${scaleDef.name}`);
-  }, [scaleDef.name, store]);
+    // A chosen progression is written in DEGREES, so it has to follow the key
+    // or "I-V-vi-IV" would keep playing the old key's chords after a change.
+    // Re-applied in an effect rather than here because this callback runs
+    // before the new key has rendered.
+    if (progressionId) setProgressionPending(key);
+  }, [progressionId, scaleDef.name, store]);
+
+  useEffect(() => {
+    if (!progressionPending) return;
+    setProgressionPending(null);
+    // The key state has now rendered, so applying reads the new key.
+    applyProgression(progressionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressionPending]);
 
   const handleScaleChange = useCallback((scaleId: KeyboardScaleId) => {
     setMusicalScale(scaleId);
@@ -459,7 +542,10 @@ export function InstrumentStudio({
         ? `All twelve notes shown for ${musicalKey}`
         : `${musicalKey} ${def.name}: only the ${def.intervals.length} notes of that scale are on the keyboard`,
     );
-  }, [musicalKey, store]);
+    // A progression is built from the scale, so changing the scale changes what
+    // its degrees mean. Re-resolve it rather than leaving the old chords playing.
+    if (progressionId) setProgressionPending(musicalKey);
+  }, [musicalKey, progressionId, store]);
 
   const handleOctaveShift = useCallback((delta: number) => {
     setStartOctave((prev) => {
@@ -1167,6 +1253,39 @@ export function InstrumentStudio({
                 ))}
               </select>
             </label>
+
+            {/*
+              Chord progression. The catalogue has existed since the last change
+              and nothing could reach it; this is the control that makes it real.
+              "Mode's own" stays the default so picking a mode behaves exactly as
+              it did before.
+            */}
+            <label className="mode-picker">
+              <span className="row-caption">Progression</span>
+              <select
+                aria-label="Chord progression"
+                value={progressionId}
+                onChange={(e) => applyProgression(e.target.value)}
+              >
+                <option value="">Mode&rsquo;s own chords</option>
+                {PROGRESSIONS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {p.description}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {progressionId && progressionById(progressionId) && (
+          <div className="mode-banner" role="status">
+            <strong>{progressionById(progressionId)!.name}</strong>
+            <span>{progressionById(progressionId)!.description}</span>
+            <span className="mode-hint">
+              One chord per bar, built from {musicalKey} {musicalScale} — every
+              chord comes from the scale, so none of them can clash with it.
+            </span>
           </div>
         )}
 
@@ -1221,6 +1340,12 @@ export function InstrumentStudio({
               // it at the tempo it was written for.
               const meta = getCustomStyleMeta(s);
               if (meta) setTempo(meta.tempo);
+              // A built-in style was written in a metre. Adopting it means a
+              // 5/8 style really plays 5/8 the moment it is chosen, instead of
+              // needing the player to set the signature by hand (and sounding
+              // wrong until they do).
+              const builtIn = STYLES.find((x) => x.id === s);
+              if (builtIn) setTimeSig(meterById(builtIn.timeSig).id);
             }}
             onEditStyles={() => setShowStyleEditor(true)}
             onSection={(sec) => {

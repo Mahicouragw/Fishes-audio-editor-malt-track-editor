@@ -62,6 +62,12 @@ interface StyleVoice {
    * thickening the middle. Opt-in, so no existing style changes.
    */
   brassVoicing?: 'piano' | 'section';
+  /**
+   * The lead instrument. Optional: a style that does not name one keeps
+   * `solo-violin`, and a style with no `lead` steps in its pattern never
+   * plays it at all, so every existing style is unchanged.
+   */
+  lead?: string;
 }
 
 /** The brass instrument the brass part plays when a style does not name its own. */
@@ -73,9 +79,16 @@ const DEFAULT_VOICE: StyleVoice = {
   bass: 'electric-bass',
   strings: 'string-ensemble',
   drums: 'acoustic-kit',
+  lead: 'solo-violin',
 };
 
 export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
+  // The styles that write a lead line name the instrument that sings it. A
+  // style with no `lead` step never reaches this, so nothing existing changes.
+  'cinematic-romance': { lead: 'solo-violin' },
+  'guitar-anthem': { lead: 'electric-guitar' },
+  'dance-dappu': { lead: 'saxophone' },
+  'dj-bigroom': { lead: 'synthesizer' },
   worship: { piano: 'soft-piano', guitar: 'acoustic-guitar', strings: 'warm-strings', bass: 'fingerstyle-bass' },
   'slow-worship': { piano: 'soft-piano', strings: 'warm-strings', bass: 'fingerstyle-bass' },
   'contemporary-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'warm-strings', drums: 'acoustic-kit' },
@@ -976,6 +989,37 @@ export class AccompanimentEngine {
           group: groupFor('brass'),
         });
       }
+    }
+
+    if (stepData.lead && this.volumes.lead > 0.001) {
+      const velocity = clamp(0.78 * master * this.volumes.lead, 0, 1);
+      const leadDuration = Math.max(stepSec * (stepData.leadHoldSteps ?? 2), 0.3);
+      /*
+       * The lead sings the chord, not a tune.
+       *
+       * The index picks a chord tone from the TOP voicing, so the line rises
+       * and falls as the harmony moves and can never sound a note the chord
+       * does not contain. Written as a pattern of indices, it is a shape any
+       * player can put over any song - which is also why it is not a quotation
+       * of an existing melody, and the anti-copy rule holds here as everywhere.
+       */
+      const leadTones = stepData.leadHigh ? tones.highStrings : tones.strings;
+      stepData.lead.forEach((idx, i) => {
+        const midi = clamp(leadTones[idx % leadTones.length] + 12, 60, 96);
+        events.push({
+          instrumentId: voice.lead ?? 'solo-violin',
+          midi,
+          velocity,
+          // A two-note step reads as a turn: the second note lands on the
+          // beat's second half rather than doubling the first.
+          startTime: startTime + (stepData.lead!.length > 1 ? (i * stepSec) / stepData.lead!.length : 0),
+          duration: stepData.lead!.length > 1 ? leadDuration / stepData.lead!.length : leadDuration,
+          releaseSec: 0.18,
+          // Its own group: a new lead note replaces the last instead of
+          // layering, which is what a monophonic lead instrument does.
+          group: 'lead-line',
+        });
+      });
     }
 
     return events;
