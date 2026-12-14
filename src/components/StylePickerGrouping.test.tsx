@@ -17,7 +17,8 @@ describe('style picker grouping', () => {
         masterVolume={80} accompVolume={70} splitPoint={60} singleFingerMode={false} metronome={false}
         partVolumes={{
           piano: 1, strings: 1, bass: 1, drums: 1, guitar: 1, bells: 1,
-          brass: 1, organ: 1, percussion: 1, sleighBells: 1, shaker: 1,
+          brass: 1, organ: 1, percussion: 1, sleighBells: 1, lead: 0.65,
+            shaker: 1,
         }}
         onStyleChange={() => {}} onSection={() => {}} onTempo={() => {}} onTimeSig={() => {}}
         onTranspose={() => {}} onMasterVolume={() => {}} onAccompVolume={() => {}}

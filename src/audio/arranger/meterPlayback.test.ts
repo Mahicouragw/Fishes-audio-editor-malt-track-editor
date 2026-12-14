@@ -228,6 +228,44 @@ describe('the accompaniment engine counts in the metre it is given', () => {
     expect(peak).toBeGreaterThan(0.001);
   });
 
+  it('plays a lead line from chord tones rather than a fixed pitch', async () => {
+    /*
+     * The lead is the "melody" the request asked for, delivered as something
+     * that cannot be a quotation: every note is a chord tone, chosen by index.
+     * The proof is that the SAME pattern over a different chord produces a
+     * different pitch — a hard-coded melody would give the same note twice.
+     */
+    const instrumentEngine = await makeEngine();
+    const engine = new AccompanimentEngine(instrumentEngine);
+    engine.setStyle('cinematic-romance');
+    engine.setMeter('4/4');
+    // Leave the other parts at their defaults: buildStepEvents returns them all,
+    // and the assertion below looks specifically at the lead's note.
+
+    const pattern = { lead: [2], leadHoldSteps: 4 } as const;
+    const cMajor = { root: 0, rootName: 'C', type: 'major' as const, name: 'C major', midiNotes: [60, 64, 67], bassMidi: 36 };
+    const fMajor = { root: 5, rootName: 'F', type: 'major' as const, name: 'F major', midiNotes: [65, 69, 72], bassMidi: 41 };
+
+    const build = (chord: typeof cMajor) =>
+      (engine as unknown as {
+        buildStepEvents: (d: unknown, c: unknown, t: number, i: number) => Array<{ midi: number; instrumentId: string }>;
+      }).buildStepEvents(pattern, chord, 0, 0);
+
+    const leadOnly = (chord: typeof cMajor) =>
+      build(chord).filter((e) => e.instrumentId === 'solo-violin');
+
+    const inC = leadOnly(cMajor);
+    const inF = leadOnly(fMajor);
+    expect(inC.length).toBeGreaterThan(0);
+    expect(inF.length).toBeGreaterThan(0);
+    // The same pattern over a different chord gives a different pitch: a fixed
+    // melody would give the same note twice.
+    expect(inC[0].midi).not.toBe(inF[0].midi);
+    // And the note is inside the range a lead is voiced in.
+    expect(inC[0].midi).toBeGreaterThanOrEqual(60);
+    expect(inC[0].midi).toBeLessThanOrEqual(96);
+  });
+
   it('renders a 5/8 bar shorter than a 4/4 bar of the same tempo', async () => {
     const instrumentEngine = await makeEngine();
     const engine = new AccompanimentEngine(instrumentEngine);

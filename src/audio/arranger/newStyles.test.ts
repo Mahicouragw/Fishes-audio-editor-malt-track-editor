@@ -143,24 +143,57 @@ describe('the cinema, club and odd-metre styles', () => {
     }
   });
 
-  it('keeps the melody out of it: no style claims a lead line', () => {
+  it('carries only harmony and rhythm parts, never a quoted tune', () => {
     /*
      * The anti-copy rule is standing: only a groove and a harmony may be
-     * borrowed, never a melody or hook. These styles are accompaniment beds —
-     * the assertion is that they carry harmony/rhythm parts and the engine's
-     * own pattern shape, so nothing here is a tune smuggled in as data.
+     * borrowed, never an existing melody, hook or riff.
+     *
+     * `lead` is on this list deliberately and under a constraint. It is a
+     * CHORD-TONE shape — an index into the current chord's voicing, so every
+     * note it plays comes from the harmony underneath and it moves with the
+     * key. That is a different thing from a melody: a melody is a fixed
+     * sequence of pitches, and no pattern here can express one, because the
+     * only pitch-bearing fields are chord-tone indices.
+     *
+     * What this guards is the SHAPE of the data: rhythm parts, harmony parts,
+     * and chord-tone indices. A field that named absolute pitches would be how
+     * a tune gets smuggled in later, and it cannot be added silently.
      */
-    const HARMONY_OR_RHYTHM = new Set([
+    const ALLOWED = new Set([
       'drums', 'tabla', 'tanpura', 'bass', 'guitar', 'piano', 'strings',
       'brass', 'bells', 'sleighBells', 'shaker',
+      'lead', 'leadHoldSteps', 'leadHigh',
     ]);
     for (const id of NEW_STYLES) {
       for (const step of getPattern(id, 'mainA')) {
         for (const key of Object.keys(step)) {
           if (key.endsWith('HoldSteps') || key === 'stringsHigh') continue;
-          expect(HARMONY_OR_RHYTHM.has(key), `${id} carries unexpected part "${key}"`).toBe(true);
+          expect(ALLOWED.has(key), `${id} carries unexpected part "${key}"`).toBe(true);
         }
       }
     }
+  });
+
+  it('writes lead lines as chord tones, so they cannot clash or fix a melody', () => {
+    // Every lead entry is a small non-negative index into the chord voicing.
+    // An absolute MIDI number here would be a melody, and would also sound
+    // wrong the moment the key changed.
+    let leadSteps = 0;
+    for (const id of NEW_STYLES) {
+      for (const step of getPattern(id, 'mainA')) {
+        if (!step.lead) continue;
+        leadSteps++;
+        for (const idx of step.lead) {
+          expect(Number.isInteger(idx)).toBe(true);
+          expect(idx).toBeGreaterThanOrEqual(0);
+          // Chord voicings have a handful of tones; anything past 7 is not a
+          // chord tone and would wrap unpredictably.
+          expect(idx).toBeLessThanOrEqual(7);
+        }
+      }
+    }
+    // At least one style has to actually use the part, or the feature is dead
+    // code with a passing test.
+    expect(leadSteps).toBeGreaterThan(0);
   });
 });
