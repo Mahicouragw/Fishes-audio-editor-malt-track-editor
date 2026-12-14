@@ -1234,7 +1234,12 @@ export function InstrumentStudio({
               accompanimentEngine.setSwing(value);
               store.announce(value === 0 ? 'Swing off, straight time' : `Swing ${Math.round(value * 100)} percent`);
             }}
-            onTimeSig={(sig) => setTimeSig(sig)}
+            onTimeSig={(sig) => {
+              setTimeSig(sig);
+              // Until now this only changed a label: the engine stayed 4/4.
+              accompanimentEngine.setMeter(sig);
+              store.announce(`Time signature ${sig}`);
+            }}
             onTranspose={(semi) => setTranspose(semi)}
             onMasterVolume={(v) => setInstVolume(v)}
             onAccompVolume={(v) => setAccompVolume(v)}

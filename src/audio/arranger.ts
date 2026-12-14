@@ -5,6 +5,7 @@
  */
 import type { MusicalKey } from '../types';
 import { chordTypeForKeyScale, getScaleDef, KEYS, keyToPitchClass, type KeyboardScaleId } from './scales';
+import { meterById, stepsForMeter } from './arranger/meter';
 
 export type ChordType = 'major' | 'minor' | 'dim' | 'aug' | '7' | 'maj7' | 'm7' | 'sus2' | 'sus4' | 'm7b5';
 
@@ -700,6 +701,22 @@ export type StyleName =
   | 'acoustic'
   | 'piano-ballad'
   | 'soft-rock'
+  // --- New for the 2026-27 request: cinema, club and odd-metre grooves -------
+  // Each of these is an accompaniment figure, not a transcription: the point is
+  // a groove and a harmony a musician can play any song over.
+  | 'cinematic-trailer'
+  | 'cinematic-romance'
+  | 'cinematic-chase'
+  | 'dj-bigroom'
+  | 'dj-techhouse'
+  | 'dj-drill'
+  | 'dance-dappu'
+  | 'strings-ostinato'
+  | 'guitar-anthem'
+  | 'odd-5-8'
+  | 'odd-7-8'
+  | 'odd-9-8'
+  | 'odd-3-4'
   | 'ambient'
   | 'indian-classical'
   | 'indian-keherwa'
@@ -822,6 +839,27 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'jazz', name: 'Jazz', description: 'Swung ride, walking bass & piano chord comping', tempo: 110, timeSig: '4/4' },
   { id: 'acoustic', name: 'Acoustic', description: 'Fingerpicked acoustic guitar & soft piano chords', tempo: 90, timeSig: '4/4' },
   { id: 'soft-rock', name: 'Soft Rock', description: 'Clean guitar, steady drums, full piano & strings', tempo: 96, timeSig: '4/4' },
+  // --- Cinema ---------------------------------------------------------------
+  // Film-score family. These are written as rhythm + harmony beds, which is the
+  // part of a score that a song sits on top of; no theme from any film is
+  // quoted, and the anti-copy rule applies here exactly as it does elsewhere.
+  { id: 'cinematic-trailer', name: 'Cinema Trailer', description: 'Trailer build — timpani hits, brass punches, low strings and a choir swell', tempo: 84, timeSig: '4/4' },
+  { id: 'cinematic-romance', name: 'Cinema Romance', description: 'Film romance — warm piano over sustained strings, no kit', tempo: 68, timeSig: '4/4' },
+  { id: 'cinematic-chase', name: 'Cinema Chase', description: 'Chase score — driving ostinato strings, timpani pulse and brass stabs', tempo: 132, timeSig: '4/4' },
+  { id: 'strings-ostinato', name: 'Ostinato Strings', description: 'Repeated string figure, pulsing and tense, over a low drone — the score under a monologue', tempo: 96, timeSig: '4/4' },
+  { id: 'guitar-anthem', name: 'Guitar Anthem', description: 'Stadium guitar — big chords, hard backbeat, driving bass', tempo: 128, timeSig: '4/4' },
+  // --- Club / DJ ------------------------------------------------------------
+  { id: 'dj-bigroom', name: 'Big Room', description: 'Big-room house — festival kick, offbeat hats, huge stab on the drop', tempo: 128, timeSig: '4/4' },
+  { id: 'dj-techhouse', name: 'Tech House', description: 'Tech house — rolling bass, tight closed hats and a clipped vocal-style stab', tempo: 126, timeSig: '4/4' },
+  { id: 'dj-drill', name: 'Drill', description: 'Drill — sliding 808 bass, sparse triplet hats and a snare on the three', tempo: 140, timeSig: '4/4' },
+  { id: 'dance-dappu', name: 'Dappu Dance', description: 'Telugu folk dance beat — dappu-style drum, claps and brass, made for a dance number', tempo: 136, timeSig: '4/4' },
+  // --- Odd metres -----------------------------------------------------------
+  // The time signature is what makes these: the pattern below is written for the
+  // bar length the signature gives, not for a 4/4 bar relabelled.
+  { id: 'odd-5-8', name: '5/8 (3+2)', description: 'Odd metre — five eighths felt as three then two, tabla and plucked strings', tempo: 104, timeSig: '3+2/8' },
+  { id: 'odd-7-8', name: '7/8 (2+2+3)', description: 'Odd metre — seven eighths as two-two-three, the Balkan and filmi groove', tempo: 112, timeSig: '2+2+3/8' },
+  { id: 'odd-9-8', name: '9/8 (2+2+2+3)', description: 'Odd metre — nine eighths in four groups, flowing and slightly limping', tempo: 108, timeSig: '2+2+2+3/8' },
+  { id: 'odd-3-4', name: '3/4 Waltz', description: 'Three beats to the bar, felt as three — oom-pah-pah bass with a light kit', tempo: 120, timeSig: '3/4' },
 ];
 
 export type Section =
@@ -879,6 +917,8 @@ export const STYLE_GROUPS: ReadonlyArray<{ label: string; ids: readonly StyleNam
     ids: [
       'cinematic', 'cinematic-epic', 'cinematic-suspense', 'strings-quartet',
       'strings-soaring', 'strings-pizzicato', 'ambient',
+      'cinematic-trailer', 'cinematic-romance', 'cinematic-chase',
+      'strings-ostinato',
     ],
   },
   {
@@ -886,11 +926,22 @@ export const STYLE_GROUPS: ReadonlyArray<{ label: string; ids: readonly StyleNam
     ids: [
       'pop', 'rock', 'rock-anthem', 'soft-rock', 'ballad', 'piano-ballad',
       'acoustic', 'country', 'funk', 'jazz', 'jazz-waltz', 'classical',
+      'guitar-anthem',
     ],
   },
   {
     label: 'Club & electronic',
-    ids: ['edm', 'dj-house', 'dj-techno', 'dj-trap', 'dj-lofi', 'hip-hop'],
+    ids: [
+      'edm', 'dj-house', 'dj-techno', 'dj-trap', 'dj-lofi', 'hip-hop',
+      'dj-bigroom', 'dj-techhouse', 'dj-drill', 'dance-dappu',
+    ],
+  },
+  {
+    // These are grouped by what makes them what they are — the bar length —
+    // rather than by genre, because a player looking for 7/8 is not scrolling
+    // through "World" hoping to find it.
+    label: 'Odd metres',
+    ids: ['odd-5-8', 'odd-7-8', 'odd-9-8', 'odd-3-4'],
   },
 ];
 
@@ -3124,12 +3175,27 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'telugu-cinema-duet': teluguCinemaDuetPatterns,
   'telugu-cinema-mass': teluguCinemaMassPatterns,
   'telugu-cinema-item': teluguCinemaItemPatterns,
+  // Cinema, club and odd-metre styles added for the 2026-27 request.
+  'cinematic-trailer': cinematicTrailerPatterns,
+  'cinematic-romance': cinematicRomancePatterns,
+  'cinematic-chase': cinematicChasePatterns,
+  'strings-ostinato': stringsOstinatoPatterns,
+  'guitar-anthem': guitarAnthemPatterns,
+  'dj-bigroom': djBigroomPatterns,
+  'dj-techhouse': djTechhousePatterns,
+  'dj-drill': djDrillPatterns,
+  'dance-dappu': danceDappuPatterns,
+  'odd-5-8': odd5to8Patterns,
+  'odd-7-8': odd7to8Patterns,
+  'odd-9-8': odd9to8Patterns,
+  'odd-3-4': odd3to4Patterns,
 };
 
-for (const style of STYLES) {
-  const generator = STYLE_GENERATORS[style.id];
-  STYLE_PATTERNS[style.id] = generator ? generator() : richBandPatterns();
-}
+// Registration happens at the BOTTOM of this file, after the new-style
+// generators are declared. A function declaration is hoisted, so calling one
+// from here would in fact work - but the generators below are defined after
+// this point in the source, and putting registration last keeps the reading
+// order the same as the execution order instead of relying on hoisting.
 
 /**
  * User-authored styles. They live in the project settings (so they are saved,
@@ -3280,4 +3346,483 @@ export function transposeChord(chord: DetectedChord, semitones: number): Detecte
     name: `${noteName(newRoot)} ${chord.type}`,
     bassMidi: chord.bassMidi + semitones,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 2026-27 styles: cinema, club and odd metres
+//
+// Two rules held to throughout, because they are what makes a style usable
+// rather than just present in the list:
+//
+// 1. Every genre is a groove, not a tune. Nothing here quotes a film theme,
+//    a hook or a riff from an existing song; the anti-copy rule is the reason
+//    the "melody" these styles imply is a chord shape, never a line.
+// 2. The odd-metre styles are written FOR their bar. A 5/8 bar is ten
+//    sixteenths long, so a ten-step pattern lands in it: the accent falls on
+//    step 0 (the group of three) and step 6 (the group of two). Writing a
+//    16-step 4/4 pattern and relabelling it 5/8 is exactly the bug this work
+//    set out to remove.
+// ---------------------------------------------------------------------------
+
+/** Build a pattern of an arbitrary length, defaulting every step to empty. */
+function patternOf(steps: number): Pattern {
+  return Array.from({ length: steps }, () => ({}));
+}
+
+function mapSectionsN(
+  mainA: Pattern,
+  mainB: Pattern,
+  fill: Pattern,
+  intro: Pattern,
+  ending: Pattern,
+): Record<Section, Pattern> {
+  const result = {} as Record<Section, Pattern>;
+  for (const s of SECTIONS) {
+    if (s.id === 'mainA') result[s.id] = mainA;
+    else if (s.id === 'mainB') result[s.id] = mainB;
+    else if (s.id.startsWith('fill')) result[s.id] = fill;
+    else if (s.id.startsWith('intro')) result[s.id] = intro;
+    else if (s.id.startsWith('ending')) result[s.id] = ending;
+    else if (s.id === 'break') result[s.id] = patternOf(mainA.length);
+    else if (s.id === 'mainC') result[s.id] = mainA;
+    else if (s.id === 'mainD') result[s.id] = mainB;
+    else result[s.id] = mainA;
+  }
+  return result;
+}
+
+/** Cinema Trailer: timpani pulse, brass punches, low strings, choir swell. */
+function cinematicTrailerPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Timpani doubles the kick because the engine has no timpani part; the
+  // weight is the point, and the accent pattern is what a trailer uses.
+  for (const i of [0, 6, 8, 14]) mainA[i] = { drums: ['kick'], strings: [0, 2], stringsHoldSteps: 2 };
+  mainA[0] = { drums: ['kick', 'crash'], strings: [0, 1, 2], stringsHoldSteps: 7, brass: [0, 2], brassHoldSteps: 2 };
+  mainA[8] = { drums: ['kick'], strings: [0, 1, 2], stringsHoldSteps: 6, brass: [1, 3], brassHoldSteps: 2 };
+  mainA[4] = { ...mainA[4], piano: [0, 2], pianoHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], piano: [1, 2], pianoHoldSteps: 4 };
+  for (const i of [2, 10]) mainA[i] = { ...mainA[i], drums: ['tom'] };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[6] = { drums: ['kick', 'snare'], strings: [1, 2, 3], stringsHoldSteps: 4, brass: [0, 1, 2], brassHoldSteps: 4 };
+  mainB[14] = { drums: ['kick', 'snare'], strings: [0, 1, 2], stringsHoldSteps: 2 };
+  mainB[0] = { ...mainB[0], brass: [0, 1, 2], brassHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  for (let i = 0; i < 16; i += 2) fill[i] = { drums: ['tom'] };
+  fill[12] = { drums: ['kick', 'tom'] };
+  fill[14] = { drums: ['snare', 'tom'] };
+  fill[15] = { drums: ['crash', 'tom'], strings: [0, 1, 2], stringsHoldSteps: 1 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0], pianoHoldSteps: 16 };
+  intro[8] = { strings: [0, 1, 2, 3], stringsHoldSteps: 8, brass: [0, 2], brassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], strings: [0, 1, 2, 3], stringsHoldSteps: 16, brass: [0, 1, 2, 3], brassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Cinema Romance: warm piano over sustained strings, no kit at all. */
+function cinematicRomancePatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, piano: [0, 2], pianoHoldSteps: 6 };
+  mainA[8] = { piano: [1, 2, 3], pianoHoldSteps: 5, strings: [0, 1, 2, 3], stringsHoldSteps: 8 };
+  mainA[6] = { ...mainA[6], piano: [2, 3], pianoHoldSteps: 2 };
+
+  const mainB = emptyPattern();
+  mainB[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, piano: [0, 1, 2], pianoHoldSteps: 8 };
+  mainB[8] = { piano: [1, 2], pianoHoldSteps: 4, strings: [1, 2, 3], stringsHoldSteps: 8, stringsHigh: true };
+  mainB[12] = { ...mainB[12], piano: [2, 3], pianoHoldSteps: 4 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0], pianoHoldSteps: 16, strings: [0], stringsHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Cinema Chase: driving ostinato strings, timpani pulse, brass stabs. */
+function cinematicChasePatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  for (let i = 0; i < 16; i += 1) {
+    // The ostinato is the style: a string note on every sixteenth, accented on
+    // the beat. This is a rhythmic figure, not a melodic quotation.
+    const accent = i % 4 === 0;
+    mainA[i] = {
+      strings: accent ? [0, 1, 2] : [0],
+      stringsHoldSteps: 1,
+      ...(accent ? { drums: ['kick' as const] } : {}),
+    };
+  }
+  for (const i of [4, 12]) mainA[i] = { ...mainA[i], drums: ['snare'], brass: [0], brassHoldSteps: 1 };
+  for (const i of [8]) mainA[i] = { ...mainA[i], drums: ['kick', 'tom'] };
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 4 };
+  mainA[6] = { ...mainA[6], bass: 1, bassHoldSteps: 4 };
+  mainA[10] = { ...mainA[10], bass: 2, bassHoldSteps: 4 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  for (const i of [2, 6, 10, 14]) mainB[i] = { ...mainB[i], drums: ['crash'] };
+  mainB[15] = { ...mainB[15], drums: ['kick', 'snare'], brass: [1, 2], brassHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  for (let i = 8; i < 16; i++) fill[i] = { drums: i % 2 === 0 ? ['snare'] : ['tom'] };
+  fill[0] = { strings: [0, 1, 2], stringsHoldSteps: 8, bass: 0, bassHoldSteps: 8 };
+  fill[15] = { drums: ['crash', 'snare'] };
+
+  const intro = emptyPattern();
+  for (let i = 0; i < 16; i += 1) intro[i] = { strings: i % 4 === 0 ? [0] : [], stringsHoldSteps: 1 };
+  intro[0] = { strings: [0], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], strings: [0, 1, 2, 3], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Ostinato Strings: one repeated figure, tense, over a drone. */
+function stringsOstinatoPatterns(): Record<Section, Pattern> {
+  const figure = [0, 2, 1, 2, 0, 2, 1, 3];
+  const mainA = emptyPattern();
+  for (let group = 0; group < 2; group++) {
+    figure.forEach((tone, k) => {
+      const i = group * 8 + k;
+      mainA[i] = { strings: [tone], stringsHoldSteps: 1 };
+    });
+  }
+  mainA[0] = { ...mainA[0], strings: [0, 1, 2], stringsHoldSteps: 2, tanpura: [0] };
+  mainA[8] = { ...mainA[8], strings: [0, 1, 2], stringsHoldSteps: 2, brass: [0], brassHoldSteps: 1 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  for (let i = 0; i < 16; i += 2) mainB[i] = { ...mainB[i], strings: [i % 4 === 0 ? 0 : 2], stringsHoldSteps: 2 };
+  mainB[14] = { strings: [1, 2, 3], stringsHoldSteps: 2, brass: [0, 1], brassHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, tanpura: [0] };
+  fill[12] = { strings: [0, 1, 2], stringsHoldSteps: 4 };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0], stringsHoldSteps: 16, tanpura: [0] };
+
+  const ending = emptyPattern();
+  ending[0] = { strings: [0, 1, 2, 3], stringsHoldSteps: 16, tanpura: [0], brass: [0, 1, 2], brassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Guitar Anthem: stadium chords, hard backbeat, driving bass. */
+function guitarAnthemPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  for (const i of [0, 6, 8]) mainA[i] = { drums: ['kick'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  for (const i of [4, 12]) mainA[i] = { drums: ['snare'], guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 4, drums: ['kick', 'crash'] };
+  mainA[4] = { ...mainA[4], bass: 1, bassHoldSteps: 4 };
+  mainA[8] = { ...mainA[8], bass: 2, bassHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], bass: 3, bassHoldSteps: 4, guitar: [0, 1, 2, 3], guitarHoldSteps: 4 };
+  for (const i of [2, 6, 10, 14]) mainA[i] = { ...mainA[i], drums: ['hihat'] };
+  mainA[10] = { ...mainA[10], piano: [0, 2], pianoHoldSteps: 2 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[14] = { drums: ['snare', 'tom'], guitar: [1, 2, 3], guitarHoldSteps: 2 };
+  mainB[7] = { ...mainB[7], drums: ['tom'] };
+  mainB[0] = { ...mainB[0], strings: [0, 1, 2], stringsHoldSteps: 8 };
+
+  const fill = emptyPattern();
+  for (let i = 8; i < 16; i += 2) fill[i] = { drums: ['tom'] };
+  fill[0] = { guitar: [0, 1, 2], guitarHoldSteps: 8, bass: 0, bassHoldSteps: 8, drums: ['kick', 'crash'] };
+  fill[15] = { drums: ['crash', 'snare'], guitar: [0, 1, 2], guitarHoldSteps: 1 };
+
+  const intro = emptyPattern();
+  intro[0] = { guitar: [0, 1, 2], guitarHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 8 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], guitar: [0, 1, 2, 3], guitarHoldSteps: 16, bass: 0, bassHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Big Room: festival kick, offbeat hats, one huge stab. */
+function djBigroomPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  for (const i of [0, 4, 8, 12]) mainA[i] = { drums: ['kick'] };
+  // Big room differs from house in the hats: a sixteenth gallop under the
+  // four-to-the-floor kick and a clap on the backbeat, which is the sound a
+  // festival main stage has and a house record does not.
+  for (const i of [2, 3, 6, 7, 10, 11, 14, 15]) mainA[i] = { drums: ['hihat'] };
+  for (const i of [4, 12]) mainA[i] = { ...mainA[i], drums: ['kick', 'snare'] };
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 2 };
+  mainA[4] = { ...mainA[4], bass: 1, bassHoldSteps: 2 };
+  mainA[8] = { ...mainA[8], bass: 2, bassHoldSteps: 2 };
+  mainA[12] = { ...mainA[12], bass: 3, bassHoldSteps: 2 };
+  mainA[4] = { ...mainA[4], piano: [0, 1, 2], pianoHoldSteps: 2 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  // The drop: everything lands on the one.
+  mainB[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2], pianoHoldSteps: 4, brass: [0, 2], brassHoldSteps: 4, bass: 0, bassHoldSteps: 4 };
+  mainB[8] = { drums: ['kick', 'crash'], piano: [0, 1, 2], pianoHoldSteps: 4, brass: [1, 3], brassHoldSteps: 4, bass: 2, bassHoldSteps: 4 };
+  for (const i of [4, 12]) mainB[i] = { drums: ['kick'], piano: [0, 1, 2], pianoHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  for (let i = 0; i < 16; i += 4) fill[i] = { drums: ['kick'] };
+  for (let i = 8; i < 16; i++) fill[i] = { ...fill[i], drums: ['snare'] };
+  fill[15] = { drums: ['crash', 'snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 16, strings: [0, 1, 2], stringsHoldSteps: 16 };
+  for (const i of [0, 4, 8, 12]) intro[i] = { ...intro[i], drums: ['kick'] };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Tech House: rolling bass, tight closed hats, clipped stab. */
+function djTechhousePatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  for (const i of [0, 4, 8, 12]) mainA[i] = { drums: ['kick'] };
+  // Rolling bass: an offbeat sixteenth after every kick is the tech-house tell.
+  for (let i = 0; i < 16; i++) {
+    const onBeat = i % 4 === 0;
+    mainA[i] = {
+      ...mainA[i],
+      drums: onBeat ? ['kick'] : ['hihat'],
+      bass: onBeat ? 0 : 2,
+      bassHoldSteps: 1,
+    };
+  }
+  for (const i of [3, 11]) mainA[i] = { ...mainA[i], drums: ['hihat', 'snare'] };
+  for (const i of [6, 14]) mainA[i] = { ...mainA[i], piano: [1, 2], pianoHoldSteps: 1 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[7] = { ...mainB[7], piano: [0, 1, 2], pianoHoldSteps: 2, brass: [1], brassHoldSteps: 1 };
+  mainB[15] = { ...mainB[15], piano: [0, 2], pianoHoldSteps: 1, strings: [0, 1], stringsHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  for (let i = 0; i < 16; i += 2) fill[i] = { drums: ['kick'] };
+  for (const i of [6, 14]) fill[i] = { drums: ['snare'] };
+  fill[15] = { drums: ['crash'] };
+
+  const intro = emptyPattern();
+  for (let i = 0; i < 16; i += 2) intro[i] = { drums: ['hihat'] };
+  intro[0] = { ...intro[0], piano: [0, 1, 2], pianoHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2, 3], pianoHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Drill: sliding 808, sparse triplet hats, snare on the three. */
+function djDrillPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 6 };
+  mainA[6] = { drums: ['kick'], bass: 0, bassHoldSteps: 4 };
+  mainA[10] = { drums: ['kick'], bass: 2, bassHoldSteps: 6 };
+  mainA[8] = { ...mainA[8], drums: ['snare'] };
+  // Triplet-feel hats on a sixteenth grid: three in a row, then a gap.
+  for (const i of [0, 1, 2, 6, 7, 8, 10, 11, 12, 14, 15]) {
+    mainA[i] = { ...mainA[i], drums: [...(mainA[i].drums ?? []), 'hihat'] };
+  }
+  mainA[12] = { ...mainA[12], piano: [1, 2], pianoHoldSteps: 2 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[3] = { drums: ['snare'], piano: [0, 1, 2], pianoHoldSteps: 1 };
+  mainB[13] = { drums: ['kick', 'snare'], bass: 1, bassHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  for (let i = 12; i < 16; i++) fill[i] = { drums: ['hihat'] };
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 14 };
+  fill[15] = { drums: ['snare', 'crash'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/** Dappu Dance: folk drum, claps, brass — a Telugu dance number. */
+function danceDappuPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  // Dappu is a loud frame drum; the engine's dhol-style strokes carry it and
+  // the kit adds the clap the audience would.
+  // The dance rhythm is built on the offbeat: the feet land there, so the drum
+  // answers the kick rather than doubling it. That offbeat answer is what makes
+  // this a folk dance number rather than the item-song dappu roll next to it in
+  // the style list (which uses the same drum in a different shape).
+  // Drum shape on purpose different from the item-song dappu roll: a crash on
+  // the one, toms answering between the kicks, and the snare only on the last
+  // beat of each half-bar. Two styles can share a drum (dappu) and still not
+  // share a groove.
+  mainA[0] = { drums: ['kick', 'crash'] };
+  for (const i of [4, 8, 12]) mainA[i] = { drums: ['kick'] };
+  for (const i of [2, 10]) mainA[i] = { ...mainA[i], drums: ['tom'] };
+  for (const i of [6, 14]) mainA[i] = { ...mainA[i], drums: ['snare'] };
+  mainA[6] = { ...mainA[6], tabla: ['dha'] };
+  mainA[14] = { ...mainA[14], tabla: ['dha'] };
+  for (const i of [1, 5, 9, 13]) mainA[i] = { tabla: ['ge'] };
+  for (const i of [3, 7, 11, 15]) mainA[i] = { ...mainA[i], tabla: ['na', 'ti'] };
+  mainA[0] = { ...mainA[0], brass: [0, 1], brassHoldSteps: 2 };
+  mainA[8] = { ...mainA[8], brass: [1, 2], brassHoldSteps: 2, strings: [0, 1, 2], stringsHoldSteps: 4 };
+  mainA[4] = { ...mainA[4], bass: 0, bassHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], bass: 2, bassHoldSteps: 4 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[6] = { ...mainB[6], brass: [0, 2], brassHoldSteps: 2, strings: [0, 1, 2], stringsHoldSteps: 2 };
+  mainB[14] = { ...mainB[14], brass: [1, 3], brassHoldSteps: 2 };
+  mainB[10] = { ...mainB[10], tabla: ['dhin'], drums: ['snare', 'tom'] };
+
+  const fill = emptyPattern();
+  for (let i = 0; i < 16; i += 2) fill[i] = { tabla: ['dha'], drums: ['tom'] };
+  fill[12] = { tabla: ['dhin'], drums: ['kick', 'tom'], brass: [0, 1, 2], brassHoldSteps: 2 };
+  fill[15] = { tabla: ['dha'], drums: ['crash'] };
+
+  const intro = emptyPattern();
+  intro[0] = { tabla: ['dha'], strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 16 };
+
+  const ending = emptyPattern();
+  ending[0] = { tabla: ['dha'], drums: ['kick', 'crash'], brass: [0, 1, 2, 3], brassHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * The odd-metre styles. Each pattern is exactly as long as its bar, so the
+ * accent lands on the group boundary the signature names:
+ *
+ *   5/8 as 3+2  → 10 steps, groups start at 0 and 6
+ *   7/8 as 2+2+3 → 14 steps, groups start at 0, 4, 8
+ *   9/8 as 2+2+2+3 → 18 steps, groups start at 0, 4, 8, 12
+ *   3/4          → 12 steps, groups start at 0, 4, 8
+ */
+function odd5to8Patterns(): Record<Section, Pattern> {
+  const steps = stepsForMeter(5, 8); // 10
+  const mainA = patternOf(steps);
+  for (const i of [0, 6]) mainA[i] = { tabla: ['dha'], drums: ['kick'] };
+  for (const i of [3, 8]) mainA[i] = { tabla: ['tin'] };
+  mainA[4] = { ...mainA[4], drums: ['snare'] };
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 3, strings: [0, 1, 2], stringsHoldSteps: 3 };
+  mainA[6] = { ...mainA[6], bass: 1, bassHoldSteps: 4, strings: [1, 2, 3], stringsHoldSteps: 4 };
+  mainA[2] = { ...mainA[2], guitar: [0, 1], guitarHoldSteps: 1 };
+  mainA[8] = { ...mainA[8], guitar: [1, 2], guitarHoldSteps: 1 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[3] = { ...mainB[3], tabla: ['dhin'], strings: [0, 2], stringsHoldSteps: 3 };
+  mainB[9] = { ...mainB[9], tabla: ['na'], drums: ['tom'] };
+
+  const fill = patternOf(steps);
+  for (let i = 0; i < steps; i += 2) fill[i] = { tabla: ['dha'], drums: ['tom'] };
+  fill[steps - 1] = { tabla: ['dha'], drums: ['crash'] };
+
+  const intro = patternOf(steps);
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: steps, tanpura: [0], bass: 0, bassHoldSteps: steps };
+
+  const ending = patternOf(steps);
+  ending[0] = { tabla: ['dha'], drums: ['kick', 'crash'], strings: [0, 1, 2, 3], stringsHoldSteps: steps };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+function odd7to8Patterns(): Record<Section, Pattern> {
+  const steps = stepsForMeter(7, 8); // 14
+  const mainA = patternOf(steps);
+  for (const i of [0, 4, 8]) mainA[i] = { tabla: ['dha'], drums: ['kick'] };
+  mainA[12] = { tabla: ['dhin'], drums: ['kick', 'crash'] };
+  for (const i of [2, 6, 10]) mainA[i] = { ...mainA[i], drums: ['snare'] };
+  for (const i of [1, 5, 9, 13]) mainA[i] = { ...mainA[i], tabla: ['na'] };
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 4 };
+  mainA[8] = { ...mainA[8], bass: 1, bassHoldSteps: 4, strings: [1, 2, 3], stringsHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], bass: 2, bassHoldSteps: 2 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[6] = { ...mainB[6], tabla: ['tin'], brass: [0, 1], brassHoldSteps: 2 };
+  mainB[13] = { ...mainB[13], drums: ['snare', 'tom'], brass: [1, 2], brassHoldSteps: 1 };
+
+  const fill = patternOf(steps);
+  for (let i = 8; i < steps; i++) fill[i] = { drums: i % 2 === 0 ? ['snare'] : ['tom'] };
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, tabla: ['dha'] };
+
+  const intro = patternOf(steps);
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: steps, tanpura: [0] };
+
+  const ending = patternOf(steps);
+  ending[0] = { tabla: ['dha'], drums: ['kick', 'crash'], strings: [0, 1, 2, 3], stringsHoldSteps: steps, brass: [0, 1, 2], brassHoldSteps: steps };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+function odd9to8Patterns(): Record<Section, Pattern> {
+  const steps = stepsForMeter(9, 8); // 18
+  const mainA = patternOf(steps);
+  for (const i of [0, 4, 8, 12]) mainA[i] = { tabla: ['dha'], drums: ['kick'] };
+  for (const i of [2, 6, 10]) mainA[i] = { ...mainA[i], tabla: ['tin'] };
+  mainA[14] = { ...mainA[14], tabla: ['dhin'], drums: ['snare'] };
+  for (const i of [1, 3, 5, 7, 9, 11, 13, 15, 17]) mainA[i] = { ...mainA[i], tabla: ['na'] };
+  mainA[0] = { ...mainA[0], bass: 0, bassHoldSteps: 4, guitar: [0, 2], guitarHoldSteps: 4 };
+  mainA[8] = { ...mainA[8], bass: 1, bassHoldSteps: 6, guitar: [1, 3], guitarHoldSteps: 4 };
+  mainA[12] = { ...mainA[12], strings: [0, 1, 2], stringsHoldSteps: 6 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[12] = { ...mainB[12], tabla: ['dhin'], drums: ['kick', 'tom'], brass: [0, 2], brassHoldSteps: 2 };
+  mainB[17] = { ...mainB[17], drums: ['crash'], brass: [1, 3], brassHoldSteps: 1 };
+
+  const fill = patternOf(steps);
+  for (let i = 10; i < steps; i++) fill[i] = { drums: i % 2 === 0 ? ['snare'] : ['tom'] };
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 12, strings: [0, 1, 2], stringsHoldSteps: 12 };
+
+  const intro = patternOf(steps);
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: steps, tanpura: [0] };
+
+  const ending = patternOf(steps);
+  ending[0] = { tabla: ['dha'], drums: ['kick', 'crash'], strings: [0, 1, 2, 3], stringsHoldSteps: steps };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+function odd3to4Patterns(): Record<Section, Pattern> {
+  const steps = stepsForMeter(3, 4); // 12
+  const mainA = patternOf(steps);
+  // Oom-pah-pah: bass on one, chord on two and three.
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, piano: [0], pianoHoldSteps: 2 };
+  mainA[4] = { drums: ['hihat'], piano: [1, 2], pianoHoldSteps: 2, strings: [0, 1], stringsHoldSteps: 2 };
+  mainA[8] = { drums: ['hihat'], piano: [1, 2, 3], pianoHoldSteps: 2, strings: [0, 1], stringsHoldSteps: 2 };
+  mainA[2] = { ...mainA[2], bass: 2, bassHoldSteps: 1 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[8] = { ...mainB[8], piano: [0, 1, 2], pianoHoldSteps: 2, stringsHigh: true, strings: [0, 1, 2], stringsHoldSteps: 2 };
+  mainB[10] = { ...mainB[10], drums: ['snare'] };
+
+  const fill = patternOf(steps);
+  for (let i = 0; i < steps; i += 2) fill[i] = { drums: ['tom'] };
+  fill[0] = { ...fill[0], drums: ['kick', 'tom'], bass: 0, bassHoldSteps: 4 };
+  fill[steps - 1] = { drums: ['crash'] };
+
+  const intro = patternOf(steps);
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: steps, strings: [0, 1, 2], stringsHoldSteps: steps };
+
+  const ending = patternOf(steps);
+  ending[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2, 3], pianoHoldSteps: steps, strings: [0, 1, 2, 3], stringsHoldSteps: steps, bass: 0, bassHoldSteps: steps };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+// ---------------------------------------------------------------------------
+// Registration
+//
+// Runs once, after every generator above is declared. A style with a generator
+// plays that generator's pattern; one without falls back to the rich band bed.
+// ---------------------------------------------------------------------------
+for (const style of STYLES) {
+  const generator = STYLE_GENERATORS[style.id];
+  STYLE_PATTERNS[style.id] = generator ? generator() : richBandPatterns();
 }

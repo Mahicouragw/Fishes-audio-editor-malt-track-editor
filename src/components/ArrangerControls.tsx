@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { STYLES, SECTIONS, STYLE_GROUPS, getCustomStyleOptions } from '../audio/arranger';
+import { METERS, meterById } from '../audio/arranger/meter';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 import { SONGS, type SongId } from '../audio/songs';
 
@@ -130,10 +131,27 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
         )}
         <label className="field">
           <span>Time Signature</span>
-          <select aria-label="Time signature" value={timeSig} onChange={e => onTimeSig(e.target.value)}>
-            <option value="4/4">4/4</option>
-            <option value="3/4">3/4</option>
-            <option value="6/8">6/8</option>
+          <select
+            aria-label="Time signature"
+            value={meterById(timeSig).id}
+            onChange={e => onTimeSig(e.target.value)}
+          >
+            {/*
+              Every signature the engine can count, grouped by how it is felt.
+              The label carries the grouping ('5/8 (3+2)') because 3+2 and 2+3
+              are the same length and a completely different groove, and a player
+              choosing 5/8 needs to know which one they are getting.
+            */}
+            <optgroup label="Simple">
+              {METERS.filter(m => m.groups.length === 0).map(m => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </optgroup>
+            <optgroup label="Additive (odd metres)">
+              {METERS.filter(m => m.groups.length > 0).map(m => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </optgroup>
           </select>
         </label>
       </div>

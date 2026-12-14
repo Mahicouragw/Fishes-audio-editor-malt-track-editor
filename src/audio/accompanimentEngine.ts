@@ -16,6 +16,7 @@ import { noteOffset, type HumanizeContext } from './humanize';
 import { clamp } from '../types';
 import type { DetectedChord, PatternStep, PartVolumes, Section, StyleName } from './arranger';
 import { getPattern, chordTones, DEFAULT_VOLUMES } from './arranger';
+import { barSeconds, DEFAULT_METER, fitPatternToSteps, meterById, stepSeconds, type Meter } from './arranger/meter';
 import { audioData } from './dsp';
 import { TABLA_BOL_MIDI } from './instruments';
 import { instrumentEngine, type InstrumentEngine, type NoteEvent } from './instrumentEngine';
@@ -574,13 +575,55 @@ export class AccompanimentEngine {
     this.engine.stopChannel('metronome');
   }
 
+  /**
+   * The metre in force.
+   *
+   * Before this existed the engine was 4/4 by construction: sixteen steps a bar,
+   * a step was 60/tempo/4 seconds, and the "Time Signature" control in the
+   * studio changed a label and nothing else. Now the bar length, the step count
+   * and the accent positions all come from here.
+   */
+  private meter: Meter = DEFAULT_METER;
+
+  /** Sets the metre by id ('4/4', '5/8', '3+2/8'). Unknown ids fall back to 4/4. */
+  setMeter(id: string) {
+    this.meter = meterById(id);
+  }
+
+  getMeter(): Meter {
+    return this.meter;
+  }
+
+  /** Steps in one bar of the current metre. */
+  private stepsPerBar(): number {
+    return this.meter.steps;
+  }
+
+  /**
+   * The pattern for a section, laid onto a bar of the current metre.
+   *
+   * A built-in style carries a bar's worth of steps for ITS metre. Under a
+   * different metre the bar is a different length, so the pattern is stretched
+   * across it proportionally rather than being truncated. That matters when a
+   * player takes a 5/8 style and switches the signature to 4/4: the groove is
+   * kept, and the odd accent moves, instead of the last two steps disappearing.
+   */
+  private patternFor(section: Section): PatternStep[] {
+    const pattern = getPattern(this.style, section);
+    if (pattern.length === this.stepsPerBar()) return pattern;
+    // Length mismatch in EITHER direction. A 16-step 4/4 pattern squeezed into
+    // a 10-step 5/8 bar, and a 10-step 5/8 pattern played under a 16-step 4/4
+    // bar, both go through here — the first would lose its last six steps, the
+    // second would leave six dead steps at the end of every bar.
+    return fitPatternToSteps(pattern, this.stepsPerBar());
+  }
+
   private stepDurationSec(): number {
-    // 16 steps per 4/4 bar (16th notes)
-    return 60 / this.tempo / 4;
+    return stepSeconds(this.meter, this.tempo);
   }
 
   private barDurationMs(): number {
-    return this.stepDurationSec() * 16 * 1000;
+    return barSeconds(this.meter, this.tempo) * 1000;
   }
 
   /**
@@ -611,7 +654,7 @@ export class AccompanimentEngine {
   }
 
   private advanceStep() {
-    this.step = (this.step + 1) % 16;
+    this.step = (this.step + 1) % this.stepsPerBar();
     if (this.step === 0) {
       this.bar++;
       if (this.section.startsWith('intro') && this.bar >= 2) {
@@ -633,7 +676,7 @@ export class AccompanimentEngine {
   private tickSong() {
     if (!this.song) return;
     const stepSec = this.stepDurationSec();
-    const stepIndex = this.bar * 16 + this.step;
+    const stepIndex = this.bar * this.stepsPerBar() + this.step;
     const totalSteps = Math.ceil(songDurationSeconds(this.song, this.tempo) / stepSec);
     if (stepIndex >= totalSteps) {
       this.stop();
@@ -683,7 +726,7 @@ export class AccompanimentEngine {
     }
 
     if (this.currentChord) {
-      const pattern = getPattern(this.style, this.section);
+      const pattern = this.patternFor(this.section);
       const stepData = pattern[this.step];
       if (stepData) this.playStep(stepData, this.currentChord);
     }
@@ -941,7 +984,7 @@ export class AccompanimentEngine {
   private playStep(stepData: PatternStep, chord: DetectedChord) {
     // Built against a zero start so each event's `startTime` is already the
     // offset from this step, then anchored to the audio clock below.
-    const stepIndex = this.bar * 16 + this.step;
+    const stepIndex = this.bar * this.stepsPerBar() + this.step;
     const events = this.buildStepEvents(stepData, chord, 0, stepIndex);
     const stepSec = this.stepDurationSec();
     // Swing delays the off-beat sixteenths. The schedule anchor absorbs it, so
@@ -1051,12 +1094,19 @@ export class AccompanimentEngine {
 
       if (!activeChord) continue;
 
-      const stepInBar = s % 16;
-      const barIndex = Math.floor(s / 16);
+      // Same bar length as live playback, or an odd-metre song would export at
+      // a different tempo than it was heard at.
+      const stepInBar = s % this.stepsPerBar();
+      const barIndex = Math.floor(s / this.stepsPerBar());
       const effectiveSection: Section =
         activeSection.startsWith('intro') && barIndex >= 2 ? 'mainA' : activeSection;
 
-      const pattern = getPattern(activeStyle, effectiveSection);
+      // The export walks its own style timeline, so it cannot call patternFor()
+      // (that reads this.style). Same rule, applied to the active style.
+      const rawPattern = getPattern(activeStyle, effectiveSection);
+      const pattern = rawPattern.length === this.stepsPerBar()
+        ? rawPattern
+        : fitPatternToSteps(rawPattern as PatternStep[], this.stepsPerBar());
       const stepData = pattern[stepInBar];
       if (!stepData) continue;
 
