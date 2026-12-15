@@ -1,9 +1,9 @@
 {
   "version_name": "1.6.3",
-  "version_code": 233,
+  "version_code": 236,
   "title": "Update to the latest version",
-  "changelog": "- Vocal effects now run live while the timeline plays - hear the reverb, de-esser and compressor as you edit instead of only after export\n- Live playback is proven sample-for-sample identical to the exported file, so what you hear is what you publish\n- New Telugu Grand Anthem style: a majestic devotional backing with drums and tabla, strummed guitar, wide strings, brass swells and a piano that anchors the singer\n- Version code 233 (v1.6.3); same signing key, so it installs in place over your current app",
+  "changelog": "- +12 semitone now sings as your natural human voice, not a chipmunk - real formant preservation keeps your vocal tone where your voice left it\n- Vocal separation no longer fails while the service wakes up - it waits patiently and falls back to on-device separation instead of showing an error\n- Drum, tabla and tanpura samples now live inside the app so they always load; new Christmas song styles (Taara Velisindi, Sandadi, Nativity, Lights, Testimony) with drums, strings, piano, guitar and bass\n- Version code 236 (v1.6.3); same signing key, so it installs in place over your current app",
   "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.3/wishes-audio-editor-1.6.3.apk",
   "force_update": false,
-  "sha256": "c964655653ab9ad0e7f037361d29cedd3bbe231ce85460891d88c555609a5daf"
+  "sha256": "77d47f84f2f0113292904e1280e2e044f6faa2af3fc82d24330e2b29fd3e5d6c"
 }
