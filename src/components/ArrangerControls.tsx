@@ -3,6 +3,7 @@ import { STYLES, SECTIONS, STYLE_GROUPS, getCustomStyleOptions } from '../audio/
 import { METERS, meterById } from '../audio/arranger/meter';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 import { SONGS, type SongId } from '../audio/songs';
+import { StyleDownloadButton } from './SampleDownloadButton';
 
 interface Props {
   /** Built-in style id, or `custom:<id>` for a style the user built. */
@@ -97,6 +98,8 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
             )}
           </select>
         </label>
+        {/* Download this style's whole sample set once — offline after that. */}
+        <StyleDownloadButton styleId={style} />
         {onEditStyles && (
           <button
             type="button"
