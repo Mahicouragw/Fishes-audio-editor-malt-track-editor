@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { audioData, pitchShift, timeStretch, resampleByRatio, applyReverb, applyEcho, applyEQ, applyGain, detectSilence, removeRegions, mergeAudio, applyRangeEffect, normalize, peak, processVoiceOnly, renderClip } from './dsp';
-import { dominantFrequency } from './fft';
+import { dominantFrequency, fft } from './fft';
 import type { RangeEffect } from '../types';
 
 function sine(freq: number, sampleRate: number, seconds: number, channels = 1): ReturnType<typeof audioData> {
@@ -111,6 +111,101 @@ describe('pitchShift', () => {
 
     // And the peak is a normal musical crest factor, not a click in silence.
     expect(peakOf(o) / Math.max(outRms, 1e-9)).toBeLessThan(25);
+  });
+
+  /**
+   * The chipmunk guard. Pitch-shifting scales the WHOLE spectrum, so the
+   * formants — the vocal-tract resonances that make a voice a voice — ride up
+   * with the pitch. At +12 the first formant lands where the third used to be
+   * and the singer sounds like a rodent: "the voice is not coming, sound like
+   * distortion". The old fix was a multi-band EQ tilt, which can only tint
+   * that. The real fix re-imposes the source's spectral envelope on the
+   * shifted signal, and this test proves the formant bump does NOT scale with
+   * the shift.
+   */
+  it.each([7, 12])('keeps the formants in place at %+i semitones (human, not chipmunk)', (semis) => {
+    const sr = 44100;
+    const n = Math.round(sr * 0.6);
+    // A voice-like line spectrum: dense partials (25 Hz steps, so there is no
+    // harmonic comb for the smoothing to mistake for a formant) under a
+    // two-formant envelope — 700 Hz and 2200 Hz, the classic vowel shape.
+    const formantEnv = (f: number) => {
+      const bump = (c: number, w: number) => Math.exp(-((f - c) ** 2) / (2 * w * w));
+      return 0.02 + bump(700, 220) + 0.6 * bump(2200, 380);
+    };
+    const ch = new Float32Array(n);
+    for (let k = 4; k <= 160; k++) {
+      const f = k * 25;
+      const amp = (formantEnv(f) * 0.05) / Math.sqrt(k);
+      for (let i = 0; i < n; i++) ch[i] += amp * Math.sin((2 * Math.PI * f * i) / sr + k * 2.399);
+    }
+    const input = audioData([ch], sr);
+    const out = pitchShift(input, semis);
+
+    // Envelope of a steady middle section: hann window + heavy smoothing of
+    // the magnitude spectrum (31 bins ≈ 330 Hz at 44.1 kHz).
+    const envelope = (sig: Float32Array) => {
+      const W = 4096;
+      const mid = (sig.length - W) >> 1;
+      const re = new Float64Array(W);
+      const im = new Float64Array(W);
+      for (let i = 0; i < W; i++) {
+        re[i] = sig[mid + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (W - 1)));
+      }
+      fft(re, im);
+      const sm = new Float64Array(W / 2);
+      const R = 15;
+      for (let k = 0; k < W / 2; k++) {
+        let s = 0;
+        let c = 0;
+        for (let j = Math.max(0, k - R); j <= Math.min(W / 2 - 1, k + R); j++) {
+          s += Math.hypot(re[j], im[j]);
+          c += 1;
+        }
+        sm[k] = s / c;
+      }
+      return sm;
+    };
+    const hzOf = (k: number) => (k * sr) / 4096;
+    const peakBin = (sm: Float64Array) => {
+      let best = -1;
+      let bestK = -1;
+      for (let k = Math.ceil((300 * 4096) / sr); k <= Math.floor((3000 * 4096) / sr); k++) {
+        if (sm[k] > best) {
+          best = sm[k];
+          bestK = k;
+        }
+      }
+      return bestK;
+    };
+    const centroid = (sm: Float64Array) => {
+      let num = 0;
+      let den = 0;
+      for (let k = Math.ceil((200 * 4096) / sr); k <= Math.floor((4000 * 4096) / sr); k++) {
+        num += hzOf(k) * sm[k];
+        den += sm[k];
+      }
+      return num / den;
+    };
+
+    const envIn = envelope(input.channels[0]);
+    const envOut = envelope(out.channels[0]);
+    const peakInHz = hzOf(peakBin(envIn));
+    const peakOutHz = hzOf(peakBin(envOut));
+
+    // Sanity: the source really has its main formant near 700 Hz.
+    expect(peakInHz).toBeGreaterThan(520);
+    expect(peakInHz).toBeLessThan(900);
+
+    // The formant bump must NOT scale with the shift. A chipmunk shift would
+    // move it to ~700 * 2^(semis/12) — at +12 that is ~1400 Hz, a 100% move.
+    // Envelope re-imposition keeps it within a third.
+    expect(Math.abs(peakOutHz - peakInHz)).toBeLessThan(peakInHz * 0.35);
+
+    // And the overall brightness (envelope centroid) must not double either.
+    const ratio = centroid(envOut) / centroid(envIn);
+    expect(ratio).toBeLessThan(1.35);
+    expect(ratio).toBeGreaterThan(0.7);
   });
 });
 

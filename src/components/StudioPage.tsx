@@ -500,24 +500,48 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     const trackId = selectedTrack.id;
     const trackName = selectedTrack.name;
     try {
-      let vocal: AudioData;
-      let instrumental: AudioData;
-      let meta: { quality: number; method: 'local-approximate' | 'demucs-server'; message: string; warning?: string };
+      // Definite assignment: every path below (server, Cancel, or fallback)
+      // fills these through `separateOnDevice` or the server branch before use.
+      let vocal!: AudioData;
+      let instrumental!: AudioData;
+      let meta!: { quality: number; method: 'local-approximate' | 'demucs-server'; message: string; warning?: string };
       const apiUrl = store.settings.separationApiUrl.trim();
-      // Fix backing: ensure real Demucs server is used, with Render wake-up retry (free tier sleeps after 15m)
+      // The free-tier separation service sleeps after ~15 minutes and takes
+      // 30–90 s to cold-start. The old three quick probes (~30 s total) always
+      // gave up before the service was awake, which is why runs ended in
+      // "failed" with "Waking the separation service". Poll patiently for up
+      // to two minutes, then fall back to on-device separation rather than
+      // failing the user's take over a sleeping server.
       const wakeAndRetry = async (base: string): Promise<boolean> => {
-        for (let i = 0; i < 3; i++) {
+        const startedAt = Date.now();
+        let attempt = 0;
+        while (Date.now() - startedAt < 120_000) {
+          attempt += 1;
           try {
-            const h = await fetch(`${base}/health`, { signal: AbortSignal.timeout(7000) });
+            const h = await fetch(`${base}/health`, { signal: AbortSignal.timeout(8000) });
             if (h.ok) return true;
           } catch {}
-          // Render cold start 30-60s — wait and retry, show progress
-          store.setVocalState(trackId, { status: 'processing', warning: `Waking the separation service (${i + 1}/3)… this can take up to a minute the first time.` });
-          await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+          const waitedSec = Math.round((Date.now() - startedAt) / 1000);
+          store.setVocalState(trackId, {
+            status: 'processing',
+            warning: `Waking the separation service… still starting (${waitedSec}s). The first run can take up to a minute — this is normal, please wait.`,
+          });
+          await new Promise((r) => setTimeout(r, Math.min(12_000, 3_000 + attempt * 1_500)));
         }
         return false;
       };
-      // REAL HUMAN: always try server when URL exists (server pads short clips, preserves human voice)
+      // On-device separation — always available and honestly labelled. Used when
+      // the user keeps everything on the device and whenever the service is
+      // asleep, unreachable or errored.
+      const separateOnDevice = async (warning?: string) => {
+        const data = await loadAudioData(clip.assetId);
+        const outcome = await dsp.run({ kind: 'separate', data });
+        const separation = (outcome.result ?? outcome.data) as SeparationResult | undefined;
+        if (!separation || !separation.vocal) throw new Error('Vocal separation produced no stems');
+        vocal = separation.vocal;
+        instrumental = separation.instrumental;
+        meta = { quality: separation.quality, method: 'local-approximate', message: separation.message, warning: warning ?? separation.warning };
+      };
       if (apiUrl) {
         const base = apiUrl.replace(/\/$/, '');
         // Ask to upload to server BEFORE processing - user clicks OK to use real server
@@ -532,86 +556,67 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
           `The service can take up to a minute to wake up the first time.`
         );
         if (!serverOk) {
-          store.setVocalState(trackId, { status: 'not-run', error: undefined, warning: `Cancelled — no separation run. Click Run again and OK to use REAL server.` });
-          setError('Cancelled: you must click OK to use the real Demucs server. Local is disabled for real-human mode.');
-          return;
-        }
-        // User clicked OK - upload to real server with wake retry
-        const data = await loadAudioData(clip.assetId);
-        const blob = encodeWavBlob(data, { bitDepth: 16, channels: data.channels.length >= 2 ? 2 : 1 });
-        const form = new FormData();
-        form.append('file', blob, 'track.wav');
-        let response: Response | null = null;
-        let lastErr: unknown = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            store.setVocalState(trackId, { status: 'processing', warning: `Uploading ${checkedDur.toFixed(1)}s to server for REAL separation...` });
-            response = await fetch(`${base}/separate`, { method: 'POST', body: form });
-            break;
-          } catch (e) {
-            lastErr = e;
-            console.warn(`Backing server attempt ${attempt + 1} failed, waking:`, e);
-            if (attempt === 0) {
-              const woke = await wakeAndRetry(base);
-              if (!woke) continue;
-            }
-          }
-        }
-        if (!response) {
-          console.warn('Server unreachable after retry:', lastErr);
-          throw new Error('The separation service could not be reached. It may still be waking up — wait a minute and try again. Nothing was changed on your track.');
-        }
-        if (!response.ok) {
-          const text = await response.text();
-          // You clicked OK for REAL server — don't silently fallback. Show real error.
-          // Only auto-fallback for true short-clip cases; for 67.3s we must show the server error.
-          if ((text.includes('too short') || text.includes('contain no audio') || text.includes('Demucs did not produce')) && checkedDur < 1.2) {
-            console.warn('Server separation failed for short clip, falling back to local:', text);
-            const localData = await loadAudioData(clip.assetId);
-            const outcome = await dsp.run({ kind: 'separate', data: localData });
-            const separation = (outcome.result ?? outcome.data) as SeparationResult | undefined;
-            if (!separation || !separation.vocal) throw new Error(`Server: ${text} — and local fallback also failed`);
-            vocal = separation.vocal;
-            instrumental = separation.instrumental;
-            meta = { quality: separation.quality, method: 'local-approximate', message: separation.message, warning: `Used local for ${checkedDur.toFixed(1)}s short clip — server needs 1-2s+.` };
-          } else {
-            // For your 67.3s, throw real server error (no duplicate local warning) — retry after waking
-            throw new Error(`Server error for ${checkedDur.toFixed(1)}s (${response.status}): ${text} — server may be sleeping. Open ${base}/health, wait 60s, then retry and click OK. Not using local fallback as you requested REAL.`);
-          }
+          // The dialog promises Cancel keeps everything on this device — so do
+          // exactly that instead of aborting with an error.
+          await separateOnDevice('Kept on this device as you chose — on-device separation (lower quality). Click Run and OK for the best quality.');
         } else {
-          const result = (await response.json()) as { vocalUrl?: string; instrumentalUrl?: string; quality?: number; message?: string };
-          if (!result.vocalUrl || !result.instrumentalUrl) throw new Error('Separation server did not return vocal and accompaniment stems');
-          const fetchStem = async (rawUrl: string): Promise<AudioData> => {
-            const stemResponse = await fetch(new URL(rawUrl, base).href);
-            if (!stemResponse.ok) throw new Error(`Could not download stem: ${stemResponse.status}`);
-            const buffer = await stemResponse.arrayBuffer();
+          const data = await loadAudioData(clip.assetId);
+          const blob = encodeWavBlob(data, { bitDepth: 16, channels: data.channels.length >= 2 ? 2 : 1 });
+          const form = new FormData();
+          form.append('file', blob, 'track.wav');
+          let response: Response | null = null;
+          let lastErr: unknown = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
             try {
-              return decodeWav(buffer);
-            } catch {
-              const ctx = new AudioContext();
-              try {
-                const decoded = await ctx.decodeAudioData(buffer.slice(0));
-                return {
-                  channels: Array.from({ length: decoded.numberOfChannels }, (_, c) => new Float32Array(decoded.getChannelData(c))),
-                  sampleRate: decoded.sampleRate,
-                  length: decoded.length,
-                };
-              } finally {
-                if (ctx.state !== 'closed') await ctx.close();
+              store.setVocalState(trackId, { status: 'processing', warning: `Uploading ${checkedDur.toFixed(1)}s for separation…` });
+              response = await fetch(`${base}/separate`, { method: 'POST', body: form, signal: AbortSignal.timeout(300_000) });
+              break;
+            } catch (e) {
+              lastErr = e;
+              console.warn(`Separation service attempt ${attempt + 1} failed, waking:`, e);
+              if (attempt === 0) {
+                const woke = await wakeAndRetry(base);
+                if (!woke) break; // no point re-posting to a service still asleep
               }
             }
-          };
-          [vocal, instrumental] = await Promise.all([fetchStem(result.vocalUrl), fetchStem(result.instrumentalUrl)]);
-          meta = { quality: result.quality ?? 0.9, method: 'demucs-server', message: 'Separation completed by Demucs server', warning: undefined };
+          }
+          if (response && response.ok) {
+            const result = (await response.json()) as { vocalUrl?: string; instrumentalUrl?: string; quality?: number; message?: string };
+            if (!result.vocalUrl || !result.instrumentalUrl) throw new Error('Separation server did not return vocal and accompaniment stems');
+            const fetchStem = async (rawUrl: string): Promise<AudioData> => {
+              const stemResponse = await fetch(new URL(rawUrl, base).href);
+              if (!stemResponse.ok) throw new Error(`Could not download stem: ${stemResponse.status}`);
+              const buffer = await stemResponse.arrayBuffer();
+              try {
+                return decodeWav(buffer);
+              } catch {
+                const ctx = new AudioContext();
+                try {
+                  const decoded = await ctx.decodeAudioData(buffer.slice(0));
+                  return {
+                    channels: Array.from({ length: decoded.numberOfChannels }, (_, c) => new Float32Array(decoded.getChannelData(c))),
+                    sampleRate: decoded.sampleRate,
+                    length: decoded.length,
+                  };
+                } finally {
+                  if (ctx.state !== 'closed') await ctx.close();
+                }
+              }
+            };
+            [vocal, instrumental] = await Promise.all([fetchStem(result.vocalUrl), fetchStem(result.instrumentalUrl)]);
+            meta = { quality: result.quality ?? 0.9, method: 'demucs-server', message: 'Separation completed by Demucs server', warning: undefined };
+          } else {
+            // The service is asleep, unreachable or errored. Never fail the take
+            // over a sleeping server — separate on-device and say so honestly.
+            const reason = response
+              ? `the service replied with an error (${response.status})`
+              : 'the service did not wake up in time';
+            console.warn('Separation service unavailable, using on-device separation:', lastErr ?? reason);
+            await separateOnDevice(`The online service is asleep or busy (${reason}), so this is the on-device separation (lower quality). Run again later for the best quality.`);
+          }
         }
       } else {
-        const data = await loadAudioData(clip.assetId);
-        const outcome = await dsp.run({ kind: 'separate', data });
-        const separation = (outcome.result ?? outcome.data) as SeparationResult | undefined;
-        if (!separation || !separation.vocal) throw new Error('Vocal separation produced no stems');
-        vocal = separation.vocal;
-        instrumental = separation.instrumental;
-        meta = { quality: separation.quality, method: 'local-approximate', message: separation.message, warning: separation.warning };
+        await separateOnDevice();
       }
       const vocalAsset = await storeAudioData(vocal, `${trackName} vocals`, 'processed');
       const instAsset = await storeAudioData(instrumental, `${trackName} instrumental`, 'processed');
@@ -628,7 +633,11 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
         qualityMessage: meta.message,
         warning: meta.warning,
         error: undefined,
-        ...(meta.method === 'demucs-server' ? { enabled: true, preserveTempo: true } : {}),
+        // Every successful separation enables the human-voice path, so Track
+        // pitch shifts the voice stem only with formant preservation — the
+        // user's "pitch my own voice naturally", not a chipmunk master mix.
+        enabled: true,
+        preserveTempo: true,
       });
       store.announce(`Vocal separation ready (${Math.round(meta.quality * 100)}% confidence) — real human preserved`);
     } catch (e) {

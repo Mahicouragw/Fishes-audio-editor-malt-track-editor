@@ -73,7 +73,7 @@ function createHarnessWithAllSamples() {
     const url = String(input);
     requestedUrls.push(url);
     // Distinct non-zero real WAV sample payload per instrument family
-    const amplitude = url.includes('oramics.github.io') ? 0.45 : 0.14;
+    const amplitude = url.includes('/audio/samples/oramics/') ? 0.45 : 0.14;
     return new Response(makeWavBytes(amplitude), {
       status: 200,
       headers: { 'Content-Type': 'audio/wav' },
@@ -228,7 +228,7 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
 
     // Must have fetched REAL genuine sample URLs across drums, bass, guitar,
     // piano and brass — resolved through the pop style's own palette.
-    expect(requestedUrls.some((u) => u.includes('oramics.github.io/sampled/DRUMS/'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('./audio/samples/oramics/DRUMS/'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('electric_bass_pick-mp3'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('electric_guitar_clean-mp3'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('bright_acoustic_piano-mp3'))).toBe(true);
@@ -364,8 +364,8 @@ describe('Arranger & AccompanimentEngine (genuine sampled accompaniment)', () =>
       [{ time: 0, chord: cSharpMinor, style: 'indian-classical', section: 'mainA' }],
       44100,
     );
-    expect(requestedUrls.some((u) => u.includes('tidalcycles/Dirt-Samples/master/tabla2/'))).toBe(true);
-    expect(requestedUrls.some((u) => u.includes('aditvishnu.github.io/tambura/samples/'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('./audio/samples/tabla/'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('./audio/samples/tanpura/'))).toBe(true);
 
     let peak = 0;
     for (let i = 0; i < rendered.length; i++) {

@@ -761,6 +761,11 @@ export type StyleName =
   | 'christmas-gospel'
   | 'christmas-orchestra'
   | 'christmas-folk'
+  | 'telugu-christmas-star'
+  | 'telugu-christmas-sandadi'
+  | 'telugu-christmas-nativity'
+  | 'christmas-lights'
+  | 'christmas-testimony'
   | 'telugu-cinema-pathos'
   | 'telugu-cinema-love'
   | 'telugu-cinema-duet'
@@ -827,6 +832,11 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'christmas-gospel', name: 'Christmas Gospel', description: 'Telugu church band — bounced piano comp, walking bass, backbeat and bells', tempo: 92, timeSig: '4/4' },
   { id: 'christmas-orchestra', name: 'Christmas Orchestra', description: 'Film-score Christmas — strings lead, brass swells, no kit', tempo: 76, timeSig: '4/4' },
   { id: 'christmas-folk', name: 'Christmas Folk', description: 'Fingerpicked acoustic guitar, hand percussion and bells — no kit', tempo: 88, timeSig: '4/4' },
+  { id: 'telugu-christmas-star', name: 'Telugu Christmas Star', description: 'Taara Velisindi celebration — bright pop band, jingle bells and guitar over your own chords', tempo: 104, timeSig: '4/4' },
+  { id: 'telugu-christmas-sandadi', name: 'Telugu Christmas Sandadi', description: 'Sandadi festive burst — dhol taps, tambourine, fast guitar strums and driving bass', tempo: 122, timeSig: '4/4' },
+  { id: 'telugu-christmas-nativity', name: 'Telugu Christmas Nativity', description: 'Nativity carol band — gentle kit, warm strings, soft piano and bells', tempo: 88, timeSig: '4/4' },
+  { id: 'christmas-lights', name: 'Christmas Lights', description: 'Winter Christmas lights — soft bells, celesta piano and floating strings, no kit', tempo: 68, timeSig: '4/4' },
+  { id: 'christmas-testimony', name: 'Christmas Testimony', description: 'You-have-been-so-good worship — piano-led testimony, warm strings, gentle kit', tempo: 74, timeSig: '4/4' },
   // --- Telugu cinema grooves -----------------------------------------------
   { id: 'telugu-cinema-pathos', name: 'Telugu Cinema Pathos', description: 'Slow emotional opening — tanpura drone, piano and long strings, no rhythm', tempo: 62, timeSig: '4/4' },
   { id: 'telugu-cinema-love', name: 'Telugu Cinema Love', description: 'Gentle 6/8 lilt — guitar arpeggio over dholak-style tabla, soft strings', tempo: 84, timeSig: '4/4' },
@@ -887,7 +897,9 @@ export const STYLE_GROUPS: ReadonlyArray<{ label: string; ids: readonly StyleNam
   {
     label: 'Telugu Christmas',
     ids: [
+      'telugu-christmas-star', 'telugu-christmas-sandadi', 'telugu-christmas-nativity',
       'telugu-christmas-carol', 'telugu-christmas-dholak', 'telugu-christmas-choir',
+      'christmas-lights', 'christmas-testimony',
       'christmas-waltz', 'christmas-bell-choir', 'christmas-gospel',
       'christmas-orchestra', 'christmas-folk', 'christmas',
     ],
@@ -1379,6 +1391,285 @@ function christmasFolkPatterns(): Record<Section, Pattern> {
 
   const ending = emptyPattern();
   ending[0] = { guitar: [0, 1, 2, 3], guitarHoldSteps: 16, bass: 0, bassHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16, bells: [0, 1, 2], bellsHoldSteps: 12 };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+// ---------------------------------------------------------------------------
+// Telugu Christmas song families
+//
+// Styles for the songs people actually sing at a Telugu Christmas service:
+// the star-carol celebration ("Taara Velisindi"), the festive burst
+// ("Sandadi Sandadi"), the nativity carol band ("Jenminchinadu…"), the quiet
+// winter-lights carol, and the English testimony song ("You have been so good
+// to me").
+//
+// Anti-copy, stated once more because this is the exact place it could be
+// broken: the GROOVE of each family is borrowed the way a drummer borrows a
+// feel — kick, snare and dhol shapes that belong to a whole style of music —
+// and not one note of any published melody, hook or lyric appears here or
+// anywhere else in this file. Every pitched line is chord-tone steps (0 = root,
+// 1 = third, 2 = fifth…) that follow the player's own chords, so the player
+// sings their own songs over these bands. Strings, piano, guitar and bass are
+// this project's own arrangement figures.
+// ---------------------------------------------------------------------------
+
+/**
+ * Telugu Christmas Star ("Taara Velisindi" family): the modern Christmas
+ * celebration song — bright pop band, eighth-note jingle bells, strummed
+ * guitar and a lift into the chorus. 104 BPM.
+ */
+function teluguChristmasStarPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'], bass: 0, bassHoldSteps: 4,
+    piano: [0, 1, 2], pianoHoldSteps: 2,
+    guitar: [0, 1, 2], guitarHoldSteps: 2,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    sleighBells: true,
+  };
+  mainA[2] = { drums: ['hihat'], guitar: [1, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[4] = { drums: ['snare'], bass: 1, bassHoldSteps: 4, piano: [0, 2], pianoHoldSteps: 2, guitar: [0, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[6] = { drums: ['hihat'], guitar: [1, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[7] = { drums: ['kick'] };
+  mainA[8] = { drums: ['kick'], bass: 2, bassHoldSteps: 4, piano: [0, 1, 2], pianoHoldSteps: 2, guitar: [0, 1, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[10] = { drums: ['hihat'], guitar: [1, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[12] = { drums: ['snare'], bass: 1, bassHoldSteps: 2, piano: [2, 3], pianoHoldSteps: 2, guitar: [0, 2], guitarHoldSteps: 2, sleighBells: true, bells: [1], bellsHoldSteps: 2 };
+  mainA[13] = { drums: ['kick'], bass: 3, bassHoldSteps: 1 };
+  mainA[14] = { drums: ['hihat'], guitar: [1, 2], guitarHoldSteps: 2, sleighBells: true };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // The lift: bells answer on the off-beats, the strings rise an octave, and a
+  // synth sparkle traces chord tones (never a fixed tune) over the top.
+  mainB[1] = { bells: [0], bellsHoldSteps: 1 };
+  mainB[3] = { lead: [0, 1], leadHoldSteps: 1 };
+  mainB[5] = { bells: [2], bellsHoldSteps: 1, shaker: true };
+  mainB[9] = { bells: [1], bellsHoldSteps: 1, lead: [2], leadHoldSteps: 1 };
+  mainB[11] = { lead: [1, 2], leadHoldSteps: 1 };
+  mainB[12] = { ...mainB[12], bells: [0, 2], bellsHoldSteps: 2, stringsHigh: true };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[6] = { drums: ['snare'], sleighBells: true };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], piano: [1, 2, 3], pianoHoldSteps: 2, sleighBells: true };
+  fill[14] = { drums: ['tom'] };
+  fill[15] = { drums: ['tom'] };
+
+  const intro = emptyPattern();
+  intro[0] = { strings: [0, 1, 2], stringsHoldSteps: 16, bells: [0], bellsHoldSteps: 8, sleighBells: true };
+  intro[8] = { guitar: [0, 1, 2], guitarHoldSteps: 4, bass: 0, bassHoldSteps: 8, sleighBells: true, bells: [2], bellsHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Telugu Christmas Sandadi ("Sandadi Sandadi" family): the festive burst —
+ * dandiya-energy dhol taps, shaker and tambourine everywhere, fast strummed
+ * guitar and a driving bass. 122 BPM.
+ */
+function teluguChristmasSandadiPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'], bass: 0, bassHoldSteps: 4,
+    guitar: [0, 1, 2], guitarHoldSteps: 2,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    shaker: true, sleighBells: true,
+  };
+  mainA[2] = { drums: ['snare'], guitar: [1, 2], guitarHoldSteps: 1, shaker: true, sleighBells: true };
+  mainA[3] = { drums: ['tom'], shaker: true };
+  mainA[4] = { drums: ['kick'], bass: 1, bassHoldSteps: 2, guitar: [0, 2], guitarHoldSteps: 2, shaker: true, sleighBells: true };
+  mainA[6] = { drums: ['kick'], shaker: true, sleighBells: true };
+  mainA[8] = { drums: ['kick'], bass: 2, bassHoldSteps: 4, guitar: [0, 1, 2], guitarHoldSteps: 2, piano: [0, 2], pianoHoldSteps: 2, shaker: true, sleighBells: true };
+  mainA[11] = { drums: ['tom'], shaker: true };
+  mainA[12] = { drums: ['snare'], bass: 1, bassHoldSteps: 2, guitar: [0, 2], guitarHoldSteps: 2, piano: [1, 3], pianoHoldSteps: 2, shaker: true, sleighBells: true };
+  mainA[14] = { drums: ['kick'], guitar: [1, 2], guitarHoldSteps: 1, shaker: true, sleighBells: true };
+  mainA[15] = { drums: ['snare'] };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Second time round the bells ring the tops and the bass walks.
+  mainB[1] = { bells: [0, 2], bellsHoldSteps: 1, shaker: true };
+  mainB[5] = { bass: 2, bassHoldSteps: 1, bells: [1], bellsHoldSteps: 1 };
+  mainB[9] = { bells: [2, 3], bellsHoldSteps: 1, shaker: true };
+  mainB[13] = { bass: 0, bassHoldSteps: 1 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8, shaker: true, sleighBells: true };
+  fill[4] = { drums: ['tom'] };
+  fill[6] = { drums: ['tom'] };
+  fill[8] = { drums: ['snare'], shaker: true };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], sleighBells: true };
+  fill[13] = { drums: ['snare'] };
+  fill[14] = { drums: ['tom'] };
+  fill[15] = { drums: ['tom'] };
+
+  const intro = emptyPattern();
+  intro[0] = { guitar: [0, 1, 2], guitarHoldSteps: 4, shaker: true, sleighBells: true, bells: [0], bellsHoldSteps: 4 };
+  intro[4] = { drums: ['tom'], shaker: true };
+  intro[8] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, guitar: [0, 2], guitarHoldSteps: 2, shaker: true, sleighBells: true };
+  intro[12] = { drums: ['snare'], guitar: [1, 2], guitarHoldSteps: 2, shaker: true };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+    shaker: true, sleighBells: true,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Telugu Christmas Nativity ("Jenminchinadu Sri Yesu Raju" / "Nedu
+ * Janminchinanu" family): the church-band carol — gentle kit, warm strings,
+ * soft piano and bells between phrases. 88 BPM.
+ */
+function teluguChristmasNativityPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'], bass: 0, bassHoldSteps: 8,
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    guitar: [0, 2], guitarHoldSteps: 4,
+  };
+  mainA[4] = { drums: ['hihat'], sleighBells: true, guitar: [1, 2], guitarHoldSteps: 2 };
+  mainA[8] = { drums: ['snare'], bass: 2, bassHoldSteps: 8, piano: [0, 2], pianoHoldSteps: 4, sleighBells: true };
+  mainA[12] = { drums: ['hihat'], sleighBells: true, guitar: [0, 2], guitarHoldSteps: 2, bells: [0, 2], bellsHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Verse two: the bells sing the phrases the kit leaves open.
+  mainB[2] = { bells: [1], bellsHoldSteps: 2 };
+  mainB[6] = { bells: [2], bellsHoldSteps: 2, sleighBells: true };
+  mainB[10] = { bells: [0], bellsHoldSteps: 2 };
+  mainB[14] = { bells: [1, 3], bellsHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  fill[6] = { drums: ['hihat'], sleighBells: true };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], bells: [0, 2], bellsHoldSteps: 2 };
+  fill[14] = { drums: ['snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16, bells: [0], bellsHoldSteps: 8 };
+  intro[8] = { bells: [2], bellsHoldSteps: 4, sleighBells: true, guitar: [0, 2], guitarHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Christmas Lights ("Seetakalamlo Christmas Kanthulu" family): the quiet
+ * winter-lights carol — no kit at all, just bells, soft shaker, celesta
+ * piano, fingerpicked guitar and floating strings. 68 BPM.
+ */
+function christmasLightsPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    piano: [0, 1, 2], pianoHoldSteps: 8,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    bells: [0], bellsHoldSteps: 8,
+    bass: 0, bassHoldSteps: 8,
+    shaker: true,
+  };
+  mainA[4] = { shaker: true, sleighBells: true, guitar: [0, 1, 2], guitarHoldSteps: 4, bells: [2], bellsHoldSteps: 4 };
+  mainA[8] = { piano: [1, 2, 3], pianoHoldSteps: 8, strings: [1, 2], stringsHoldSteps: 8, bass: 2, bassHoldSteps: 8, shaker: true };
+  mainA[12] = { shaker: true, sleighBells: true, guitar: [1, 2], guitarHoldSteps: 4, bells: [1, 3], bellsHoldSteps: 4 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // The bells take the second verse one step higher each phrase.
+  mainB[2] = { bells: [1], bellsHoldSteps: 2, shaker: true };
+  mainB[6] = { bells: [2], bellsHoldSteps: 2 };
+  mainB[10] = { bells: [3], bellsHoldSteps: 2, shaker: true };
+  mainB[14] = { bells: [0, 2], bellsHoldSteps: 2 };
+
+  const fill = emptyPattern();
+  fill[0] = { strings: [0, 1, 2], stringsHoldSteps: 8, bass: 0, bassHoldSteps: 8, bells: [0, 2], bellsHoldSteps: 4, shaker: true };
+  fill[8] = { sleighBells: true, shaker: true, guitar: [0, 1, 2], guitarHoldSteps: 4 };
+
+  const intro = emptyPattern();
+  intro[0] = { bells: [0], bellsHoldSteps: 8, strings: [0, 1], stringsHoldSteps: 16, shaker: true };
+  intro[8] = { bells: [2], bellsHoldSteps: 8, sleighBells: true };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+    bass: 0, bassHoldSteps: 16,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
+    shaker: true, sleighBells: true,
+  };
+
+  return mapSections(mainA, mainB, fill, intro, ending);
+}
+
+/**
+ * Christmas Testimony ("You have been so good to me" family): the English
+ * worship testimony — piano-led, warm strings swelling underneath, a gentle
+ * kit with ride rather than hats, guitar answering between phrases. 74 BPM.
+ */
+function christmasTestimonyPatterns(): Record<Section, Pattern> {
+  const mainA = emptyPattern();
+  mainA[0] = {
+    drums: ['kick'], bass: 0, bassHoldSteps: 8,
+    piano: [0, 1, 2], pianoHoldSteps: 4,
+    strings: [0, 1, 2], stringsHoldSteps: 16,
+    guitar: [0, 2], guitarHoldSteps: 4,
+  };
+  mainA[4] = { drums: ['ride'], sleighBells: true, piano: [1, 2], pianoHoldSteps: 2 };
+  mainA[6] = { drums: ['kick'] };
+  mainA[8] = { drums: ['snare'], bass: 2, bassHoldSteps: 8, piano: [0, 2], pianoHoldSteps: 4, guitar: [1, 2], guitarHoldSteps: 4, sleighBells: true };
+  mainA[12] = { drums: ['ride'], piano: [2, 3], pianoHoldSteps: 2, sleighBells: true };
+  mainA[14] = { drums: ['kick'], bass: 3, bassHoldSteps: 2 };
+
+  const mainB = mainA.map((step) => ({ ...step }));
+  // Second verse: the guitar answers the piano where the kit leaves space.
+  mainB[2] = { guitar: [1, 3], guitarHoldSteps: 2 };
+  mainB[5] = { guitar: [2, 3], guitarHoldSteps: 1 };
+  mainB[10] = { guitar: [0, 2], guitarHoldSteps: 2 };
+  mainB[13] = { guitar: [1, 2], guitarHoldSteps: 1, shaker: true };
+
+  const fill = emptyPattern();
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  fill[6] = { drums: ['ride'], sleighBells: true };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['snare'], piano: [1, 2, 3], pianoHoldSteps: 2 };
+  fill[14] = { drums: ['snare'] };
+
+  const intro = emptyPattern();
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 16, bass: 0, bassHoldSteps: 8 };
+  intro[8] = { guitar: [0, 2], guitarHoldSteps: 4, sleighBells: true, piano: [1, 2], pianoHoldSteps: 4 };
+
+  const ending = emptyPattern();
+  ending[0] = {
+    drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16,
+    piano: [0, 1, 2, 3], pianoHoldSteps: 16,
+    strings: [0, 1, 2, 3], stringsHoldSteps: 16,
+    guitar: [0, 1, 2, 3], guitarHoldSteps: 16,
+    bells: [0, 1, 2, 3], bellsHoldSteps: 16,
+  };
 
   return mapSections(mainA, mainB, fill, intro, ending);
 }
@@ -3181,6 +3472,11 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'dj-lofi': djLofiPatterns,
   'cinematic-epic': cinematicEpicPatterns,
   'cinematic-suspense': cinematicSuspensePatterns,
+  'telugu-christmas-star': teluguChristmasStarPatterns,
+  'telugu-christmas-sandadi': teluguChristmasSandadiPatterns,
+  'telugu-christmas-nativity': teluguChristmasNativityPatterns,
+  'christmas-lights': christmasLightsPatterns,
+  'christmas-testimony': christmasTestimonyPatterns,
   'telugu-christmas-carol': teluguChristmasCarolPatterns,
   'telugu-christmas-dholak': teluguChristmasDholakPatterns,
   'telugu-christmas-choir': teluguChristmasChoirPatterns,

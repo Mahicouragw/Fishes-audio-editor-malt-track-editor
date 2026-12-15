@@ -98,8 +98,15 @@ export class SampleUnavailableError extends Error {
   readonly midi: number;
   readonly url: string;
   readonly reason: string;
+  /**
+   * True when retrying cannot help (HTTP 404/410, unusable bytes). Only these
+   * are remembered for the session. A timeout or network hiccup is NOT
+   * permanent: the next key press quietly retries instead of the sample going
+   * dead for the rest of the session because of one bad Wi-Fi moment.
+   */
+  readonly permanent: boolean;
 
-  constructor(instrumentId: string, midi: number, url: string, reason: string) {
+  constructor(instrumentId: string, midi: number, url: string, reason: string, permanent = true) {
     const inst = getInstrument(instrumentId);
     const label = inst ? `${inst.name} (${instrumentId})` : instrumentId;
     const noteLabel = Number.isInteger(midi) && midi >= 0 && midi <= 127 ? `${midiToNoteName(midi)} / MIDI ${midi}` : `MIDI ${midi}`;
@@ -109,6 +116,7 @@ export class SampleUnavailableError extends Error {
     this.midi = midi;
     this.url = url;
     this.reason = reason;
+    this.permanent = permanent;
   }
 }
 
@@ -441,7 +449,9 @@ export class InstrumentEngine {
           err instanceof Error && err.name === 'AbortError'
             ? `timed out after ${this.fetchTimeoutMs}ms fetching ${url}`
             : `network error fetching ${url} (${err instanceof Error ? err.message : String(err)})`;
-        throw new SampleUnavailableError(instrumentId, midi, url, reason);
+        // A timeout or dropped connection is a bad moment, not a bad sample:
+        // do not remember it, so the next key press retries.
+        throw new SampleUnavailableError(instrumentId, midi, url, reason, false);
       } finally {
         if (timeout !== null) clearTimeout(timeout);
       }
@@ -449,7 +459,10 @@ export class InstrumentEngine {
 
     if (!response || !response.ok) {
       const status = response ? `HTTP ${response.status}` : 'no response';
-      throw new SampleUnavailableError(instrumentId, midi, url, `${status} for ${url}`);
+      // 404/410 mean the file is not there and never will be; anything else
+      // (403 rate limits, 5xx, gateway hiccups) can succeed on a retry.
+      const permanent = response ? response.status === 404 || response.status === 410 : false;
+      throw new SampleUnavailableError(instrumentId, midi, url, `${status} for ${url}`, permanent);
     }
 
     let bytes: ArrayBuffer;
@@ -559,10 +572,15 @@ export class InstrumentEngine {
         return buffer;
       })
       .catch((err) => {
-        this.failedSamples.set(
-          cacheKey,
-          err instanceof Error ? err.message : String(err),
-        );
+        // Remember only failures that retrying cannot fix; a timeout or
+        // network error stays retryable so one bad moment cannot mute the
+        // instrument for the rest of the session.
+        if (!(err instanceof SampleUnavailableError) || err.permanent) {
+          this.failedSamples.set(
+            cacheKey,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
         throw err;
       })
       .finally(() => {

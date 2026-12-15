@@ -273,9 +273,23 @@ export interface InstrumentStylePreset {
 }
 
 const SOUNDFONT_BASE = 'https://gleitz.github.io/midi-js-soundfonts';
-const ORAMICS_SAMPLED_BASE = 'https://oramics.github.io/sampled';
-const DIRT_TABLA_BASE = 'https://raw.githubusercontent.com/tidalcycles/Dirt-Samples/master/tabla2';
-const TANPURA_BASE = 'https://aditvishnu.github.io/tambura/samples';
+/**
+ * Drum, tabla and tanpura samples are VENDORED under `public/audio/samples/`
+ * (each file taken from its licensed upstream — oramics/sampled, loofa via
+ * tidalcycles/Dirt-Samples, aditvishnu/tambura; see `licensedSource` on each
+ * instrument). They used to stream from those upstream hosts on every session;
+ * any slow or blocked request left the pad silent and raised a "sample
+ * unavailable" error that TalkBack announced again on every key press. As
+ * same-origin files they always load, work offline and in the Android WebView,
+ * and there is nothing left to fail.
+ *
+ * Paths are relative so they resolve identically at a domain root, under a
+ * GitHub Pages project path, and inside the Android WebView (same convention
+ * as `voiceIntro.ts`).
+ */
+const ORAMICS_SAMPLED_BASE = './audio/samples/oramics';
+const DIRT_TABLA_BASE = './audio/samples/tabla';
+const TANPURA_BASE = './audio/samples/tanpura';
 
 /** Inclusive MIDI note range available across FluidR3_GM / MusyngKite / FatBoy soundfonts (A0–C8). */
 export const MIN_MELODIC_MIDI = 21;
@@ -2016,7 +2030,10 @@ export function getKeyboardNotes(
 }
 
 function toAbsoluteSampleUrl(pathOrUrl: string): string {
-  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  // Full http(s) URLs and page-relative paths (the vendored ./audio/samples/…)
+  // are already complete; only bare oramics-relative paths (DRUMS/…, DM/…,
+  // ORCHESTRA/…) get the base prepended.
+  if (/^https?:\/\//i.test(pathOrUrl) || pathOrUrl.startsWith('./') || pathOrUrl.startsWith('/')) return pathOrUrl;
   return `${ORAMICS_SAMPLED_BASE}/${pathOrUrl}`;
 }
 
