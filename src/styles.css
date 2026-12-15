@@ -50,6 +50,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .btn-danger { background: rgba(239,68,68,0.12); border-color: var(--danger); color: var(--danger); }
 .btn-active { background: var(--accent); color: white; }
 .btn-xs { min-height: 32px; padding: 4px 8px; font-size: 0.85em; }
+.btn-saved-offline { background: #15522a; border-color: #2e8b57; color: #8fe6ab; }
+.btn-saved-offline:disabled { opacity: 1; }
 .btn-icon { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .btn-play { width: 52px; height: 52px; border-radius: 50%; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

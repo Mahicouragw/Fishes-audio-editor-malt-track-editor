@@ -44,7 +44,7 @@ export interface RecordedChordEvent {
  * palette also drives preloading, so the first chord of a new style is not
  * silent while its samples download.
  */
-interface StyleVoice {
+export interface StyleVoice {
   piano: string;
   guitar: string;
   bass: string;
@@ -73,7 +73,7 @@ interface StyleVoice {
 /** The brass instrument the brass part plays when a style does not name its own. */
 const DEFAULT_BRASS = 'brass-section';
 
-const DEFAULT_VOICE: StyleVoice = {
+export const DEFAULT_VOICE: StyleVoice = {
   piano: 'grand-piano',
   guitar: 'acoustic-guitar',
   bass: 'electric-bass',
@@ -224,6 +224,7 @@ export class AccompanimentEngine {
    * pressing a key simply tells the engine which chord to start from.
    */
   private autoProgression: DetectedChord[] | null = null;
+  private autoProgressionSource: string | null = null;
   private autoProgressionIndex = 0;
   /** Last chord the player pressed, even while the progression is driving. */
   private lastPlayerChord: DetectedChord | null = null;
@@ -499,15 +500,25 @@ export class AccompanimentEngine {
    * chord the player last pressed (or the first one).
    *
    * Pass null to go back to following the player's left hand.
+   *
+   * `source` remembers WHO set the loop (a progression id like "I-V-vi-IV" or
+   * "mode:<id>"), so the picker can show the truth after the studio is closed
+   * and reopened instead of claiming "off" while an old loop is still armed.
    */
-  setAutoProgression(chords: DetectedChord[] | null) {
+  setAutoProgression(chords: DetectedChord[] | null, source: string | null = null) {
     this.autoProgression = chords && chords.length > 0 ? chords : null;
+    this.autoProgressionSource = this.autoProgression ? source : null;
     this.autoProgressionIndex = 0;
     if (this.autoProgression) {
       // The first chord is used immediately so there is no silent first bar.
       this.currentChord = this.autoProgression[0];
       this.pendingChord = null;
     }
+  }
+
+  /** Who armed the current auto-progression (a progression id or `mode:<id>`), or null. */
+  getAutoProgressionSource(): string | null {
+    return this.autoProgressionSource;
   }
 
   /** The chord the auto-progression is on, for the UI to show. */

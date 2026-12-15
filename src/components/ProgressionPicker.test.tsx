@@ -102,7 +102,7 @@ describe('choosing a chord progression', () => {
     expect(banner?.textContent).toContain('ii – V – I');
   });
 
-  it('leaves the mode in charge when no progression is chosen', async () => {
+  it('turning the progression off STOPS the loop — off means off', async () => {
     vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
     const setAuto = vi.spyOn(accompanimentEngine, 'setAutoProgression');
     await renderStudio();
@@ -115,12 +115,32 @@ describe('choosing a chord progression', () => {
     });
     expect(setAuto).toHaveBeenCalled();
 
-    // Choosing the empty option puts the mode back in charge.
-    const before = setAuto.mock.calls.length;
+    // The defect a player reported: choosing the empty option announced "off"
+    // but never told the engine, so the SAME progression kept looping — when
+    // the studio was closed, reopened, switched off or on again. Off must send
+    // an explicit stop to the engine.
     await act(async () => {
       fireEvent.change(picker, { target: { value: '' } });
     });
-    // The empty choice does not send new chords; it stops overriding.
-    expect(setAuto.mock.calls.length).toBe(before);
+    const last = setAuto.mock.calls[setAuto.mock.calls.length - 1];
+    expect(last[0]).toBeNull();
+    expect(picker.value).toBe('');
+    // And the progression banner is gone from the screen.
+    expect(screen.queryByText(/every chord comes from the scale/i)).toBeNull();
+  });
+
+  it('reopening shows the truth: the picker reflects what the engine is actually running', async () => {
+    vi.spyOn(instrumentEngine, 'preloadNotes').mockResolvedValue();
+    const first = await renderStudio();
+    const picker = screen.getByLabelText('Chord progression') as HTMLSelectElement;
+    await act(async () => {
+      fireEvent.change(picker, { target: { value: 'ii-V-I' } });
+    });
+    // Close the studio (the engine outlives it) and reopen a fresh one.
+    first.unmount();
+    await renderStudio();
+    const reopened = screen.getByLabelText('Chord progression') as HTMLSelectElement;
+    // Before the fix this showed "" ("off") while the old loop was still armed.
+    expect(reopened.value).toBe('ii-V-I');
   });
 });

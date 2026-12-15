@@ -16,6 +16,7 @@ import {
   type InstrumentCategory,
   type InstrumentStylePreset,
 } from '../audio/instruments';
+import { InstrumentDownloadButton } from './SampleDownloadButton';
 import {
   instrumentEngine,
   SampleUnavailableError,
@@ -162,7 +163,13 @@ export function InstrumentStudio({
    * picker existed, kept as the default so choosing a mode still does exactly
    * what it did. Choosing one overrides it for the current key and scale.
    */
-  const [progressionId, setProgressionId] = useState<string>('');
+  // Initialised from the engine so closing and reopening the studio shows the
+  // progression that is actually armed, instead of claiming "off" while an old
+  // loop still runs.
+  const [progressionId, setProgressionId] = useState<string>(() => {
+    const src = accompanimentEngine.getAutoProgressionSource();
+    return src && !src.startsWith('mode:') && progressionById(src) ? src : '';
+  });
   /**
    * Set when the key or scale changes under a chosen progression. The effect
    * below re-resolves the progression with the new key once React has applied
@@ -424,7 +431,13 @@ export function InstrumentStudio({
       setProgressionId(id);
       const progression = progressionById(id);
       if (!progression) {
-        store.announce('Progression off — using the mode\u2019s own chords.');
+        // OFF MEANS OFF. This used to only SAY "off" while the engine kept
+        // looping the previously chosen progression — through closing and
+        // reopening the studio too, because the engine outlives this screen.
+        // Now the engine is told to stop, so the left hand plays the player's
+        // own chords again.
+        accompanimentEngine.setAutoProgression(null);
+        store.announce('Progression off — your own chords play as you press them.');
         return;
       }
       const keyPc = keyToPitchClass(musicalKey);
@@ -449,7 +462,7 @@ export function InstrumentStudio({
         bassMidi: 36 + (((c.bassRoot - 36) % 12) + 12) % 12,
       }));
       if (chords.length === 0) return;
-      accompanimentEngine.setAutoProgression(chords);
+      accompanimentEngine.setAutoProgression(chords, id);
       setCurrentChord(chords[0]);
       store.announce(`${progression.name} in ${musicalKey} ${musicalScale}`);
     },
@@ -473,7 +486,7 @@ export function InstrumentStudio({
     accompanimentEngine.setTempo(mode.tempo);
 
     const chords = buildModeProgression(mode);
-    accompanimentEngine.setAutoProgression(chords);
+    accompanimentEngine.setAutoProgression(chords, `mode:${id}`);
     // The mode's own first chord is shown before a key is touched, so the
     // player can see what they are about to play over.
     setCurrentChord(chords[0] ?? null);
@@ -1022,6 +1035,16 @@ export function InstrumentStudio({
               );
             })}
           </div>
+
+          {/* Save the selected instrument's samples for offline play — once. */}
+          <div className="inst-chip-row" role="group" aria-label="Offline samples">
+            <span className="row-caption">Offline:</span>
+            <InstrumentDownloadButton
+              key={selectedInstrument.id}
+              instrumentId={selectedInstrument.id}
+              name={selectedInstrument.name}
+            />
+          </div>
         </section>
       )}
 
@@ -1257,8 +1280,9 @@ export function InstrumentStudio({
             {/*
               Chord progression. The catalogue has existed since the last change
               and nothing could reach it; this is the control that makes it real.
-              "Mode's own" stays the default so picking a mode behaves exactly as
-              it did before.
+              "Off — my own chords" stops the loop for real (it used to leave the
+              previous progression running); re-picking a mode brings that mode's
+              progression back.
             */}
             <label className="mode-picker">
               <span className="row-caption">Progression</span>
@@ -1267,7 +1291,7 @@ export function InstrumentStudio({
                 value={progressionId}
                 onChange={(e) => applyProgression(e.target.value)}
               >
-                <option value="">Mode&rsquo;s own chords</option>
+                <option value="">Off &mdash; my own chords</option>
                 {PROGRESSIONS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} — {p.description}
