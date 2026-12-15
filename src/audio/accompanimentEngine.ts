@@ -143,6 +143,16 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   // Cinematic: epic is brass-and-timpani; suspense is low strings only.
   'cinematic-epic': { piano: 'concert-piano', strings: 'epic-orchestra', bass: 'double-bass', drums: 'acoustic-kit' },
   'cinematic-suspense': { piano: 'grand-piano', strings: 'cinematic-strings', bass: 'double-bass' },
+  // Telugu Christmas song families: the celebration band is bright pop with a
+  // synth sparkle on the lead, the festive burst is a dholak band with steel
+  // guitar, the nativity carol is soft nylon and warm strings, the winter
+  // lights carol is celesta-soft with no kit, and the testimony song is
+  // piano-led worship.
+  'telugu-christmas-star': { piano: 'bright-piano', guitar: 'clean-electric-guitar', bass: 'pick-bass', strings: 'warm-strings', drums: 'acoustic-kit', lead: 'synthesizer' },
+  'telugu-christmas-sandadi': { piano: 'bright-piano', guitar: 'steel-guitar', bass: 'pick-bass', strings: 'orchestral-strings', drums: 'dholak' },
+  'telugu-christmas-nativity': { piano: 'soft-piano', guitar: 'nylon-guitar', bass: 'fingerstyle-bass', strings: 'warm-strings', drums: 'acoustic-kit' },
+  'christmas-lights': { piano: 'tine-piano', guitar: 'nylon-guitar', bass: 'acoustic-bass', strings: 'cinematic-strings' },
+  'christmas-testimony': { piano: 'studio-piano', guitar: 'clean-electric-guitar', bass: 'fingerstyle-bass', strings: 'cinematic-strings', drums: 'acoustic-kit' },
 };
 
 const DRUM_PART_MAP: Record<string, { instrumentId: string; midi: number }> = {

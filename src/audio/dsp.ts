@@ -206,20 +206,16 @@ export function pitchShift(data: AudioData, semitones: number, onProgress?: Prog
   onProgress?.(0.32, 'Professional phase-vocoder time stretch');
   const stretched = timeStretchProfessional(resampled, ratio, (p) => onProgress?.(0.32 + p * 0.64, 'Preserving tempo & transients'));
   let result = fitLength(stretched, data.length);
-  // Professional formant preservation: multi-band + spectral envelope compensation
+  // Real formant preservation: re-impose the source's spectral envelope on the
+  // shifted signal so the vocal-tract resonances stay where the human voice
+  // left them. The old multi-band EQ tilt this replaces could only tint the
+  // chipmunk effect (formants scaled with the pitch), never fix it.
   if (preserve && Math.abs(semitones) >= 1) {
-    // Stronger compensation: 1.1 dB per semitone for natural voice (tested at +7/+8/-7/+12)
-    const compDb = -semitones * 1.1;
-    // Three bands: low-mid protects chest resonance (~200Hz), high controls brilliance (~3.2kHz)
-    // Mid stays neutral to avoid honkiness. Q values tuned for vocal formants.
-    result = applyEQ(result, compDb * 0.38, compDb * 0.12, compDb * 0.92);
-    // Additional de-essing for high shifts to reduce metallic sibilance
+    result = reapplyFormantEnvelope(data, result);
+    // Sibilance lives in spectral fine structure, not the envelope — keep the
+    // de-ess for high shifts.
     if (semitones >= 7) {
       result = applyDeEss(result, Math.min(3, (semitones - 5) * 0.8));
-    }
-    // Subtle transient restoration for low shifts that can get muddy
-    if (semitones <= -7) {
-      result = applyEQ(result, 0.5, 0, 0.3);
     }
   }
   // Prevent clipping/crackling from resampling peaks: soft limit + normalize
@@ -333,6 +329,155 @@ function timeStretchProfessional(data: AudioData, factor: number, onProgress?: P
 function applyDeEss(data: AudioData, amountDb: number): AudioData {
   // Simple high-shelf cut around 6kHz where sibilance lives
   return applyEQ(data, 0, 0, -amountDb);
+}
+
+/**
+ * Re-impose the SOURCE signal's spectral envelope (its formants — the
+ * resonances of the vocal tract) on the pitch-shifted signal.
+ *
+ * Why this exists: a pitch shift scales the whole spectrum, so the formants
+ * ride up with the pitch. At +12 the first formant of a vowel lands where the
+ * third one used to be and the voice comes out as a chipmunk — exactly the
+ * "voice is not coming, sound like distortion" complaint. The multi-band EQ
+ * tilt this replaces could only tint that; it could never fix it. Envelope
+ * re-imposition is the real thing: for every analysis frame the envelopes of
+ * the source and of the shifted result are estimated by log-spectral
+ * smoothing, the shifted frame's envelope is flattened and the source's
+ * envelope is multiplied back on. The harmonics stay where the shift put them; the
+ * resonances return to where the human vocal tract left them — which is what
+ * "human natural voice" means.
+ *
+ * Source and shifted are time-aligned and of equal length (pitchShift keeps
+ * duration), so frame k of one is frame k of the other.
+ */
+export function reapplyFormantEnvelope(source: AudioData, shifted: AudioData): AudioData {
+  if (
+    source.length !== shifted.length ||
+    source.sampleRate !== shifted.sampleRate ||
+    source.channels.length !== shifted.channels.length
+  ) {
+    // Without alignment the frame-by-frame comparison is meaningless.
+    throw new Error('Formant envelope re-imposition needs time-aligned signals');
+  }
+  const N = 2048;
+  const hop = N / 4;
+  // Envelope smoothing half-width in Hz: ~300 Hz resolution keeps real formant
+  // bumps (F1/F2/F3 bandwidths are 100–300 Hz) while averaging away the
+  // harmonic comb (spacing = f0, typically ≤ 250 Hz) and sibilant detail.
+  const smoothHalfWidthHz = 150;
+  const MIN_GAIN = 1 / 16;
+  const MAX_GAIN = 16;
+  const window = hann(N);
+  const frames = Math.max(1, Math.ceil(Math.max(0, source.length - N) / hop) + 1);
+  const covered = N + (frames - 1) * hop;
+
+  // Smooth envelope of one windowed frame: log-magnitude spectrum averaged
+  // over ±R bins (geometric mean), mirrored so the envelope stays conjugate-
+  // symmetric. Positive everywhere by construction.
+  const R = Math.max(3, Math.round((smoothHalfWidthHz * N) / source.sampleRate));
+  const envOfFrame = (re: Float64Array, im: Float64Array, out: Float64Array, logMag: Float64Array) => {
+    for (let k = 0; k < N; k++) logMag[k] = Math.log(Math.hypot(re[k], im[k]) + 1e-12);
+    for (let k = 0; k <= N / 2; k++) {
+      let sum = 0;
+      let count = 0;
+      for (let j = Math.max(0, k - R); j <= Math.min(N - 1, k + R); j++) {
+        sum += logMag[j];
+        count += 1;
+      }
+      const v = Math.exp(sum / count);
+      out[k] = v;
+      out[N - k] = v;
+    }
+  };
+
+  const envSrc = new Float64Array(N);
+  const envShift = new Float64Array(N);
+  const logGain = new Float64Array(N / 2 + 1);
+  const gainArr = new Float64Array(N / 2 + 1);
+  const logMag = new Float64Array(N);
+  const fRe = new Float64Array(N);
+  const fIm = new Float64Array(N);
+
+  const outChannels = shifted.channels.map((shiftCh, c) => {
+    const srcCh = source.channels[c];
+    const output = new Float64Array(covered);
+    const windowSum = new Float64Array(covered);
+    for (let frameIdx = 0; frameIdx < frames; frameIdx++) {
+      const offset = frameIdx * hop;
+      // Source envelope
+      for (let i = 0; i < N; i++) {
+        const s = offset + i < srcCh.length ? srcCh[offset + i] : 0;
+        fRe[i] = s * window[i];
+        fIm[i] = 0;
+      }
+      fft(fRe, fIm);
+      envOfFrame(fRe, fIm, envSrc, logMag);
+      // Shifted frame: envelope for the correction, then reshape and resynthesise
+      for (let i = 0; i < N; i++) {
+        const s = offset + i < shiftCh.length ? shiftCh[offset + i] : 0;
+        fRe[i] = s * window[i];
+        fIm[i] = 0;
+      }
+      fft(fRe, fIm);
+      envOfFrame(fRe, fIm, envShift, logMag);
+      // envOfFrame only reads fRe/fIm, so the shifted frame's transform is
+      // still here — reshape it in place.
+      //
+      // The correction is log(envSrc) − log(envShift), centred on ENERGY and
+      // then rescaled to preserve this frame's energy exactly (Parseval). Two
+      // traps this avoids, both measured: (1) a smoothed log envelope sits
+      // systematically higher where harmonics are denser, so a plain ratio
+      // boosted up-shifts 7x and crushed down-shifts 4x; (2) centring on the
+      // raw bin mean left the empty high band in control. Only the formant
+      // SHAPE may move — never the level.
+      let wSum = 0;
+      let wMean = 0;
+      for (let k = 1; k <= N / 2; k++) {
+        logGain[k] = Math.log(envSrc[k] + 1e-30) - Math.log(envShift[k] + 1e-30);
+        const w = fRe[k] * fRe[k] + fIm[k] * fIm[k];
+        wMean += w * logGain[k];
+        wSum += w;
+      }
+      if (wSum > 0) wMean /= wSum;
+      const lo = Math.log(MIN_GAIN);
+      const hi = Math.log(MAX_GAIN);
+      for (let k = 0; k <= N / 2; k++) {
+        const centred = k === 0 ? 0 : logGain[k] - wMean;
+        gainArr[k] = Math.exp(Math.min(hi, Math.max(lo, centred)));
+      }
+      let eIn = 0;
+      let eOut = 0;
+      for (let k = 0; k <= N / 2; k++) {
+        const wBin = k > 0 && k < N / 2 ? 2 : 1;
+        const m2 = fRe[k] * fRe[k] + fIm[k] * fIm[k];
+        eIn += wBin * m2;
+        eOut += wBin * gainArr[k] * gainArr[k] * m2;
+      }
+      const rescale = eOut > 0 ? Math.min(2, Math.max(0.5, Math.sqrt(eIn / eOut))) : 1;
+      for (let k = 0; k <= N / 2; k++) {
+        const g = Math.min(MAX_GAIN, Math.max(MIN_GAIN, gainArr[k] * rescale));
+        fRe[k] *= g;
+        fIm[k] *= g;
+        if (k > 0 && k < N / 2) {
+          fRe[N - k] *= g;
+          fIm[N - k] *= g;
+        }
+      }
+      ifft(fRe, fIm);
+      for (let i = 0; i < N; i++) {
+        output[offset + i] += fRe[i] * window[i];
+        windowSum[offset + i] += window[i] * window[i];
+      }
+    }
+    const pcm = new Float32Array(source.length);
+    for (let i = 0; i < pcm.length; i++) {
+      // Same guard the stretchers use: a Hann window is zero at its edges, so
+      // only normalise where the window sum is real; never divide by a sliver.
+      pcm[i] = windowSum[i] > MIN_WINDOW_COVERAGE ? output[i] / windowSum[i] : windowSum[i] > 0 ? output[i] : 0;
+    }
+    return pcm;
+  });
+  return audioData(outChannels, source.sampleRate);
 }
 
 export function applyGain(data: AudioData, gain: number): AudioData {

@@ -42,7 +42,7 @@ describe('folk & cinema instruments', () => {
       for (let midi = from; midi <= to; midi += 1) {
         const resolved = resolveInstrumentSample(id, midi);
         expect(resolved, `${id} has no sample at MIDI ${midi}`).toBeTruthy();
-        expect(resolved!.url).toMatch(/^https:\/\//);
+        expect(resolved!.url).toMatch(/^(https:\/\/|\.\/audio\/samples\/)/);
       }
     }
   });
@@ -57,7 +57,7 @@ describe('folk & cinema instruments', () => {
       expect(paths.length).toBeGreaterThanOrEqual(12);
       for (const p of paths) {
         expect(p, `${id} has a malformed path`).toMatch(
-          /^(ORCHESTRA\/|DRUMS\/|DM\/|https:\/\/)/,
+          /^(ORCHESTRA\/|DRUMS\/|DM\/|https:\/\/|\.\/audio\/samples\/)/,
         );
         expect(p).not.toMatch(/avi-drumkits/); // the typo that slipped in once
       }
@@ -98,7 +98,7 @@ describe('folk & cinema instruments', () => {
     }
     // The ektara's strings must come from the tanpura set the repo already ships.
     for (const entry of getInstrument('ektara')!.pitchedSamples!) {
-      expect(entry.url).toMatch(/aditvishnu\.github\.io\/tambura\/samples\/Tanpura_/);
+      expect(entry.url).toMatch(/\.\/audio\/samples\/tanpura\/Tanpura_/);
     }
   });
 

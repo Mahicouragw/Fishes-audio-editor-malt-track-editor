@@ -145,7 +145,9 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
   it('resolves distinct genuine sample URLs per instrument and never substitutes piano for non-piano instruments', () => {
     for (const inst of ALL_INSTRUMENTS) {
       const url = getSampleUrl(inst.id, 60);
-      expect(url, `Expected valid URL for ${inst.id} at MIDI 60`).toMatch(/^https:\/\//);
+      // A sample is reachable if it is an https CDN URL (the big soundfonts) or
+      // one of the vendored ./audio/samples/… files shipped with the app.
+      expect(url, `Expected valid URL for ${inst.id} at MIDI 60`).toMatch(/^(https:\/\/|\.\/audio\/samples\/)/);
 
       // Non-piano instruments must NEVER resolve to acoustic_grand_piano
       if (!ACOUSTIC_PIANO_IDS.has(inst.id)) {
@@ -175,10 +177,10 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
     expect(getSampleUrl('pizzicato-strings', 60)).toContain('/FluidR3_GM/pizzicato_strings-mp3/C4.mp3');
 
     // Indian authentic instruments
-    expect(getSampleUrl('tabla', TABLA_BOL_MIDI.dha)).toContain('tidalcycles/Dirt-Samples/master/tabla2/');
+    expect(getSampleUrl('tabla', TABLA_BOL_MIDI.dha)).toContain('./audio/samples/tabla/');
     expect(getSampleUrl('tabla', TABLA_BOL_MIDI.ge)).toContain('bahia');
     expect(new Set(Object.values(TABLA_BOL_MIDI).map((m) => getSampleUrl('tabla', m))).size).toBeGreaterThanOrEqual(7);
-    expect(getSampleUrl('tanpura', 49)).toContain('aditvishnu.github.io/tambura/samples/Tanpura_C%233_Sa.wav');
+    expect(getSampleUrl('tanpura', 49)).toContain('./audio/samples/tanpura/Tanpura_C%233_Sa.wav');
     expect(getSampleUrl('flute', 72)).toContain('/FluidR3_GM/flute-mp3/C5.mp3');
     expect(getSampleUrl('harmonium', 60)).toContain('/FluidR3_GM/reed_organ-mp3/C4.mp3');
 
@@ -215,7 +217,7 @@ describe('Instrument catalog & genuine sample URL mapping', () => {
     const hatUrl = getSampleUrl('acoustic-kit', 42);
     const crashUrl = getSampleUrl('acoustic-kit', 49);
     expect(new Set([kickUrl, snareUrl, hatUrl, crashUrl]).size).toBe(4);
-    expect(kickUrl).toContain('oramics.github.io/sampled/');
+    expect(kickUrl).toContain('./audio/samples/oramics/');
     expect(getSampleUrl('electronic-kit', 36)).toContain('DM/TR-505/samples/');
     expect(getSampleUrl('percussion', 54)).toContain('ORCHESTRA/percussion/samples/');
 
