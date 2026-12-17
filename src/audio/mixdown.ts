@@ -1,11 +1,35 @@
 import type { AudioData, Clip, Track } from '../types';
-import { cloneAudio, applyFades, resampleAudio, audioData, type ProgressFn } from './dsp';
+import { cloneAudio, applyFades, applyEcho, resampleAudio, audioData, type ProgressFn } from './dsp';
 import { runDspJob } from './dspRunner';
 import { isRegionActive } from './vocalAutomation';
 import { loadAudioData } from '../storage/assets';
 
 export function effectivePitchSemis(track: Track): number {
   return track.pitchSemis + track.pitchFineCents / 100;
+}
+
+/**
+ * Bake stereo placement into rendered audio (linear pan law: hard left keeps
+ * the left channel untouched and silences the right). Baking here — inside the
+ * ONE render that both live playback and export share — means the heard mix
+ * and the exported file can never disagree about where a track sits.
+ */
+export function applyPan(data: AudioData, pan: number): AudioData {
+  const p = Math.max(-1, Math.min(1, pan));
+  if (Math.abs(p) < 0.001) return data;
+  const leftGain = 1 - Math.max(0, p);
+  const rightGain = 1 + Math.min(0, p);
+  const ch = data.channels;
+  const monoIn = ch.length === 1;
+  const left = new Float32Array(data.length);
+  const right = new Float32Array(data.length);
+  const srcLeft = ch[0];
+  const srcRight = monoIn ? ch[0] : ch[1];
+  for (let i = 0; i < data.length; i++) {
+    left[i] = srcLeft[i] * leftGain;
+    right[i] = srcRight[i] * rightGain;
+  }
+  return audioData([left, right], data.sampleRate);
 }
 
 export function harmonyClipFactor(track: Track, clip: Clip, harmonies: { clipId?: string; muted?: boolean; gain?: number }[]): number {
@@ -92,6 +116,14 @@ export async function prepareClipData(track: Track, clip: Clip, options: Prepare
     if (!autoResult.data) throw new Error('Vocal automation produced no audio');
     out = autoResult.data;
   }
+  // Track echo and stereo placement are baked last (before the clip fades),
+  // on this shared path, so preview, playback and export all carry them.
+  const delayMix = track.delayMix ?? 0;
+  const delayMs = track.delayMs ?? 0;
+  if (delayMix > 0.001 && delayMs >= 1) {
+    out = applyEcho(out, delayMs / 1000, Math.max(0, Math.min(0.95, track.delayFeedback ?? 0.35)), Math.max(0, Math.min(1, delayMix)));
+  }
+  out = applyPan(out, track.pan ?? 0);
   return applyFades(out, clip.fadeIn, clip.fadeOut);
 }
 

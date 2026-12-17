@@ -365,6 +365,14 @@ export interface Track {
   id: string;
   name: string;
   volume: number;
+  /** Stereo placement, -1 = full left, 0 = centre, +1 = full right. */
+  pan?: number;
+  /** Echo delay time in milliseconds (0 = off). */
+  delayMs?: number;
+  /** Echo feedback 0..0.95 — how much of the echo echoes again. */
+  delayFeedback?: number;
+  /** Echo wet/dry mix 0..1 — 0 = dry, 1 = only echoes. */
+  delayMix?: number;
   muted: boolean;
   solo: boolean;
   /** Committed, whole-track pitch adjustment in semitones. */

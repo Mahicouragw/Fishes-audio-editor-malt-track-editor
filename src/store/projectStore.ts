@@ -17,8 +17,8 @@ export function createEmptyProject(title = 'Untitled Project'): Project {
     createdAt: Date.now(),
     updatedAt: Date.now(),
     tracks: [
-      { id: makeId('track'), name: 'Voice 1', volume: 1, muted: false, solo: false, pitchSemis: 0, pitchFineCents: 0, clips: [], vocal: defaultVocalState() },
-      { id: makeId('track'), name: 'Voice 2', volume: 1, muted: false, solo: false, pitchSemis: 0, pitchFineCents: 0, clips: [], vocal: defaultVocalState() },
+      { id: makeId('track'), name: 'Voice 1', volume: 1, pan: 0, delayMs: 0, delayFeedback: 0.35, delayMix: 0, muted: false, solo: false, pitchSemis: 0, pitchFineCents: 0, clips: [], vocal: defaultVocalState() },
+      { id: makeId('track'), name: 'Voice 2', volume: 1, pan: 0, delayMs: 0, delayFeedback: 0.35, delayMix: 0, muted: false, solo: false, pitchSemis: 0, pitchFineCents: 0, clips: [], vocal: defaultVocalState() },
     ],
     harmonies: [],
     selection: null,
@@ -40,6 +40,10 @@ export function makeTrack(name: string): Track {
     id: makeId('track'),
     name,
     volume: 1,
+    pan: 0,
+    delayMs: 0,
+    delayFeedback: 0.35,
+    delayMix: 0,
     muted: false,
     solo: false,
     pitchSemis: 0,
@@ -270,6 +274,15 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const openProject = useCallback(async (id: string) => {
     const found = await db.getProject(id);
     if (!found) throw new Error('Project not found');
+    // Projects saved before pan/delay existed carry no such fields; fill the
+    // defaults so every track always has a defined mix position.
+    for (const t of found.tracks) {
+      const track = t as Partial<Track> & Track;
+      track.pan ??= 0;
+      track.delayMs ??= 0;
+      track.delayFeedback ??= 0.35;
+      track.delayMix ??= 0;
+    }
     history.current = [];
     future.current = [];
     commit(found);
@@ -486,6 +499,59 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       return p;
     }, false);
   }, [updateProject]);
+
+  const setTrackPan = useCallback((trackId: string, pan: number) => {
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (track) track.pan = Math.max(-1, Math.min(1, pan));
+      return p;
+    }, false);
+  }, [updateProject]);
+
+  const setTrackDelay = useCallback((trackId: string, delay: { ms?: number; feedback?: number; mix?: number }) => {
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (track) {
+        if (delay.ms !== undefined) track.delayMs = Math.round(Math.max(0, Math.min(2000, delay.ms)));
+        if (delay.feedback !== undefined) track.delayFeedback = Math.max(0, Math.min(0.95, delay.feedback));
+        if (delay.mix !== undefined) track.delayMix = Math.max(0, Math.min(1, delay.mix));
+      }
+      return p;
+    }, false);
+  }, [updateProject]);
+
+  /**
+   * "One left, one right": duplicates the track and places the original hard
+   * LEFT and the copy hard RIGHT, so the two play as a wide pair. One atomic
+   * project update — the copy and both pan positions land together.
+   */
+  const duplicateTrackLR = useCallback((trackId: string) => {
+    updateProject((p) => {
+      const index = p.tracks.findIndex((t) => t.id === trackId);
+      if (index < 0) return p;
+      const source = p.tracks[index];
+      const copy = cloneProject(source as unknown as Project) as unknown as Track;
+      copy.id = makeId('track');
+      copy.clips = source.clips.map((c) => ({
+        ...c,
+        id: makeId('clip'),
+        effects: c.effects.map((e) => ({ ...e, params: { ...e.params } })),
+      }));
+      copy.automationRegions = (source.automationRegions ?? []).map((r) => ({
+        ...JSON.parse(JSON.stringify(r)) as AutomationRegion,
+        id: makeId('auto'),
+      }));
+      copy.vocal = { ...copy.vocal, status: 'not-run', vocalAssetId: undefined, instrumentalAssetId: undefined, separatedFromAssetId: undefined, quality: 0, qualityMessage: 'Duplicated track — run separation again for real stems.', error: undefined, warning: undefined };
+      const base = source.name.replace(/ (L|R)$/, '');
+      source.name = `${base} L`;
+      copy.name = `${base} R`;
+      source.pan = -1;
+      copy.pan = 1;
+      p.tracks.splice(index + 1, 0, copy);
+      return p;
+    }, false);
+    announce('Duplicated: original left, copy right');
+  }, [updateProject, announce]);
 
   const toggleMute = useCallback((trackId: string) => {
     updateProject((p) => {
@@ -1174,6 +1240,9 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     deleteTrack,
     discardTakes,
     setTrackVolume,
+    setTrackPan,
+    setTrackDelay,
+    duplicateTrackLR,
     toggleMute,
     toggleSolo,
     selectTrack,

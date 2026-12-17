@@ -8,14 +8,16 @@ export function describeSemis(semis: number): string {
   return `${semis > 0 ? 'plus' : 'minus'} ${Math.abs(semis)} semitones`;
 }
 
-export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewOriginal, onVolume, onMute, onSolo, onRename, onDuplicate, onDelete }: {
+export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewOriginal, onVolume, onPan, onDelay, onMute, onSolo, onRename, onDuplicate, onDuplicateLR, onDelete }: {
   track: Track;
   busy: boolean;
   onPitch: (semis: number, cents: number) => void;
   onPreviewPitch: (semis: number, cents: number) => void;
   onPreviewOriginal: () => void;
   onVolume: (v: number) => void;
-  onMute: () => void; onSolo: () => void; onRename: (n: string) => void; onDuplicate: () => void; onDelete: () => void;
+  onPan?: (v: number) => void;
+  onDelay?: (d: { ms?: number; feedback?: number; mix?: number }) => void;
+  onMute: () => void; onSolo: () => void; onRename: (n: string) => void; onDuplicate: () => void; onDuplicateLR?: () => void; onDelete: () => void;
 }) {
   const [name, setName] = useState(track.name);
   const [pendingSemis, setPendingSemis] = useState(track.pitchSemis);
@@ -44,12 +46,68 @@ export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewO
         <button type="button" className={`btn ${track.muted ? 'btn-active' : ''}`} aria-pressed={track.muted} aria-label={`${track.muted ? 'Unmute' : 'Mute'} ${track.name}`} onClick={onMute}>{track.muted ? 'Unmute' : 'Mute'}</button>
         <button type="button" className={`btn ${track.solo ? 'btn-active' : ''}`} aria-pressed={track.solo} aria-label={`${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`} onClick={onSolo}>Solo</button>
         <button type="button" className="btn" aria-label={`Duplicate ${track.name}`} onClick={onDuplicate}>Duplicate</button>
+        <button type="button" className="btn" aria-label={`Duplicate ${track.name} to left and right — original left, copy right`} onClick={() => onDuplicateLR?.()}>Duplicate L/R</button>
         <button type="button" className="btn btn-danger" aria-label={`Delete ${track.name}`} onClick={onDelete}>Delete</button>
       </div>
       <label className="field">
         <span>Volume: {Math.round(track.volume * 100)}%</span>
         <input type="range" min={0} max={2} step={0.01} value={track.volume} aria-label={`${track.name} volume`} aria-valuetext={`${Math.round(track.volume * 100)} percent`} onChange={(e) => onVolume(Number(e.target.value))} />
       </label>
+      <label className="field">
+        <span>Pan: {(track.pan ?? 0) === 0 ? 'Centre' : (track.pan ?? 0) < 0 ? `Left ${Math.round(-(track.pan ?? 0) * 100)}%` : `Right ${Math.round((track.pan ?? 0) * 100)}%`}</span>
+        <input
+          type="range"
+          min={-1}
+          max={1}
+          step={0.01}
+          value={track.pan ?? 0}
+          aria-label={`${track.name} pan, left to right`}
+          aria-valuetext={(track.pan ?? 0) === 0 ? 'Centre' : (track.pan ?? 0) < 0 ? `Left ${Math.round(-(track.pan ?? 0) * 100)} percent` : `Right ${Math.round((track.pan ?? 0) * 100)} percent`}
+          onChange={(e) => onPan?.(Number(e.target.value))}
+        />
+      </label>
+      <fieldset className="field">
+        <legend>Delay (echo)</legend>
+        <label className="field">
+          <span>Time: {Math.round(track.delayMs ?? 0)} ms</span>
+          <input
+            type="range"
+            min={0}
+            max={1000}
+            step={5}
+            value={track.delayMs ?? 0}
+            aria-label={`${track.name} delay time in milliseconds`}
+            aria-valuetext={`${Math.round(track.delayMs ?? 0)} milliseconds`}
+            onChange={(e) => onDelay?.({ ms: Number(e.target.value) })}
+          />
+        </label>
+        <label className="field">
+          <span>Repeat: {Math.round((track.delayFeedback ?? 0.35) * 100)}%</span>
+          <input
+            type="range"
+            min={0}
+            max={0.95}
+            step={0.05}
+            value={track.delayFeedback ?? 0.35}
+            aria-label={`${track.name} delay repeat amount`}
+            aria-valuetext={`${Math.round((track.delayFeedback ?? 0.35) * 100)} percent`}
+            onChange={(e) => onDelay?.({ feedback: Number(e.target.value) })}
+          />
+        </label>
+        <label className="field">
+          <span>Mix: {Math.round((track.delayMix ?? 0) * 100)}%</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={track.delayMix ?? 0}
+            aria-label={`${track.name} delay mix`}
+            aria-valuetext={`${Math.round((track.delayMix ?? 0) * 100)} percent`}
+            onChange={(e) => onDelay?.({ mix: Number(e.target.value) })}
+          />
+        </label>
+      </fieldset>
       <div className="field">
         <span>Pitch (preview, then apply): {describeSemis(pendingSemis)}{pendingCents ? `, ${pendingCents > 0 ? '+' : ''}${pendingCents} cents` : ''}</span>
         <div className="row">

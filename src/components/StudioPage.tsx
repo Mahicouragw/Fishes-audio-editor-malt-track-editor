@@ -70,6 +70,9 @@ function clipKey(track: Track, clip: Clip): string {
     clip.start,
     effectivePitchSemis(track),
     vocalKey,
+    // Pan and echo are baked into the render, so they belong in the key.
+    `pan:${track.pan ?? 0}`,
+    `delay:${track.delayMs ?? 0}|${track.delayFeedback ?? 0.35}|${track.delayMix ?? 0}`,
     clip.fadeIn,
     clip.fadeOut,
     JSON.stringify(clip.effects),
@@ -227,6 +230,25 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
    * This effect is deliberately silent: it announces nothing and touches no
    * state that TalkBack reads, because it runs on every slider tick.
    */
+  /**
+   * The mixer's volume/mute/solo must be audible DURING playback — including a
+   * true 0%, which used to do nothing until the next play (the "I cannot
+   * decrease volume" bug). Gains are recomputed exactly as `toScheduledClip`
+   * bakes them, so the running mix always matches what the next play would do.
+   */
+  useEffect(() => {
+    const engine = getEngine();
+    if (!playing) return;
+    const anySolo = project.tracks.some((t) => t.solo);
+    for (const track of project.tracks) {
+      const audible = !track.muted && (anySolo ? track.solo : true);
+      for (const clip of track.clips) {
+        const gain = audible ? track.volume * clip.gain * harmonyClipFactor(track, clip, project.harmonies) : 0;
+        engine.updateClipGain(clip.id, gain);
+      }
+    }
+  }, [getEngine, playing, project.tracks, project.harmonies]);
+
   useEffect(() => {
     const engine = getEngine();
     if (!playing) return;
@@ -902,10 +924,13 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
                     onPreviewPitch={(s, c) => previewTrack(selectedTrack, s, c)}
                     onPreviewOriginal={() => previewTrack(selectedTrack)}
                     onVolume={(v) => store.setTrackVolume(selectedTrack.id, v)}
+                    onPan={(v) => store.setTrackPan(selectedTrack.id, v)}
+                    onDelay={(d) => store.setTrackDelay(selectedTrack.id, d)}
                     onMute={() => store.toggleMute(selectedTrack.id)}
                     onSolo={() => store.toggleSolo(selectedTrack.id)}
                     onRename={(n) => store.renameTrack(selectedTrack.id, n)}
                     onDuplicate={() => store.duplicateTrack(selectedTrack.id)}
+                    onDuplicateLR={() => store.duplicateTrackLR(selectedTrack.id)}
                     onDelete={() => store.deleteTrack(selectedTrack.id)}
                   />
                   <VocalPanel
