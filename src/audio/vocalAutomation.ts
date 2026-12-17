@@ -466,6 +466,167 @@ export function detectPitchYin(
 }
 
 /**
+ * TRUE key detection from the singer's own voice.
+ *
+ * The player's hard requirement: never PRETEND a key was found. This measures
+ * the singing — YIN pitch track, pitch-class histogram, Krumhansl-Schmuckler
+ * profile correlation over all 24 major/minor keys — and returns a key ONLY
+ * when there is real, coherent tonal evidence. Anything else (silence, breath,
+ * noise, spoken word, wandering chromatic runs, not enough singing) comes back
+ * `status: 'no-key'` with the honest reason, and auto-pitch must leave the key
+ * untouched instead of guessing.
+ */
+export interface VoiceKeyDetected {
+  status: 'detected';
+  key: MusicalKey;
+  scale: 'major' | 'minor';
+  /** 0..1 — how sure the measurement is. Below 0.5 is reported but weak. */
+  confidence: number;
+  /** Seconds of clearly sung, pitched voice the decision is based on. */
+  voicedSeconds: number;
+}
+
+export interface VoiceKeyNotFound {
+  status: 'no-key';
+  /** Why no key was claimed — shown to the player verbatim. */
+  reason: string;
+}
+
+export type VoiceKeyResult = VoiceKeyDetected | VoiceKeyNotFound;
+
+/** Krumhansl-Schmuckler key profiles (tonic first). */
+const KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+const MAJOR_PCS = new Set([0, 2, 4, 5, 7, 9, 11]);
+const MINOR_PCS = new Set([0, 2, 3, 5, 7, 8, 10]);
+
+function pearson(a: Float64Array | number[], b: number[], offset: number): number {
+  const n = 12;
+  let ma = 0;
+  let mb = 0;
+  for (let i = 0; i < n; i++) {
+    ma += a[i];
+    mb += b[i];
+  }
+  ma /= n;
+  mb /= n;
+  let num = 0;
+  let da = 0;
+  let db = 0;
+  for (let i = 0; i < n; i++) {
+    const va = a[(i + offset) % 12] - ma;
+    const vb = b[i] - mb;
+    num += va * vb;
+    da += va * va;
+    db += vb * vb;
+  }
+  return da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0;
+}
+
+export function detectVoiceKey(input: AudioData | AudioData[]): VoiceKeyResult {
+  const datas = (Array.isArray(input) ? input : [input]).filter((d) => d.length > 0);
+  if (datas.length === 0) {
+    return { status: 'no-key', reason: 'there is no audio to listen to' };
+  }
+
+  const hist = new Float64Array(12);
+  let voicedSeconds = 0;
+  let totalSeconds = 0;
+
+  for (const data of datas) {
+    const sr = data.sampleRate;
+    const mono = toMonoArray(data);
+    const len = mono.length;
+    totalSeconds += len / sr;
+    const frameSize = Math.min(2048, Math.max(512, 1 << Math.round(Math.log2(sr * 0.046))));
+    const hop = Math.max(128, Math.floor(frameSize / 4));
+    const frameBuf = new Float32Array(frameSize);
+    const hopSec = hop / sr;
+    for (let center = frameSize / 2; center < len; center += hop) {
+      const start = center - Math.floor(frameSize / 2);
+      for (let i = 0; i < frameSize; i++) {
+        const idx = start + i;
+        frameBuf[i] = idx >= 0 && idx < len ? mono[idx] : 0;
+      }
+      const { frequency, confidence } = detectPitchYin(frameBuf, sr);
+      if (frequency > 0 && confidence > 0.65) {
+        const midi = 69 + 12 * Math.log2(frequency / 440);
+        const pc = ((Math.round(midi) % 12) + 12) % 12;
+        hist[pc] += confidence * hopSec;
+        voicedSeconds += hopSec;
+      }
+    }
+  }
+
+  // Honesty gate 1: not enough clearly sung material → no key, ever.
+  if (voicedSeconds < 1.2) {
+    return {
+      status: 'no-key',
+      reason: `only ${voicedSeconds.toFixed(1)}s of clear singing found — at least 1.2s of sustained voice is needed to detect a key`,
+    };
+  }
+
+  let total = 0;
+  for (let i = 0; i < 12; i++) total += hist[i];
+  if (total <= 1e-6) {
+    return { status: 'no-key', reason: 'no pitched voice was detected in the audio' };
+  }
+
+  // Score all 24 keys: profile correlation + how much of the singing fits the scale.
+  let best = { root: 0, mode: 'major' as 'major' | 'minor', score: -Infinity, r: 0, coverage: 0 };
+  let secondScore = -Infinity;
+  for (let root = 0; root < 12; root++) {
+    for (const mode of ['major', 'minor'] as const) {
+      const profile = mode === 'major' ? KS_MAJOR : KS_MINOR;
+      const r = pearson(hist, profile, root);
+      const degrees = mode === 'major' ? MAJOR_PCS : MINOR_PCS;
+      let onScale = 0;
+      for (let i = 0; i < 12; i++) if (degrees.has(((i - root) % 12 + 12) % 12)) onScale += hist[i];
+      const coverage = onScale / total;
+      // A key must both fit the profile shape AND contain the sung notes.
+      const score = r + coverage * 0.55;
+      if (score > best.score) {
+        secondScore = best.score;
+        best = { root, mode, score, r, coverage };
+      } else if (score > secondScore) {
+        secondScore = score;
+      }
+    }
+  }
+
+  // Honesty gate 2: the singing must fit ONE key clearly. A flat, chromatic or
+  // wandering performance scores low on every key — refuse rather than guess.
+  if (best.r < 0.32 || best.coverage < 0.78) {
+    return {
+      status: 'no-key',
+      reason: 'the singing wanders across notes instead of staying in one key',
+    };
+  }
+  const margin = best.score - secondScore;
+  const confidence = clamp(
+    ((best.r - 0.32) / 0.5) * 0.55 + Math.min(1, best.coverage) * 0.25 + Math.min(1, margin / 0.25) * 0.2,
+    0,
+    1,
+  );
+  // Honesty gate 3: two keys almost equally good → say so instead of coin-flipping.
+  if (margin < 0.02) {
+    return {
+      status: 'no-key',
+      reason: 'two keys fit the singing almost equally well — set the key by hand to be sure',
+    };
+  }
+
+  return {
+    status: 'detected',
+    key: MUSICAL_KEYS[best.root],
+    scale: best.mode,
+    confidence,
+    voicedSeconds,
+  };
+}
+
+/**
  * TD-PSOLA (Time-Domain Pitch-Synchronous Overlap-Add) vocal pitch correction.
  * Preserves exact duration, tempo, unvoiced consonants, and natural human formants.
  */
