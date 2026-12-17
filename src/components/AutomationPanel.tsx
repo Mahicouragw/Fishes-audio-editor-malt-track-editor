@@ -34,6 +34,8 @@ import {
   presetFromRegion,
   type VocalEffectPresetId,
 } from '../audio/automationPresets';
+import { detectVoiceKey } from '../audio/vocalAutomation';
+import { loadAudioData } from '../storage/assets';
 
 export interface TimeRange {
   start: number;
@@ -175,6 +177,46 @@ export function AutomationPanel({
       </section>
     );
   }
+
+  /**
+   * TRUE key detection of the singer's voice. Nothing is ever guessed: when
+   * the singing does not prove a key, the panel says so and leaves the key
+   * selection exactly as it was.
+   */
+  const [detecting, setDetecting] = useState(false);
+  const [detectMsg, setDetectMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const detectKeyOfVoice = async () => {
+    if (!track || detecting) return;
+    setDetecting(true);
+    setDetectMsg(null);
+    try {
+      const datas = [];
+      for (const clip of track.clips) {
+        datas.push(await loadAudioData(clip.assetId));
+      }
+      const result = detectVoiceKey(datas);
+      if (result.status === 'detected') {
+        updateSelected((r) => ({
+          ...r,
+          autoPitch: { ...r.autoPitch, key: result.key, scale: result.scale },
+        }));
+        const text = `Your voice is in ${result.key} ${result.scale === 'major' ? 'Major' : 'Minor'} — ${Math.round(result.confidence * 100)}% confidence from ${result.voicedSeconds.toFixed(1)}s of singing. Key set to match YOUR voice.`;
+        setDetectMsg({ ok: true, text });
+        store.announce(text);
+      } else {
+        const text = `Key NOT detected: ${result.reason}. Auto-Pitch will not guess a key — set the key by hand, or sing more and detect again.`;
+        setDetectMsg({ ok: false, text });
+        store.announce(text);
+      }
+    } catch (e) {
+      const text = `Key detection failed: ${(e as Error).message}`;
+      setDetectMsg({ ok: false, text });
+      store.announce(text);
+    } finally {
+      setDetecting(false);
+    }
+  };
 
   const updateSelected = (updater: (region: AutomationRegion) => AutomationRegion, recordHistory = true) => {
     if (!selectedRegion) return;
@@ -1010,6 +1052,24 @@ export function AutomationPanel({
                 </div>
               </div>
 
+              <div className="stack" role="group" aria-label="Key of your voice">
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={detecting || !track || track.clips.length === 0}
+                  aria-label="Detect the musical key of my voice"
+                  onClick={detectKeyOfVoice}
+                >
+                  {detecting ? 'Listening to your voice…' : '🔍 Detect key of my voice'}
+                </button>
+                {detectMsg && (
+                  <p role="status" aria-live="polite" style={{ margin: 0, fontSize: '0.9em' }}>
+                    {detectMsg.ok ? '✅ ' : '⚠️ '}
+                    {detectMsg.text}
+                  </p>
+                )}
+              </div>
+
               <div className="grid-2">
                 <label className="field">
                   Musical Key
@@ -1039,7 +1099,7 @@ export function AutomationPanel({
 
               <div className="grid-2">
                 <label className="field">
-                  Correction Strength ({selectedRegion.autoPitch.strength}%)
+                  Correction Strength / Intensity ({selectedRegion.autoPitch.strength}%)
                   <input
                     type="range"
                     min={0}

@@ -271,6 +271,14 @@ export const AUTO_PITCH_PRESETS: Record<Exclude<AutoPitchPresetId, 'custom'>, {
     retuneSpeedMs: 10,
     humanize: 10,
   },
+  chocolate: {
+    label: 'Chocolate',
+    description: 'Rich, velvety tuning — fully in key but glides there slowly, so it melts like chocolate, never robotic',
+    strength: 85,
+    speed: 55,
+    retuneSpeedMs: 55,
+    humanize: 55,
+  },
 };
 
 export const DELAY_PRESETS: Record<Exclude<DelayPresetId, 'custom'>, {

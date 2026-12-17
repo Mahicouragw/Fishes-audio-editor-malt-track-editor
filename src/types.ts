@@ -79,7 +79,7 @@ export interface Clip {
 
 export type MusicalKey = 'C' | 'C#' | 'D' | 'D#' | 'E' | 'F' | 'F#' | 'G' | 'G#' | 'A' | 'A#' | 'B';
 export type MusicalScale = 'major' | 'minor' | 'chromatic';
-export type AutoPitchPresetId = 'natural' | 'soft' | 'moderate' | 'strong' | 'custom';
+export type AutoPitchPresetId = 'natural' | 'soft' | 'moderate' | 'strong' | 'chocolate' | 'custom';
 export type DelayPresetId =
   | 'short-echo'
   | 'vocal-slapback'
