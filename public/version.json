@@ -1,9 +1,9 @@
 {
-  "version_name": "1.6.4",
-  "version_code": 241,
+  "version_name": "1.6.5",
+  "version_code": 244,
   "title": "Update to the latest version",
-  "changelog": "- Progression off means OFF in v1.6.4 — “Off — my own chords” now really stops the loop.\n- One-tap sample download — save a style or instrument offline: plays after close and reopen, nothing left to fetch.\n- Rock guitar performance — a short chord song demos lead guitar, strums and bass, one instrument at a time.\n- Version code 241 (v1.6.4).",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.4/wishes-audio-editor-1.6.4.apk",
+  "changelog": "- Mixer per track in v1.6.5: volume that really reaches zero while playing, delay (echo) and pan, plus Duplicate L/R for a wide pair.\n- Song beats copied complete — Taara Velisindi, Seetakalamlo waltz, Sri Yesu Raaju, You Have Been So Good, and the Na Tin Tin bass pattern; melody stays yours.\n- One-tap sample download — save a style or instrument offline: plays after close and reopen, nothing left to fetch.\n- Version code 244 (v1.6.5).",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.6.5/wishes-audio-editor-1.6.5.apk",
   "force_update": false,
-  "sha256": "060444fb8cf04294cd21719632339586d7de341bf395ba91a4977cb22d09a07d"
+  "sha256": "7f286ee91c80c6da4a725cc03cf0515adb7098af4d1cb988c058e310cc5485ff"
 }
