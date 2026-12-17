@@ -40,6 +40,8 @@ export interface EngineCallbacks {
 interface ActiveSource {
   source: AudioBufferSourceNode;
   gain: GainNode;
+  /** Clip id, so a mixer change can be routed to this clip's gain live. */
+  id: string;
   /** Present only for a clip that is running through the live effects chain. */
   live?: { key: string; node: AudioWorkletNode };
 }
@@ -169,6 +171,19 @@ export class PlaybackEngine {
    * re-scheduled and no sample is dropped. Returns true when a live node
    * existed, so the caller knows whether its baked path still needs refreshing.
    */
+  /**
+   * Push a new gain onto every playing instance of a clip — the mixer's volume
+   * slider works DURING playback, all the way down to a true zero (the "0% but
+   * still loud" bug: gain used to be baked at schedule time and could not move).
+   */
+  updateClipGain(clipId: string, gain: number): void {
+    const value = clamp(gain, 0, 4);
+    for (const entry of this.active) {
+      if (entry.id !== clipId) continue;
+      entry.gain.gain.setTargetAtTime(value, this.context?.currentTime ?? 0, 0.015);
+    }
+  }
+
   updateLiveEffects(key: string, effects: VocalEffectsConfig, decorrelate: boolean): boolean {
     const node = this.liveNodes.get(key);
     if (!node) return false;
@@ -368,7 +383,7 @@ export class PlaybackEngine {
           }
         }
       };
-      this.active.push({ source, gain, live });
+      this.active.push({ source, gain, id: clip.id, live });
     }
     this.playing = true;
     this.timer = setInterval(() => {

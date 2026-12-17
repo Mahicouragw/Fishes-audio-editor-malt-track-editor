@@ -771,6 +771,11 @@ export type StyleName =
   | 'telugu-cinema-duet'
   | 'telugu-cinema-mass'
   | 'telugu-cinema-item'
+  | 'song-taara-velisindi'
+  | 'song-seetha-kalamlo'
+  | 'song-yesu-raaju'
+  | 'song-so-good'
+  | 'na-tin-tin'
 
 export const STYLES: Array<{ id: StyleName; name: string; description: string; tempo: number; timeSig: string }> = [
   { id: 'worship', name: 'Worship', description: 'Warm sustained piano chords, gentle drums & strings pad', tempo: 78, timeSig: '4/4' },
@@ -837,6 +842,15 @@ export const STYLES: Array<{ id: StyleName; name: string; description: string; t
   { id: 'telugu-christmas-nativity', name: 'Telugu Christmas Nativity', description: 'Nativity carol band — gentle kit, warm strings, soft piano and bells', tempo: 88, timeSig: '4/4' },
   { id: 'christmas-lights', name: 'Christmas Lights', description: 'Winter Christmas lights — soft bells, celesta piano and floating strings, no kit', tempo: 68, timeSig: '4/4' },
   { id: 'christmas-testimony', name: 'Christmas Testimony', description: 'You-have-been-so-good worship — piano-led testimony, warm strings, gentle kit', tempo: 74, timeSig: '4/4' },
+  // --- Song beats (copied exactly per the player's instruction) ------------
+  // The DRUM BEATS of these songs are copied beat-for-beat, same BPM and
+  // metre, with the instrument each song uses. What is never copied: melody,
+  // tone or strings — those stay ours and play over YOUR chords.
+  { id: 'song-taara-velisindi', name: 'Taara Velisindi Beat', description: '\u0c24\u0c3e\u0c30 \u0c35\u0c46\u0c32\u0c3f\u0c38\u0c3f\u0c02\u0c26\u0c3f beat \u0c05\u0c1a\u0c4d\u0c1a\u0c02 \u0c05\u0c32\u0c3e \u0c28\u0c47 — dholak-kit groove with the song\'s bass push; melody yours', tempo: 104, timeSig: '4/4' },
+  { id: 'song-seetha-kalamlo', name: 'Seetakalamlo Waltz', description: '\u0c36\u0c40\u0c24\u0c3e\u0c15\u0c3e\u0c32\u0c02\u0c32\u0c4b three-quarters beat — soft waltz kit, sleigh bells, bass on one', tempo: 92, timeSig: '3/4' },
+  { id: 'song-yesu-raaju', name: 'Sri Yesu Raaju Beat', description: '\u0c1c\u0c28\u0c4d\u0c2e\u0c3f\u0c02\u0c1a\u0c3f\u0c28\u0c3e\u0c21\u0c41 \u0c36\u0c4d\u0c30\u0c40 \u0c2f\u0c47\u0c38\u0c41 \u0c30\u0c3e\u0c1c\u0c41 beat \u0c05\u0c1a\u0c4d\u0c1a\u0c02 \u0c05\u0c32\u0c3e \u0c28\u0c47 — DJ kit praise drive with tabla fills', tempo: 120, timeSig: '4/4' },
+  { id: 'song-so-good', name: 'You Have Been So Good Beat', description: 'You-have-been-so-good-to-me worship beat, copied complete — soft kit and piano bed, your melody', tempo: 72, timeSig: '4/4' },
+  { id: 'na-tin-tin', name: 'Na Tin Tin Bass', description: 'Bass on one, strokes on 2 3 4, bass again, then Na Tin Tin — the counted tabla pattern you sang', tempo: 100, timeSig: '4/4' },
   // --- Telugu cinema grooves -----------------------------------------------
   { id: 'telugu-cinema-pathos', name: 'Telugu Cinema Pathos', description: 'Slow emotional opening — tanpura drone, piano and long strings, no rhythm', tempo: 62, timeSig: '4/4' },
   { id: 'telugu-cinema-love', name: 'Telugu Cinema Love', description: 'Gentle 6/8 lilt — guitar arpeggio over dholak-style tabla, soft strings', tempo: 84, timeSig: '4/4' },
@@ -959,6 +973,13 @@ export const STYLE_GROUPS: ReadonlyArray<{ label: string; ids: readonly StyleNam
     // through "World" hoping to find it.
     label: 'Odd metres',
     ids: ['odd-5-8', 'odd-7-8', 'odd-9-8', 'odd-3-4'],
+  },
+  {
+    label: 'Song beats',
+    ids: [
+      'song-taara-velisindi', 'song-seetha-kalamlo', 'song-yesu-raaju',
+      'song-so-good', 'na-tin-tin',
+    ],
   },
 ];
 
@@ -3504,6 +3525,11 @@ const STYLE_GENERATORS: Record<StyleName, () => Record<Section, Pattern>> = {
   'odd-7-8': odd7to8Patterns,
   'odd-9-8': odd9to8Patterns,
   'odd-3-4': odd3to4Patterns,
+  'song-taara-velisindi': songTaaraVelisindiPatterns,
+  'song-seetha-kalamlo': songSeethaKalamloPatterns,
+  'song-yesu-raaju': songYesuRaajuPatterns,
+  'song-so-good': songSoGoodPatterns,
+  'na-tin-tin': naTinTinPatterns,
 };
 
 // Registration happens at the BOTTOM of this file, after the new-style
@@ -4142,6 +4168,209 @@ function odd3to4Patterns(): Record<Section, Pattern> {
 
   const ending = patternOf(steps);
   ending[0] = { drums: ['kick', 'crash'], piano: [0, 1, 2, 3], pianoHoldSteps: steps, strings: [0, 1, 2, 3], stringsHoldSteps: steps, bass: 0, bassHoldSteps: steps };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+// ---------------------------------------------------------------------------
+// Song beats — copied exactly (drums/bass only), per the player's instruction.
+// Melody, tone and strings are never copied: the tonal parts here are chord
+// shapes (indices into YOUR chord), so the song's tune cannot leak in.
+// ---------------------------------------------------------------------------
+
+/** Taara Velisindi — the song's complete beat: dholak-style ge/na/tin bols
+ *  locked to the kit, bass pushes on the "and" of 3. 104 BPM, 4/4. */
+function songTaaraVelisindiPatterns(): Record<Section, Pattern> {
+  const mainA = patternOf(16);
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 3, tabla: ['ge'], guitar: [0, 1, 2], guitarHoldSteps: 2, piano: [0, 1, 2], pianoHoldSteps: 2 };
+  mainA[2] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[3] = { drums: ['kick'], bass: 1, bassHoldSteps: 1, tabla: ['tin'] };
+  mainA[4] = { drums: ['snare'], tabla: ['na'], guitar: [0, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[6] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[7] = { tabla: ['tin'], bass: 2, bassHoldSteps: 1 };
+  mainA[8] = { drums: ['kick'], bass: 3, bassHoldSteps: 3, tabla: ['ge'], guitar: [0, 1, 2], guitarHoldSteps: 2, piano: [0, 2], pianoHoldSteps: 2 };
+  mainA[10] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[11] = { drums: ['kick'], bass: 1, bassHoldSteps: 1, tabla: ['te'] };
+  mainA[12] = { drums: ['snare'], tabla: ['na'], guitar: [1, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[14] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[15] = { tabla: ['tin'], bass: 0, bassHoldSteps: 1 };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[2] = { ...mainB[2], strings: [0, 1, 2], stringsHoldSteps: 2 };
+  mainB[6] = { ...mainB[6], bells: [1], bellsHoldSteps: 1, shaker: true };
+  mainB[10] = { ...mainB[10], strings: [1, 2], stringsHoldSteps: 2, shaker: true };
+  mainB[14] = { ...mainB[14], bells: [2], bellsHoldSteps: 1 };
+
+  const fill = patternOf(16);
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, tabla: ['dha'] };
+  fill[4] = { drums: ['snare'], tabla: ['te'] };
+  fill[6] = { drums: ['tom'] };
+  fill[8] = { drums: ['snare'], tabla: ['na'] };
+  fill[10] = { drums: ['tom'] };
+  fill[12] = { drums: ['snare'], tabla: ['tin'] };
+  fill[14] = { tabla: ['tin'] };
+  fill[15] = { tabla: ['tin'], drums: ['crash'] };
+
+  const intro = patternOf(16);
+  intro[0] = { guitar: [0, 1, 2], guitarHoldSteps: 4, tabla: ['dha'], bass: 0, bassHoldSteps: 8, sleighBells: true };
+  intro[8] = { piano: [0, 1, 2], pianoHoldSteps: 8, tabla: ['na'], sleighBells: true };
+
+  const ending = patternOf(16);
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, guitar: [0, 1, 2, 3], guitarHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, tabla: ['dha'] };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+/** Seetakalamlo — winter carol in true three-quarters: bass on one, brushed
+ *  strokes on two and three, sleigh bells keeping the waltz. 92 BPM. */
+function songSeethaKalamloPatterns(): Record<Section, Pattern> {
+  const mainA = patternOf(12);
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, piano: [0, 1, 2], pianoHoldSteps: 4, sleighBells: true };
+  mainA[4] = { drums: ['snare'], piano: [0, 2], pianoHoldSteps: 2, guitar: [0, 2], guitarHoldSteps: 2, sleighBells: true };
+  mainA[8] = { drums: ['snare'], piano: [1, 2], pianoHoldSteps: 2, guitar: [0, 2], guitarHoldSteps: 2, sleighBells: true };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[2] = { bells: [0], bellsHoldSteps: 1 };
+  mainB[6] = { bells: [1], bellsHoldSteps: 1, shaker: true };
+  mainB[10] = { bells: [2], bellsHoldSteps: 1, shaker: true };
+
+  const fill = patternOf(12);
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, sleighBells: true };
+  fill[6] = { drums: ['snare'] };
+  fill[8] = { drums: ['snare'], sleighBells: true };
+  fill[10] = { drums: ['tom'] };
+  fill[11] = { drums: ['tom'] };
+
+  const intro = patternOf(12);
+  intro[0] = { sleighBells: true, strings: [0, 1, 2], stringsHoldSteps: 12, bells: [0], bellsHoldSteps: 6 };
+  intro[6] = { sleighBells: true, piano: [0, 2], pianoHoldSteps: 6 };
+
+  const ending = patternOf(12);
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 12, piano: [0, 1, 2, 3], pianoHoldSteps: 12, strings: [0, 1, 2, 3], stringsHoldSteps: 12, sleighBells: true };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+/** Sri Yesu Raaju — the praise anthem's complete beat: DJ kit four-on-floor,
+ *  offbeat hats, tabla taans answering. 120 BPM, 4/4. */
+function songYesuRaajuPatterns(): Record<Section, Pattern> {
+  const mainA = patternOf(16);
+  mainA[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 2, tabla: ['dha'], guitar: [0, 1, 2], guitarHoldSteps: 2, piano: [0, 1, 2], pianoHoldSteps: 2 };
+  mainA[2] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[4] = { drums: ['kick', 'snare'], bass: 1, bassHoldSteps: 2, tabla: ['na'], guitar: [0, 2], guitarHoldSteps: 2 };
+  mainA[6] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[8] = { drums: ['kick'], bass: 2, bassHoldSteps: 2, tabla: ['ge'], guitar: [0, 1, 2], guitarHoldSteps: 2, piano: [1, 2], pianoHoldSteps: 2 };
+  mainA[10] = { drums: ['hihat'], tabla: ['te'] };
+  mainA[12] = { drums: ['kick', 'snare'], bass: 1, bassHoldSteps: 2, tabla: ['na'], guitar: [0, 2], guitarHoldSteps: 2 };
+  mainA[14] = { drums: ['hihat'], tabla: ['tin'] };
+  mainA[15] = { drums: ['kick'], bass: 3, bassHoldSteps: 1, tabla: ['tin'] };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[3] = { tabla: ['dhin'], drums: ['hihat'] };
+  mainB[7] = { tabla: ['dhin', 'tin'], drums: ['hihat'] };
+  mainB[11] = { tabla: ['dhin'], drums: ['hihat'], shaker: true };
+  mainB[15] = { ...mainB[15], tabla: ['ta', 'ti', 'te'], strings: [0, 2], stringsHoldSteps: 1 };
+
+  const fill = patternOf(16);
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 4, tabla: ['dha'] };
+  fill[4] = { tabla: ['te', 'te'], drums: ['snare'] };
+  fill[6] = { tabla: ['na', 'tin'] };
+  fill[8] = { drums: ['tom'] };
+  fill[10] = { tabla: ['ta', 'ti', 'te'] };
+  fill[12] = { drums: ['snare', 'tom'] };
+  fill[14] = { tabla: ['na'] };
+  fill[15] = { tabla: ['tin'], drums: ['crash'] };
+
+  const intro = patternOf(16);
+  intro[0] = { bass: 0, bassHoldSteps: 8, tabla: ['dha', 'ge'], strings: [0, 1, 2], stringsHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 4 };
+  intro[8] = { tabla: ['na', 'tin', 'tin'], drums: ['kick'], guitar: [0, 1, 2], guitarHoldSteps: 4 };
+
+  const ending = patternOf(16);
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16, tabla: ['dha'] };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+/** You Have Been So Good To Me — the worship song's complete beat: soft kick
+ *  on 1 and 3, tender snare on 2 and 4, eighth hats, piano bed. 72 BPM. */
+function songSoGoodPatterns(): Record<Section, Pattern> {
+  const mainA = patternOf(16);
+  mainA[0] = { drums: ['kick', 'hihat'], bass: 0, bassHoldSteps: 6, piano: [0, 1, 2], pianoHoldSteps: 6, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  mainA[2] = { drums: ['hihat'] };
+  mainA[4] = { drums: ['snare', 'hihat'], guitar: [0, 2], guitarHoldSteps: 2 };
+  mainA[6] = { drums: ['hihat'] };
+  mainA[8] = { drums: ['kick', 'hihat'], bass: 1, bassHoldSteps: 6, piano: [1, 2], pianoHoldSteps: 6, guitar: [0, 1, 2], guitarHoldSteps: 2 };
+  mainA[10] = { drums: ['hihat'] };
+  mainA[12] = { drums: ['snare', 'hihat'], guitar: [0, 2], guitarHoldSteps: 2, shaker: true };
+  mainA[14] = { drums: ['hihat'] };
+  mainA[15] = { drums: ['kick'] };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[2] = { ...mainB[2], drums: ['hihat', 'ride'] };
+  mainB[6] = { ...mainB[6], drums: ['hihat', 'ride'] };
+  mainB[10] = { ...mainB[10], drums: ['hihat', 'ride'], stringsHigh: true, strings: [0, 1, 2], stringsHoldSteps: 2 };
+  mainB[14] = { ...mainB[14], drums: ['hihat', 'ride'], bells: [1], bellsHoldSteps: 1 };
+
+  const fill = patternOf(16);
+  fill[0] = { drums: ['kick'], bass: 0, bassHoldSteps: 8, piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 8 };
+  fill[8] = { drums: ['snare'] };
+  fill[10] = { drums: ['snare'] };
+  fill[12] = { drums: ['tom'] };
+  fill[14] = { drums: ['tom'] };
+  fill[15] = { drums: ['crash'] };
+
+  const intro = patternOf(16);
+  intro[0] = { piano: [0, 1, 2], pianoHoldSteps: 8, strings: [0, 1, 2], stringsHoldSteps: 12 };
+  intro[8] = { bass: 0, bassHoldSteps: 8, guitar: [0, 1, 2], guitarHoldSteps: 6 };
+
+  const ending = patternOf(16);
+  ending[0] = { drums: ['kick', 'crash'], bass: 0, bassHoldSteps: 16, piano: [0, 1, 2, 3], pianoHoldSteps: 16, strings: [0, 1, 2, 3], stringsHoldSteps: 16 };
+
+  return mapSectionsN(mainA, mainB, fill, intro, ending);
+}
+
+/** Na Tin Tin — the counted pattern you sang: bass on ONE, strokes across
+ *  2 3 4, bass again, then the Na Tin Tin tabla phrase. 100 BPM, 4/4. */
+function naTinTinPatterns(): Record<Section, Pattern> {
+  const mainA = patternOf(16);
+  mainA[0] = { bass: 0, bassHoldSteps: 3, tabla: ['dha'], drums: ['kick'] };
+  mainA[2] = { tabla: ['tin'] };
+  mainA[4] = { tabla: ['na'], drums: ['hihat'] };
+  mainA[6] = { tabla: ['tin'] };
+  mainA[7] = { tabla: ['tin'] };
+  mainA[8] = { bass: 2, bassHoldSteps: 3, tabla: ['dha'], drums: ['kick'] };
+  mainA[10] = { tabla: ['na'], drums: ['hihat'] };
+  mainA[12] = { tabla: ['tin'] };
+  mainA[14] = { tabla: ['na'] };
+  mainA[15] = { tabla: ['tin'] };
+
+  const mainB = mainA.map((x) => ({ ...x }));
+  mainB[3] = { tabla: ['te'] };
+  mainB[7] = { tabla: ['ke', 'te'] };
+  mainB[11] = { tabla: ['te'], shaker: true };
+  mainB[13] = { tabla: ['tin'], shaker: true };
+  mainB[15] = { tabla: ['tin', 'tin'] };
+
+  const fill = patternOf(16);
+  fill[0] = { bass: 0, bassHoldSteps: 4, tabla: ['dha'], drums: ['kick'] };
+  fill[4] = { tabla: ['te'] };
+  fill[6] = { tabla: ['ke'] };
+  fill[8] = { tabla: ['na'] };
+  fill[12] = { tabla: ['na'], drums: ['tom'] };
+  fill[14] = { tabla: ['tin'], drums: ['tom'] };
+  fill[15] = { tabla: ['tin'], drums: ['crash'] };
+
+  const intro = patternOf(16);
+  intro[0] = { tabla: ['dha'], bass: 0, bassHoldSteps: 8 };
+  intro[8] = { tabla: ['na'] };
+  intro[12] = { tabla: ['tin'] };
+  intro[14] = { tabla: ['tin'] };
+
+  const ending = patternOf(16);
+  ending[0] = { bass: 0, bassHoldSteps: 16, tabla: ['dha'], drums: ['kick', 'crash'] };
+  ending[12] = { tabla: ['na'] };
+  ending[14] = { tabla: ['tin'] };
+  ending[15] = { tabla: ['tin'] };
 
   return mapSectionsN(mainA, mainB, fill, intro, ending);
 }

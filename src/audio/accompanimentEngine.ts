@@ -89,6 +89,12 @@ export const STYLE_VOICES: Partial<Record<string, Partial<StyleVoice>>> = {
   'guitar-anthem': { lead: 'electric-guitar' },
   'dance-dappu': { lead: 'saxophone' },
   'dj-bigroom': { lead: 'synthesizer' },
+  // Song beats — the drum voice matches the instrument the song uses.
+  'song-taara-velisindi': { drums: 'acoustic-kit', guitar: 'acoustic-guitar', bass: 'fingerstyle-bass', piano: 'bright-piano' },
+  'song-seetha-kalamlo': { drums: 'acoustic-kit', piano: 'soft-piano', strings: 'warm-strings', bass: 'acoustic-bass' },
+  'song-yesu-raaju': { drums: 'dj-kit', guitar: 'clean-electric-guitar', bass: 'pick-bass', piano: 'studio-piano' },
+  'song-so-good': { drums: 'acoustic-kit', piano: 'studio-piano', strings: 'warm-strings', bass: 'fingerstyle-bass' },
+  'na-tin-tin': { drums: 'acoustic-kit', bass: 'fingerstyle-bass' },
   worship: { piano: 'soft-piano', guitar: 'acoustic-guitar', strings: 'warm-strings', bass: 'fingerstyle-bass' },
   'slow-worship': { piano: 'soft-piano', strings: 'warm-strings', bass: 'fingerstyle-bass' },
   'contemporary-worship': { piano: 'studio-piano', guitar: 'clean-electric-guitar', strings: 'warm-strings', drums: 'acoustic-kit' },
