@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_PITCH_PRESETS } from '../audio/automationPresets';
 import { PcmRecorder } from '../audio/recorder';
+import { LivePitchMonitor, LIVE_PITCH_LATENCY_SAMPLES } from '../audio/livePitchMonitor';
 import {
   BackgroundPlaybackMonitor,
   collectAudibleBackgroundClips,
@@ -36,6 +37,8 @@ export function RecordPanel({
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState('');
   const [monitoring, setMonitoring] = useState(false);
+  const [livePitch, setLivePitch] = useState(false);
+  const liveRef = useRef<LivePitchMonitor | null>(null);
   const [playBackground, setPlayBackground] = useState(true);
   const [bgMonitorLevel, setBgMonitorLevel] = useState(DEFAULT_RECORDING_DUCK_LEVEL);
   const [bgActiveTracks, setBgActiveTracks] = useState(0);
@@ -137,6 +140,61 @@ export function RecordPanel({
     monitorRef.current?.setMonitorLevel(value);
   };
 
+  /** Start BandLab-style live auto-pitch on the recorder's microphone. */
+  const beginLive = async (recorder: PcmRecorder) => {
+    const mon = new LivePitchMonitor({
+      onKeyDetected: (d) => {
+        const trackId = targetTrackRef.current;
+        if (!trackId) return;
+        store.setTrackAutoPitch(trackId, {
+          enabled: true,
+          keyMode: 'auto',
+          key: d.key,
+          scale: d.scale,
+          centsOffset: d.centsOffset,
+          detectedConfidence: d.confidence,
+        });
+        store.setAutoKeyStatusEntry(trackId, {
+          state: 'detected',
+          key: d.key,
+          scale: d.scale,
+          cents: d.centsOffset,
+          confidence: d.confidence,
+        });
+      },
+      announce: (msg) => store.announce(msg),
+    });
+    liveRef.current = mon;
+    await mon.attachRecorder(recorder);
+    mon.setIntensity(currentAutoPitch?.strength ?? 45);
+    mon.setGlideMs(currentAutoPitch?.retuneSpeedMs ?? 80);
+    if (currentAutoPitch?.keyMode === 'manual') {
+      mon.setManualKey(currentAutoPitch.key, currentAutoPitch.scale, currentAutoPitch.centsOffset ?? 0);
+    } else {
+      mon.useAutoKey();
+    }
+  };
+
+  // Live auto-pitch follows the intensity slider, the preset's glide and the
+  // key source seamlessly while you sing — and the manual key always wins.
+  const liveStrength = currentAutoPitch?.strength;
+  const liveGlide = currentAutoPitch?.retuneSpeedMs;
+  const liveKeyMode = currentAutoPitch?.keyMode ?? 'auto';
+  const liveKey = currentAutoPitch?.key;
+  const liveScale = currentAutoPitch?.scale;
+  const liveCents = currentAutoPitch?.centsOffset;
+  useEffect(() => {
+    const mon = liveRef.current;
+    if (!mon) return;
+    mon.setIntensity(liveStrength ?? 45);
+    mon.setGlideMs(liveGlide ?? 80);
+    if (liveKeyMode === 'manual' && liveKey && liveScale) {
+      mon.setManualKey(liveKey, liveScale, liveCents ?? 0);
+    } else {
+      mon.useAutoKey();
+    }
+  }, [liveStrength, liveGlide, liveKeyMode, liveKey, liveScale, liveCents]);
+
   const start = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -164,12 +222,25 @@ export function RecordPanel({
       await recorder.start({
         deviceId: deviceId || undefined,
         countInSeconds: countIn,
-        monitoring,
+        monitoring: monitoring || livePitch,
         // Visual-only countdown update (never inside an aria-live region)
         onCountIn: (remaining) => setStatus(`Count-in ${remaining.toFixed(1)}s`),
       });
 
       if (!mountedRef.current) { void recorder.stop().catch(() => undefined); return; }
+
+      if (livePitch) {
+        // Never block the take: if the live worklet cannot start, say so once
+        // and keep recording — the raw monitor still works.
+        try {
+          await beginLive(recorder);
+          recorder.setMonitoring(true);
+          setMonitoring(true);
+        } catch (err) {
+          setLivePitch(false);
+          setError(`Live auto-pitch could not start: ${(err as Error).message}`);
+        }
+      }
 
       // Measure this device's real capture round trip (speaker -> air ->
       // microphone -> browser) before the recording window opens. This is what
@@ -226,6 +297,8 @@ export function RecordPanel({
   };
 
   const stop = async (save: boolean) => {
+    liveRef.current?.stop();
+    liveRef.current = null;
     const recorder = recorderRef.current;
     if (!recorder || busyRef.current) return;
     busyRef.current = true;
@@ -386,6 +459,8 @@ export function RecordPanel({
     // gone.
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
+    liveRef.current?.stop();
+    liveRef.current = null;
     monitorRef.current?.stop();
     const recorder = recorderRef.current;
     recorderRef.current = null;
@@ -441,6 +516,38 @@ export function RecordPanel({
       <label className="field checkbox">
         <input type="checkbox" checked={monitoring} aria-label="Headphone monitoring" onChange={(e) => { setMonitoring(e.target.checked); recorderRef.current?.setMonitoring(e.target.checked); }} />
         <span>Microphone headphone monitoring (OFF avoids feedback)</span>
+      </label>
+
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={livePitch}
+          aria-label="Live auto-pitch monitoring"
+          onChange={async (e) => {
+            const on = e.target.checked;
+            setLivePitch(on);
+            const recorder = recorderRef.current;
+            if (!recorder) return; // takes effect on the next take
+            if (on) {
+              try {
+                await beginLive(recorder);
+                recorder.setMonitoring(true);
+                setMonitoring(true);
+              } catch (err) {
+                setLivePitch(false);
+                setError(`Live auto-pitch could not start: ${(err as Error).message}`);
+              }
+            } else {
+              liveRef.current?.stop();
+              liveRef.current = null;
+              recorder.setLivePitchNode(null);
+            }
+          }}
+        />
+        <span>
+          Live auto-pitch — hear your voice tuned in your headphones while you sing (fixed latency ≈
+          {Math.round((LIVE_PITCH_LATENCY_SAMPLES / 44100) * 1000)}–{Math.round((LIVE_PITCH_LATENCY_SAMPLES / 48000) * 1000)} ms)
+        </span>
       </label>
 
       {/* Auto-pitch at the recording itself: the key of YOUR voice, detected

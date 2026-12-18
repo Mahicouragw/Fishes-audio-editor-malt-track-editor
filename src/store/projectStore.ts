@@ -715,6 +715,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     }
   }, [updateProject, announce]);
 
+  /** Record a key-measurement status for a track (used by live monitoring too). */
+  const setAutoKeyStatusEntry = useCallback((trackId: string, entry: AutoKeyStatusEntry) => {
+    setAutoKeyStatus((s) => ({ ...s, [trackId]: entry }));
+  }, []);
+
   /** Patch the auto-pitch config on the track's whole-track region (created if needed). */
   const setTrackAutoPitch = useCallback((trackId: string, patch: Partial<AutoPitchConfig>) => {
     updateProject((p) => {
@@ -1411,6 +1416,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     setTrackPitch,
     setVocalState,
     ensureAutoKey,
+    setAutoKeyStatusEntry,
     setTrackAutoPitch,
     autoKeyStatus,
     addAutomationRegion,
