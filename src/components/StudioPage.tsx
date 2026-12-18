@@ -932,6 +932,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
                     onDuplicate={() => store.duplicateTrack(selectedTrack.id)}
                     onDuplicateLR={() => store.duplicateTrackLR(selectedTrack.id)}
                     onDelete={() => store.deleteTrack(selectedTrack.id)}
+                    onPolish={() => store.polishVoice(selectedTrack.id)}
                   />
                   <VocalPanel
                     track={selectedTrack}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { VolumeSlider } from './VolumeSlider';
 import type { HarmonyLayer, RangeEffect, Track } from '../types';
 import { formatTime, parseTime, makeId } from '../types';
 import { AccessibleProgress } from './AccessibleProgress';
@@ -8,7 +9,7 @@ export function describeSemis(semis: number): string {
   return `${semis > 0 ? 'plus' : 'minus'} ${Math.abs(semis)} semitones`;
 }
 
-export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewOriginal, onVolume, onPan, onDelay, onMute, onSolo, onRename, onDuplicate, onDuplicateLR, onDelete }: {
+export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewOriginal, onVolume, onPan, onDelay, onMute, onSolo, onRename, onDuplicate, onDuplicateLR, onDelete, onPolish }: {
   track: Track;
   busy: boolean;
   onPitch: (semis: number, cents: number) => void;
@@ -17,7 +18,7 @@ export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewO
   onVolume: (v: number) => void;
   onPan?: (v: number) => void;
   onDelay?: (d: { ms?: number; feedback?: number; mix?: number }) => void;
-  onMute: () => void; onSolo: () => void; onRename: (n: string) => void; onDuplicate: () => void; onDuplicateLR?: () => void; onDelete: () => void;
+  onMute: () => void; onSolo: () => void; onRename: (n: string) => void; onDuplicate: () => void; onDuplicateLR?: () => void; onDelete: () => void; onPolish?: () => void;
 }) {
   const [name, setName] = useState(track.name);
   const [pendingSemis, setPendingSemis] = useState(track.pitchSemis);
@@ -49,10 +50,17 @@ export function TrackControls({ track, busy, onPitch, onPreviewPitch, onPreviewO
         <button type="button" className="btn" aria-label={`Duplicate ${track.name} to left and right — original left, copy right`} onClick={() => onDuplicateLR?.()}>Duplicate L/R</button>
         <button type="button" className="btn btn-danger" aria-label={`Delete ${track.name}`} onClick={onDelete}>Delete</button>
       </div>
-      <label className="field">
-        <span>Volume: {Math.round(track.volume * 100)}%</span>
-        <input type="range" min={0} max={2} step={0.01} value={track.volume} aria-label={`${track.name} volume`} aria-valuetext={`${Math.round(track.volume * 100)} percent`} onChange={(e) => onVolume(Number(e.target.value))} />
-      </label>
+      <div className="row">
+        <button
+          type="button"
+          className="btn"
+          aria-label={`Polish ${track.name}: reduce background noise and add clarity, keeping the singing natural`}
+          onClick={() => onPolish?.()}
+        >
+          ✨ Polish voice — clean + clarity
+        </button>
+      </div>
+      <VolumeSlider label={track.name} value={track.volume} max={2} onChange={onVolume} />
       <label className="field">
         <span>Pan: {(track.pan ?? 0) === 0 ? 'Centre' : (track.pan ?? 0) < 0 ? `Left ${Math.round(-(track.pan ?? 0) * 100)}%` : `Right ${Math.round((track.pan ?? 0) * 100)}%`}</span>
         <input
@@ -182,10 +190,7 @@ export function VocalPanel({ track, onToggle, onPitch, onPreserve, onVocalVolume
         <input type="checkbox" checked={v.preserveTempo} aria-label="Preserve tempo when pitch shifting vocals" disabled={busy} onChange={(e) => onPreserve(e.target.checked)} />
         <span>Preserve tempo (phase vocoder; unchecking uses a plain resample that changes speed)</span>
       </label>
-      <label className="field">
-        <span>Vocal volume: {Math.round(v.vocalVolume * 100)}%</span>
-        <input type="range" min={0} max={2} step={0.01} value={v.vocalVolume} aria-label="Vocal volume, percent" disabled={busy} onChange={(e) => onVocalVolume(Number(e.target.value))} />
-      </label>
+      <VolumeSlider label="Vocal" value={v.vocalVolume} max={2} disabled={busy} onChange={onVocalVolume} />
       <label className="field checkbox">
         <input type="checkbox" checked={v.mixWithAccompaniment} aria-label="Mix processed vocals with original accompaniment" disabled={busy} onChange={(e) => onMix(e.target.checked)} />
         <span>Mix processed vocals with original accompaniment</span>
