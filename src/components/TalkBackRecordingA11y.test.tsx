@@ -347,7 +347,7 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
       />,
     );
     expect(effectsContainer.querySelectorAll('[aria-live="polite"]')).toHaveLength(0);
-    const volSlider = screen.getByRole('slider', { name: 'Voice 1 volume' });
+    const volSlider = screen.getByRole('slider', { name: 'Voice 1 volume fader' });
     expect(volSlider).toHaveAttribute('aria-valuetext', '100 percent');
 
     // 3. ArrangerControls chord status uses aria-live="off" (never interrupts keyboard playing)

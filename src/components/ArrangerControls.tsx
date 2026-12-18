@@ -4,6 +4,7 @@ import { METERS, meterById } from '../audio/arranger/meter';
 import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 import { SONGS, type SongId } from '../audio/songs';
 import { StyleDownloadButton } from './SampleDownloadButton';
+import { VolumeSlider } from './VolumeSlider';
 
 interface Props {
   /** Built-in style id, or `custom:<id>` for a style the user built. */
@@ -235,15 +236,8 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
           <input type="range" min={-12} max={12} value={transpose} aria-label={`Transpose ${transpose} semitones`} onChange={e => onTranspose(parseInt(e.target.value))} />
         </label>
 
-        <label className="field">
-          <span>Master Volume: {Math.round(masterVolume * 100)}%</span>
-          <input type="range" min={0} max={1} step={0.05} value={masterVolume} aria-label={`Master volume ${Math.round(masterVolume * 100)} percent`} onChange={e => onMasterVolume(parseFloat(e.target.value))} />
-        </label>
-
-        <label className="field">
-          <span>Accomp Volume: {Math.round(accompVolume * 100)}%</span>
-          <input type="range" min={0} max={1} step={0.05} value={accompVolume} aria-label={`Accompaniment volume ${Math.round(accompVolume * 100)} percent`} onChange={e => onAccompVolume(parseFloat(e.target.value))} />
-        </label>
+        <VolumeSlider label="Master" value={masterVolume} onChange={onMasterVolume} />
+        <VolumeSlider label="Accomp" value={accompVolume} onChange={onAccompVolume} />
 
         <label className="field">
           <span>Split Point: {splitPoint} ({['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][splitPoint % 12]}{Math.floor(splitPoint / 12) - 1})</span>
@@ -260,10 +254,7 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
         <h4>Part Volumes</h4>
         <div className="volume-grid">
           {(Object.keys(partVolumes) as Array<keyof PartVolumes>).map(part => (
-            <label key={part} className="field">
-              <span>{part}: {Math.round(partVolumes[part] * 100)}%</span>
-              <input type="range" min={0} max={1} step={0.05} value={partVolumes[part]} aria-label={`${part} volume`} aria-valuetext={`${Math.round(partVolumes[part] * 100)} percent`} onChange={e => onPartVolume(part, parseFloat(e.target.value))} />
-            </label>
+            <VolumeSlider key={part} label={part} value={partVolumes[part]} onChange={(v) => onPartVolume(part, v)} />
           ))}
         </div>
       </div>

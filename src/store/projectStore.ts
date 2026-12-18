@@ -5,6 +5,7 @@ import {
   type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState, type StoredCinematicPreset,
 } from '../types';
 import { duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
+import { applyVoicePolishToEffects } from '../audio/voicePolish';
 import * as db from '../storage/db';
 import { cacheAudioData, evictAudioData, loadAudioData, storeAudioData, storeBlob } from '../storage/assets';
 import { audioData } from '../audio/dsp';
@@ -491,6 +492,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     });
     return removed;
   }, [updateProject]);
+
+  /**
+   * One tap: reduce the background noise (traffic, fans, hiss) and add clarity
+   * to every clip of the track — without touching the singing itself. The
+   * chain rides on clip effects, so playback and export hear the same polish.
+   */
+  const polishVoice = useCallback((trackId: string) => {
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track) return p;
+      for (const clip of track.clips) {
+        clip.effects = applyVoicePolishToEffects(clip.effects, clip.duration);
+      }
+      return p;
+    });
+    announce('Voice polished: background noise reduced, clarity added. Your singing is untouched.');
+  }, [updateProject, announce]);
 
   const setTrackVolume = useCallback((trackId: string, volume: number) => {
     updateProject((p) => {
@@ -1240,6 +1258,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     deleteTrack,
     discardTakes,
     setTrackVolume,
+    polishVoice,
     setTrackPan,
     setTrackDelay,
     duplicateTrackLR,
