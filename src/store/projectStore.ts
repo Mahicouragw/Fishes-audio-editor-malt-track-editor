@@ -4,8 +4,9 @@ import {
   defaultAppSettings, defaultExportSettings, defaultVocalState, makeId,
   type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState, type StoredCinematicPreset,
 } from '../types';
-import { duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
+import { createAutomationRegion, duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
 import { applyVoicePolishToEffects } from '../audio/voicePolish';
+import { VoiceKeyAnalyzer } from '../audio/vocalAutomation';
 import * as db from '../storage/db';
 import { cacheAudioData, evictAudioData, loadAudioData, storeAudioData, storeBlob } from '../storage/assets';
 import { audioData } from '../audio/dsp';
@@ -605,13 +606,69 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     });
   }, [updateProject]);
 
+  /**
+   * AUTO-KEY: measure the singer's key from the audio already on the track and
+   * immediately switch auto-pitch ON at that key — a full song is never needed
+   * (the analyzer takes any chunk) and the player never has to tune by hand.
+   * The manual override always wins: a region whose keyMode is 'manual' is
+   * never touched. When the key cannot be measured honestly, NOTHING is
+   * guessed — the player is told why and the manual picker is offered.
+   */
+  const ensureAutoKey = useCallback(async (trackId: string) => {
+    const current = projectRef.current;
+    const track = current.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    const manual = (track.automationRegions ?? []).some(
+      (r) => r.autoPitch?.enabled && r.autoPitch.keyMode === 'manual',
+    );
+    if (manual) return;
+    if (!track.clips.length) return;
+    const analyzer = new VoiceKeyAnalyzer();
+    try {
+      for (const clip of track.clips) {
+        analyzer.update(await loadAudioData(clip.assetId));
+      }
+    } catch {
+      return; // no audio available yet — nothing to measure, nothing to claim
+    }
+    const result = analyzer.result();
+    if (result.status === 'detected') {
+      updateProject((p) => {
+        const t = p.tracks.find((x) => x.id === trackId);
+        if (!t) return p;
+        const regions = t.automationRegions ?? [];
+        let region = regions.find((r) => r.scope === 'whole-track');
+        if (!region) {
+          region = createAutomationRegion({ scope: 'whole-track', name: 'Auto key' });
+          t.automationRegions = [...regions, region];
+        }
+        region.autoPitch = {
+          ...region.autoPitch,
+          enabled: true,
+          keyMode: 'auto',
+          key: result.key,
+          scale: result.scale,
+          centsOffset: result.centsOffset,
+          detectedConfidence: result.confidence,
+        };
+        return p;
+      });
+      const cents = result.centsOffset ? `, ${result.centsOffset > 0 ? '+' : ''}${result.centsOffset} cents` : '';
+      announce(`Auto-pitch on: your voice is in ${result.key} ${result.scale}${cents} — correction tuned to your natural voice.`);
+    } else {
+      announce(`Auto-pitch paused: ${result.reason}. Set the key by hand in Auto-Pitch when you are ready.`);
+    }
+  }, [updateProject, announce]);
+
   const setVocalState = useCallback((trackId: string, patch: Partial<VocalState>) => {
     updateProject((p) => {
       const track = p.tracks.find((t) => t.id === trackId);
       if (track) track.vocal = { ...track.vocal, ...patch };
       return p;
     }, patch.enabled === undefined); // toggling the switch alone is not an undo step
-  }, [updateProject]);
+    // Vocals ON -> detect the key and auto-apply correction right away.
+    if (patch.enabled === true) void ensureAutoKey(trackId);
+  }, [updateProject, ensureAutoKey]);
 
   // Vocal Automation Region CRUD (per track, fully independent per region)
   const addAutomationRegion = useCallback((trackId: string, region: AutomationRegion): string | null => {
@@ -1268,6 +1325,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     selectClip,
     setTrackPitch,
     setVocalState,
+    ensureAutoKey,
     addAutomationRegion,
     updateAutomationRegion,
     deleteAutomationRegion,

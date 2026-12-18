@@ -143,6 +143,12 @@ export interface AutoPitchConfig {
   /** Humanization / vibrato preservation percentage (0..100). */
   humanize: number;
   preserveFormants: boolean;
+  /** 'auto' follows the detected key of the voice; 'manual' = the player's choice wins. */
+  keyMode?: 'auto' | 'manual';
+  /** The singer's measured center in cents; correction targets carry it so tuning stays human. */
+  centsOffset?: number;
+  /** Confidence (0..1) of the last key detection, for the panel's status line. */
+  detectedConfidence?: number;
   preset?: AutoPitchPresetId;
 }
 

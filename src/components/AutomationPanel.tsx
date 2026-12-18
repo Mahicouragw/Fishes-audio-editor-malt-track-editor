@@ -199,7 +199,14 @@ export function AutomationPanel({
       if (result.status === 'detected') {
         updateSelected((r) => ({
           ...r,
-          autoPitch: { ...r.autoPitch, key: result.key, scale: result.scale },
+          autoPitch: {
+            ...r.autoPitch,
+            key: result.key,
+            scale: result.scale,
+            keyMode: 'auto',
+            centsOffset: result.centsOffset,
+            detectedConfidence: result.confidence,
+          },
         }));
         const text = `Your voice is in ${result.key} ${result.scale === 'major' ? 'Major' : 'Minor'} — ${Math.round(result.confidence * 100)}% confidence from ${result.voicedSeconds.toFixed(1)}s of singing. Key set to match YOUR voice.`;
         setDetectMsg({ ok: true, text });
@@ -1070,11 +1077,41 @@ export function AutomationPanel({
                 )}
               </div>
 
+              <div className="row" role="group" aria-label="Key source — auto or manual">
+                <button
+                  type="button"
+                  className={(selectedRegion.autoPitch.keyMode ?? 'manual') === 'auto' ? 'btn primary' : 'btn'}
+                  aria-pressed={(selectedRegion.autoPitch.keyMode ?? 'manual') === 'auto'}
+                  aria-label="Automatic key — follow the key detected from my voice"
+                  onClick={() => updateSelected((r) => ({ ...r, autoPitch: { ...r.autoPitch, keyMode: 'auto' } }))}
+                >
+                  Auto — my detected key
+                </button>
+                <button
+                  type="button"
+                  className={(selectedRegion.autoPitch.keyMode ?? 'manual') === 'manual' ? 'btn primary' : 'btn'}
+                  aria-pressed={(selectedRegion.autoPitch.keyMode ?? 'manual') === 'manual'}
+                  aria-label="Manual key — I choose the key myself"
+                  onClick={() => updateSelected((r) => ({ ...r, autoPitch: { ...r.autoPitch, keyMode: 'manual' } }))}
+                >
+                  Manual — I choose
+                </button>
+              </div>
+
+              {(selectedRegion.autoPitch.keyMode ?? 'manual') === 'auto' && (
+                <p role="status" aria-live="polite" style={{ margin: 0, fontSize: '0.9em' }}>
+                  {selectedRegion.autoPitch.detectedConfidence !== undefined
+                    ? `\u2714 Auto key: ${selectedRegion.autoPitch.key} ${selectedRegion.autoPitch.scale}${selectedRegion.autoPitch.centsOffset ? ` ${selectedRegion.autoPitch.centsOffset > 0 ? '+' : ''}${Math.round(selectedRegion.autoPitch.centsOffset)}\u00a2` : ''} \u2014 ${Math.round(selectedRegion.autoPitch.detectedConfidence * 100)}% confidence. Correction follows YOUR voice; choose Manual to override.`
+                    : '\u26a0 No key measured yet \u2014 press \u201cDetect key of my voice\u201d above (a few seconds of singing is enough), or switch to Manual.'}
+                </p>
+              )}
+
               <div className="grid-2">
                 <label className="field">
                   Musical Key
                   <select
                     value={selectedRegion.autoPitch.key}
+                    disabled={(selectedRegion.autoPitch.keyMode ?? 'manual') === 'auto'}
                     aria-label="Auto-Pitch musical key"
                     onChange={(e) => updateSelected((r) => ({ ...r, autoPitch: { ...r.autoPitch, key: e.target.value as MusicalKey } }))}
                   >
@@ -1087,6 +1124,7 @@ export function AutomationPanel({
                   Musical Scale
                   <select
                     value={selectedRegion.autoPitch.scale}
+                    disabled={(selectedRegion.autoPitch.keyMode ?? 'manual') === 'auto'}
                     aria-label="Auto-Pitch musical scale"
                     onChange={(e) => updateSelected((r) => ({ ...r, autoPitch: { ...r.autoPitch, scale: e.target.value as MusicalScale } }))}
                   >

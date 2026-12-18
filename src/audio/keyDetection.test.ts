@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { detectVoiceKey } from './vocalAutomation';
+import { applyAutoPitch, detectPitchYin, detectVoiceKey, VoiceKeyAnalyzer } from './vocalAutomation';
 import { AUTO_PITCH_PRESETS } from './automationPresets';
 import { audioData } from './dsp';
-import type { AudioData } from '../types';
+import type { AudioData, AutoPitchConfig } from '../types';
 
 /**
  * The player's hard rule: auto-pitch must DETECT the key of the voice, and
@@ -14,26 +14,30 @@ import type { AudioData } from '../types';
 
 const SR = 22050;
 
-/** A sung note: fundamental + a couple of harmonics + gentle vibrato. */
-function tone(midi: number, seconds: number, amplitude = 0.4): Float32Array {
+/**
+ * A sung note: fundamental + a couple of harmonics + gentle vibrato (~±7 cents).
+ * The vibrato is phase-INTEGRATED — modulating the frequency multiplier inside
+ * `sin(2π·f·vib·t)` would add a growing chirp term and drift the pitch.
+ */
+function tone(midi: number, seconds: number, amplitude = 0.4, detuneCents = 0): Float32Array {
   const n = Math.round(seconds * SR);
   const out = new Float32Array(n);
-  const f = 440 * Math.pow(2, (midi - 69) / 12);
+  const f = 440 * Math.pow(2, (midi - 69) / 12) * Math.pow(2, detuneCents / 1200);
+  let phase = 0;
   for (let i = 0; i < n; i++) {
     const t = i / SR;
-    const vib = 1 + 0.004 * Math.sin(2 * Math.PI * 5.2 * t); // ~±7 cents vibrato
+    const fInst = f * (1 + 0.004 * Math.sin(2 * Math.PI * 5.2 * t));
+    phase += (2 * Math.PI * fInst) / SR;
     const env = Math.min(1, i / (0.02 * SR), (n - i) / (0.03 * SR));
     out[i] =
       amplitude * env *
-      (Math.sin(2 * Math.PI * f * vib * t) +
-        0.45 * Math.sin(2 * Math.PI * 2 * f * vib * t) +
-        0.2 * Math.sin(2 * Math.PI * 3 * f * vib * t));
+      (Math.sin(phase) + 0.45 * Math.sin(2 * phase) + 0.2 * Math.sin(3 * phase));
   }
   return out;
 }
 
-function melody(midis: number[], secondsEach = 0.38): AudioData {
-  const parts = midis.map((m) => tone(m, secondsEach));
+function melody(midis: number[], secondsEach = 0.38, detuneCents = 0): AudioData {
+  const parts = midis.map((m) => tone(m, secondsEach, 0.4, detuneCents));
   const total = parts.reduce((n, p) => n + p.length, 0);
   const joined = new Float32Array(total);
   let off = 0;
@@ -127,5 +131,88 @@ describe('auto-pitch presets the player asked for', () => {
     // ...but it keeps the human: slower glide and more vibrato survival than Strong.
     expect(choco.retuneSpeedMs).toBeGreaterThan(strong.retuneSpeedMs);
     expect(choco.humanize).toBeGreaterThan(strong.humanize);
+  });
+});
+
+describe('incremental detection — short chunks, never a full song', () => {
+  it('a few short chunks fed one at a time find the same key as the whole take', () => {
+    const whole = melody([60, 62, 64, 67, 64, 62, 60, 60, 67, 60]);
+    const ch = whole.channels[0];
+    const analyzer = new VoiceKeyAnalyzer();
+    // Three small pieces, like a live buffer arriving — never a full song.
+    analyzer.update(audioData([ch.slice(0, Math.floor(ch.length * 0.24))], SR));
+    analyzer.update(audioData([ch.slice(Math.floor(ch.length * 0.24), Math.floor(ch.length * 0.62))], SR));
+    analyzer.update(audioData([ch.slice(Math.floor(ch.length * 0.62))], SR));
+    expect(analyzer.voiced).toBeGreaterThan(1.2);
+    const result = analyzer.result();
+    expect(result.status).toBe('detected');
+    if (result.status === 'detected') expect(result.key).toBe('C');
+  });
+
+  it('still refuses honestly before enough singing has arrived', () => {
+    const analyzer = new VoiceKeyAnalyzer();
+    analyzer.update(melody([60, 64], 0.3));
+    const r = analyzer.result();
+    expect(r.status).toBe('no-key');
+    if (r.status === 'no-key') expect(r.reason).toMatch(/singing|sustained|1\.2s/);
+  });
+});
+
+/** Average f0 over the middle of a clip (skips attack/decay edges). */
+function measureF0(data: AudioData): number {
+  const sr = data.sampleRate;
+  const ch = data.channels[0];
+  const frame = 2048;
+  const hop = 512;
+  let sum = 0;
+  let weight = 0;
+  for (let start = Math.floor(ch.length * 0.25); start + frame < ch.length * 0.85; start += hop) {
+    const { frequency, confidence } = detectPitchYin(ch.slice(start, start + frame), sr);
+    if (frequency > 0 && confidence > 0.6) {
+      sum += frequency * confidence;
+      weight += confidence;
+    }
+  }
+  return weight > 0 ? sum / weight : 0;
+}
+
+function centsBetween(a: number, b: number): number {
+  return 1200 * Math.log2(a / b);
+}
+
+describe("cents offset — the singer's own center", () => {
+  it('measures a singer who is naturally 25 cents flat', () => {
+    const flat = melody([60, 62, 64, 67, 64, 62, 60, 60, 67, 60], 0.38, -25);
+    const r = detectVoiceKey(flat);
+    expect(r.status).toBe('detected');
+    if (r.status === 'detected') {
+      expect(r.key).toBe('C');
+      expect(r.centsOffset).toBeLessThan(-10);
+      expect(r.centsOffset).toBeGreaterThan(-45);
+    }
+  });
+
+  it('auto-pitch lands on the natural center WITH the offset — and snaps to the grid without it', () => {
+    // One sustained C4 sung 25 cents flat.
+    const flat = audioData([tone(60, 2, 0.4, -25)], SR);
+    const base: AutoPitchConfig = {
+      enabled: true,
+      key: 'C',
+      scale: 'major',
+      strength: 100,
+      speed: 100,
+      retuneSpeedMs: 5,
+      humanize: 0,
+      preserveFormants: true,
+    };
+    const snapped = applyAutoPitch(flat, { ...base, centsOffset: 0 });
+    const natural = applyAutoPitch(flat, { ...base, centsOffset: -25 });
+    const fFlat = measureF0(flat);
+    const fSnapped = measureF0(snapped);
+    const fNatural = measureF0(natural);
+    // Without the offset the singer is pulled UP onto the A440 grid…
+    expect(centsBetween(fSnapped, fFlat)).toBeGreaterThan(12);
+    // …with the offset, their natural center survives untouched.
+    expect(Math.abs(centsBetween(fNatural, fFlat))).toBeLessThan(8);
   });
 });
