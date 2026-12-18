@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AudioData } from '../types';
+import type { AudioData, AutoPitchConfig, MusicalKey } from '../types';
 import {
   defaultAppSettings, defaultExportSettings, defaultVocalState, makeId,
   type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState, type StoredCinematicPreset,
@@ -132,6 +132,11 @@ export function makeClip(assetId: string, name: string, start: number, duration:
 export interface UseProjectOptions {
   autosave?: boolean;
 }
+
+export type AutoKeyStatusEntry =
+  | { state: 'analyzing' }
+  | { state: 'detected'; key: MusicalKey; scale: 'major' | 'minor'; cents: number; confidence: number }
+  | { state: 'no-key'; reason: string; hint: string };
 
 export function useProjectStore(options: UseProjectOptions = {}) {
   const [project, setProjectState] = useState<Project>(() => createEmptyProject());
@@ -606,15 +611,26 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     });
   }, [updateProject]);
 
+  // ---- Auto-key status per track — shown at the recording panel, so the
+  // singer always SEES which key their voice was measured in.
+  const [autoKeyStatus, setAutoKeyStatus] = useState<Record<string, AutoKeyStatusEntry>>({});
+  const autoKeyAnnouncedRef = useRef(new Set<string>());
+  const ensureAutoKeyTokenRef = useRef(0);
+
   /**
-   * AUTO-KEY: measure the singer's key from the audio already on the track and
-   * immediately switch auto-pitch ON at that key — a full song is never needed
-   * (the analyzer takes any chunk) and the player never has to tune by hand.
-   * The manual override always wins: a region whose keyMode is 'manual' is
-   * never touched. When the key cannot be measured honestly, NOTHING is
-   * guessed — the player is told why and the manual picker is offered.
+   * AUTO-KEY: measure the singer's key and switch auto-pitch ON at that key.
+   *
+   * What is measured is ONLY the singer's own voice — the separated vocal stem
+   * when one exists, otherwise the recorded takes. Imported karaoke/instrument
+   * clips are never analyzed: their intro music drowned the singing and the
+   * key could never be measured (the "it only looks at the start" bug). A few
+   * seconds of singing is enough — never a full song, never manual tuning.
+   *
+   * The manual override always wins, and when the key cannot be measured
+   * honestly NOTHING is guessed: the status says why, once, calmly.
    */
   const ensureAutoKey = useCallback(async (trackId: string) => {
+    const token = ++ensureAutoKeyTokenRef.current;
     const current = projectRef.current;
     const track = current.tracks.find((t) => t.id === trackId);
     if (!track) return;
@@ -622,15 +638,36 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       (r) => r.autoPitch?.enabled && r.autoPitch.keyMode === 'manual',
     );
     if (manual) return;
-    if (!track.clips.length) return;
-    const analyzer = new VoiceKeyAnalyzer();
+
+    const recordingIds = new Set(
+      current.recordings.filter((r) => r.trackId === trackId).map((r) => r.id),
+    );
+    const voiceClips = track.clips.filter((c) => recordingIds.has(c.id));
+    const sources: AudioData[] = [];
     try {
-      for (const clip of track.clips) {
-        analyzer.update(await loadAudioData(clip.assetId));
+      if (track.vocal.enabled && track.vocal.vocalAssetId) {
+        sources.push(await loadAudioData(track.vocal.vocalAssetId));
+      } else {
+        for (const clip of voiceClips) sources.push(await loadAudioData(clip.assetId));
       }
     } catch {
-      return; // no audio available yet — nothing to measure, nothing to claim
+      // fall through to the honest status below
     }
+    if (sources.length === 0) {
+      setAutoKeyStatus((s) => ({
+        ...s,
+        [trackId]: {
+          state: 'no-key',
+          reason: 'no recorded voice on this track yet',
+          hint: 'Record a take (or run vocal separation) — your key appears here automatically.',
+        },
+      }));
+      return;
+    }
+    setAutoKeyStatus((s) => ({ ...s, [trackId]: { state: 'analyzing' } }));
+    const analyzer = new VoiceKeyAnalyzer();
+    for (const data of sources) analyzer.update(data);
+    if (token !== ensureAutoKeyTokenRef.current) return; // a newer analysis took over
     const result = analyzer.result();
     if (result.status === 'detected') {
       updateProject((p) => {
@@ -653,12 +690,60 @@ export function useProjectStore(options: UseProjectOptions = {}) {
         };
         return p;
       });
-      const cents = result.centsOffset ? `, ${result.centsOffset > 0 ? '+' : ''}${result.centsOffset} cents` : '';
-      announce(`Auto-pitch on: your voice is in ${result.key} ${result.scale}${cents} — correction tuned to your natural voice.`);
+      const cents = result.centsOffset ? ` ${result.centsOffset > 0 ? '+' : ''}${result.centsOffset} cents` : '';
+      setAutoKeyStatus((s) => ({
+        ...s,
+        [trackId]: { state: 'detected', key: result.key, scale: result.scale, cents: result.centsOffset, confidence: result.confidence },
+      }));
+      // Speak the GOOD news once per measured key ("you are in E Major").
+      // Failures are NEVER spoken ("no garbage errors"): the calm hint in
+      // the record panel carries them instead.
+      const announceKey = `${trackId}:${result.key}:${result.scale}:${result.centsOffset}`;
+      if (!autoKeyAnnouncedRef.current.has(announceKey)) {
+        autoKeyAnnouncedRef.current.add(announceKey);
+        announce(`Auto-pitch on: your voice is in ${result.key} ${result.scale}${cents} — correction tuned to your natural voice.`);
+      }
     } else {
-      announce(`Auto-pitch paused: ${result.reason}. Set the key by hand in Auto-Pitch when you are ready.`);
+      setAutoKeyStatus((s) => ({
+        ...s,
+        [trackId]: {
+          state: 'no-key',
+          reason: result.reason,
+          hint: 'Sing a few clear seconds and it measures itself — or set the key by hand in Auto-Pitch.',
+        },
+      }));
     }
   }, [updateProject, announce]);
+
+  /** Patch the auto-pitch config on the track's whole-track region (created if needed). */
+  const setTrackAutoPitch = useCallback((trackId: string, patch: Partial<AutoPitchConfig>) => {
+    updateProject((p) => {
+      const t = p.tracks.find((x) => x.id === trackId);
+      if (!t) return p;
+      const regions = t.automationRegions ?? [];
+      let region = regions.find((r) => r.scope === 'whole-track');
+      if (!region) {
+        region = createAutomationRegion({ scope: 'whole-track', name: 'Auto key' });
+        t.automationRegions = [...regions, region];
+      }
+      region.autoPitch = { ...region.autoPitch, ...patch };
+      return p;
+    }, false);
+  }, [updateProject]);
+
+  /**
+   * A project that already holds takes must measure them on open too —
+   * "already sung or about to sing, track it and detect the key automatically."
+   */
+  useEffect(() => {
+    for (const t of projectRef.current.tracks) {
+      const hasVoice =
+        projectRef.current.recordings.some((r) => r.trackId === t.id) ||
+        Boolean(t.vocal.enabled && t.vocal.vocalAssetId);
+      if (hasVoice) void ensureAutoKey(t.id);
+    }
+    // Re-measure when a different project is opened; per-save triggers cover takes.
+  }, [project.id, ensureAutoKey]);
 
   const setVocalState = useCallback((trackId: string, patch: Partial<VocalState>) => {
     updateProject((p) => {
@@ -1326,6 +1411,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     setTrackPitch,
     setVocalState,
     ensureAutoKey,
+    setTrackAutoPitch,
+    autoKeyStatus,
     addAutomationRegion,
     updateAutomationRegion,
     deleteAutomationRegion,

@@ -181,6 +181,32 @@ function centsBetween(a: number, b: number): number {
 }
 
 describe("cents offset — the singer's own center", () => {
+  it('karaoke: intro music first, singing in the MIDDLE — finds the singing key', () => {
+    // The real karaoke situation the user reported: the take starts with an
+    // instrumental intro; the voice enters later. The intro must NOT decide
+    // the key — the singing must.
+    const analyzer = new VoiceKeyAnalyzer();
+    analyzer.update(melody([45, 62, 70, 52, 62, 74], 0.18)); // intro: fast moving chords
+    analyzer.update(melody([64, 68, 71, 76, 71, 68], 0.62)); // the singing (E major)
+    const result = analyzer.result();
+    expect(result.status).toBe('detected');
+    if (result.status === 'detected') {
+      expect(result.key).toBe('E');
+      expect(result.scale).toBe('major');
+    }
+  });
+
+  it('stable-run gating: noise frames and blips cannot flip the key', () => {
+    // C-major singing preceded by non-melodic noise (drums/hiss). The gating
+    // must drop the noise and keep C major — no chasing random frames.
+    const analyzer = new VoiceKeyAnalyzer();
+    analyzer.update(noise(1.6));
+    analyzer.update(melody([60, 64, 67, 72, 67, 64], 0.6));
+    const result = analyzer.result();
+    expect(result.status).toBe('detected');
+    if (result.status === 'detected') expect(result.key).toBe('C');
+  });
+
   it('measures a singer who is naturally 25 cents flat', () => {
     const flat = melody([60, 62, 64, 67, 64, 62, 60, 60, 67, 60], 0.38, -25);
     const r = detectVoiceKey(flat);

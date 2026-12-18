@@ -191,35 +191,20 @@ export function AutomationPanel({
     setDetecting(true);
     setDetectMsg(null);
     try {
-      const datas = [];
-      for (const clip of track.clips) {
-        datas.push(await loadAudioData(clip.assetId));
-      }
-      const result = detectVoiceKey(datas);
-      if (result.status === 'detected') {
-        updateSelected((r) => ({
-          ...r,
-          autoPitch: {
-            ...r.autoPitch,
-            key: result.key,
-            scale: result.scale,
-            keyMode: 'auto',
-            centsOffset: result.centsOffset,
-            detectedConfidence: result.confidence,
-          },
-        }));
-        const text = `Your voice is in ${result.key} ${result.scale === 'major' ? 'Major' : 'Minor'} — ${Math.round(result.confidence * 100)}% confidence from ${result.voicedSeconds.toFixed(1)}s of singing. Key set to match YOUR voice.`;
+      // Shared voice-only analysis (recorded takes / vocal stem) — the imported
+      // karaoke track is NEVER analyzed: its intro music drowned the singing.
+      await store.ensureAutoKey(track.id);
+      const status = store.autoKeyStatus[track.id];
+      if (status?.state === 'detected') {
+        const text = `Your voice is in ${status.key} ${status.scale === 'major' ? 'Major' : 'Minor'} \u2014 ${Math.round(status.confidence * 100)}% confidence. Key set to match YOUR voice.`;
         setDetectMsg({ ok: true, text });
-        store.announce(text);
+      } else if (status?.state === 'no-key') {
+        setDetectMsg({ ok: false, text: `Key NOT detected: ${status.reason}. ${status.hint}` });
       } else {
-        const text = `Key NOT detected: ${result.reason}. Auto-Pitch will not guess a key — set the key by hand, or sing more and detect again.`;
-        setDetectMsg({ ok: false, text });
-        store.announce(text);
+        setDetectMsg({ ok: true, text: 'Checked your takes \u2014 the measured key (if any) appears here and at the Record panel.' });
       }
     } catch (e) {
-      const text = `Key detection failed: ${(e as Error).message}`;
-      setDetectMsg({ ok: false, text });
-      store.announce(text);
+      setDetectMsg({ ok: false, text: `Key detection failed: ${(e as Error).message}` });
     } finally {
       setDetecting(false);
     }
@@ -1028,35 +1013,39 @@ export function AutomationPanel({
                   />
                   <strong>Enable Auto-Pitch Vocal Tuning</strong>
                 </label>
-                <div className="row" role="group" aria-label="Auto-Pitch presets">
-                  {(Object.keys(AUTO_PITCH_PRESETS) as Exclude<AutoPitchPresetId, 'custom'>[]).map((presetKey) => {
-                    const preset = AUTO_PITCH_PRESETS[presetKey];
-                    return (
-                      <button
-                        key={presetKey}
-                        type="button"
-                        className={selectedRegion.autoPitch.preset === presetKey ? 'btn primary' : 'btn'}
-                        onClick={() => {
-                          updateSelected((r) => ({
-                            ...r,
-                            autoPitch: {
-                              ...r.autoPitch,
-                              enabled: true,
-                              preset: presetKey,
-                              strength: preset.strength,
-                              speed: preset.speed,
-                              retuneSpeedMs: preset.retuneSpeedMs,
-                              humanize: preset.humanize,
-                            },
-                          }));
-                          store.announce(`Applied ${preset.label} Auto-Pitch preset`);
-                        }}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <label className="field">
+                  <span>Preset</span>
+                  <select
+                    aria-label="Auto-Pitch preset"
+                    value={selectedRegion.autoPitch.preset ?? 'natural'}
+                    onChange={(e) => {
+                      const presetKey = e.target.value as AutoPitchPresetId;
+                      if (presetKey === 'custom') {
+                        updateSelected((r) => ({ ...r, autoPitch: { ...r.autoPitch, preset: 'custom' } }));
+                        return;
+                      }
+                      const preset = AUTO_PITCH_PRESETS[presetKey];
+                      updateSelected((r) => ({
+                        ...r,
+                        autoPitch: {
+                          ...r.autoPitch,
+                          enabled: true,
+                          preset: presetKey,
+                          strength: preset.strength,
+                          speed: preset.speed,
+                          retuneSpeedMs: preset.retuneSpeedMs,
+                          humanize: preset.humanize,
+                        },
+                      }));
+                      store.announce(`Applied ${preset.label} Auto-Pitch preset`);
+                    }}
+                  >
+                    {(Object.keys(AUTO_PITCH_PRESETS) as Exclude<AutoPitchPresetId, 'custom'>[]).map((presetKey) => (
+                      <option key={presetKey} value={presetKey}>{AUTO_PITCH_PRESETS[presetKey].label}</option>
+                    ))}
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
               </div>
 
               <div className="stack" role="group" aria-label="Key of your voice">
