@@ -545,7 +545,20 @@ export class VoiceKeyAnalyzer {
   private devWeight = 0;
   private voicedSeconds = 0;
 
-  /** Feed the next vocal chunk — any size, any sample rate. */
+  /**
+   * Feed the next vocal chunk — any size, any sample rate.
+   *
+   * Only SINGING gets in. Two gates make that true on a real karaoke take
+   * (intro music, backing bleed, room noise — the "it only looks at the start"
+   * bug):
+   *
+   * 1. Periodicity confidence must be high (> 0.8): solo voice is strongly
+   *    periodic, polyphonic music is not — YIN fits it poorly and scores lower.
+   * 2. STABLE RUNS only: singing glides note to note, so consecutive frames
+   *    stay within a couple of semitones and a phrase is dozens of frames
+   *    long. Instrumental/polyphonic tracking jumps around wildly; those
+   *    bursts never reach the 4-frame run floor and are discarded whole.
+   */
   update(chunk: AudioData): void {
     if (!chunk || chunk.length <= 0) return;
     const sr = chunk.sampleRate;
@@ -555,6 +568,7 @@ export class VoiceKeyAnalyzer {
     const hop = Math.max(128, Math.floor(frameSize / 4));
     const frameBuf = new Float32Array(frameSize);
     const hopSec = hop / sr;
+    const candidates: Array<{ midi: number; weight: number; dev: number }> = [];
     for (let center = frameSize / 2; center < len; center += hop) {
       const start = center - Math.floor(frameSize / 2);
       for (let i = 0; i < frameSize; i++) {
@@ -562,15 +576,27 @@ export class VoiceKeyAnalyzer {
         frameBuf[i] = idx >= 0 && idx < len ? mono[idx] : 0;
       }
       const { frequency, confidence } = detectPitchYin(frameBuf, sr);
-      if (frequency > 0 && confidence > 0.65) {
+      if (frequency > 0 && confidence > 0.8) {
         const midi = 69 + 12 * Math.log2(frequency / 440);
-        const pc = ((Math.round(midi) % 12) + 12) % 12;
-        const weight = confidence * hopSec;
-        this.hist[pc] += weight;
-        this.devSum += (midi - Math.round(midi)) * 100 * weight;
-        this.devWeight += weight;
-        this.voicedSeconds += hopSec;
+        candidates.push({ midi, weight: confidence * hopSec, dev: (midi - Math.round(midi)) * 100 });
       }
+    }
+    // Commit only stable runs of 4+ frames (~50 ms of continuous singing).
+    let i = 0;
+    while (i < candidates.length) {
+      let j = i + 1;
+      while (j < candidates.length && Math.abs(candidates[j].midi - candidates[j - 1].midi) <= 2.5) j++;
+      if (j - i >= 4) {
+        for (let k = i; k < j; k++) {
+          const c = candidates[k];
+          const pc = ((Math.round(c.midi) % 12) + 12) % 12;
+          this.hist[pc] += c.weight;
+          this.devSum += c.dev * c.weight;
+          this.devWeight += c.weight;
+          this.voicedSeconds += hopSec;
+        }
+      }
+      i = j;
     }
   }
 

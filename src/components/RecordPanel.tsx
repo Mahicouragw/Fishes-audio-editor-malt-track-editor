@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AUTO_PITCH_PRESETS } from '../audio/automationPresets';
 import { PcmRecorder } from '../audio/recorder';
 import {
   BackgroundPlaybackMonitor,
@@ -7,7 +8,7 @@ import {
 } from '../audio/backgroundMonitor';
 import { computeRecordingAlignment, trimAudioHead } from '../audio/recordingSync';
 import type { ProjectStore } from '../store/projectStore';
-import { formatTime } from '../types';
+import { formatTime, type AutoPitchPresetId } from '../types';
 
 /**
  * Voice recording panel.
@@ -111,6 +112,11 @@ export function RecordPanel({
     return tracks[0]?.id ?? '';
   }, [store.project.tracks, store.project.selectedTrackId, chosenTargetId]);
   const calibrationMs = store.settings.recordingLatencyOffsetMs ?? 0;
+  // Auto-pitch + measured key for the recording target (whole-track region).
+  const keyStatus = store.autoKeyStatus[targetTrackId];
+  const currentAutoPitch = store.project.tracks
+    .find((t) => t.id === targetTrackId)
+    ?.automationRegions?.find((r) => r.scope === 'whole-track')?.autoPitch;
 
   const availableBackingCount = useMemo(() => {
     const items = collectAudibleBackgroundClips(
@@ -297,6 +303,8 @@ export function RecordPanel({
             + ` · ${formatTime(punch.from)}–${formatTime(punchTo)}`
             + (latencyMs > 0 ? ` · aligned for ${latencyMs} ms device latency` : ''),
           );
+          // The take is on the track now — measure its key immediately.
+          void store.ensureAutoKey(target);
           return;
         }
         if (replaceTake) {
@@ -328,6 +336,8 @@ export function RecordPanel({
           + (latencyMs > 0 ? ` · aligned for ${latencyMs} ms device latency` : '')
           + (alignment.usedMeasuredTiming ? '' : ' · playhead only'),
         );
+        // The take is on the track now — measure its key immediately.
+        void store.ensureAutoKey(target);
       } else {
         setStatus('');
         setSavedNotice('Take discarded');
@@ -432,6 +442,76 @@ export function RecordPanel({
         <input type="checkbox" checked={monitoring} aria-label="Headphone monitoring" onChange={(e) => { setMonitoring(e.target.checked); recorderRef.current?.setMonitoring(e.target.checked); }} />
         <span>Microphone headphone monitoring (OFF avoids feedback)</span>
       </label>
+
+      {/* Auto-pitch at the recording itself: the key of YOUR voice, detected
+          automatically from your takes (karaoke instrumentals are never
+          analyzed), applied to every take on this track. Presets in one menu;
+          intensity and stereo are yours to adjust. */}
+      {targetTrackId && (
+        <div className="stack" role="group" aria-label="Auto-pitch for this recording">
+          <div className="row space-between" style={{ flexWrap: 'wrap' }}>
+            <strong>Auto-Pitch (key of your voice)</strong>
+            {keyStatus?.state === 'detected' && (
+              <span className="hint" role="status" aria-live="polite">
+                {'\uD83C\uDFB5 '}Your key: {keyStatus.key}{' '}
+                {keyStatus.scale === 'major' ? 'Major' : 'Minor'}
+                {keyStatus.cents ? ` ${keyStatus.cents > 0 ? '+' : ''}${keyStatus.cents}\u00A2` : ''}{' '}
+                — auto-pitch ON
+              </span>
+            )}
+            {keyStatus?.state === 'analyzing' && (
+              <span className="hint" role="status" aria-live="polite">Listening to your voice…</span>
+            )}
+            {keyStatus?.state === 'no-key' && (
+              <span className="hint">{keyStatus.hint}</span>
+            )}
+          </div>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <label className="field">
+              <span>Preset</span>
+              <select
+                aria-label="Auto-pitch preset"
+                value={currentAutoPitch?.preset ?? 'natural'}
+                onChange={(e) => {
+                  const id = e.target.value as AutoPitchPresetId;
+                  if (id === 'custom') {
+                    store.setTrackAutoPitch(targetTrackId, { preset: 'custom', enabled: true });
+                  } else {
+                    const preset = AUTO_PITCH_PRESETS[id];
+                    store.setTrackAutoPitch(targetTrackId, {
+                      enabled: true,
+                      preset: id,
+                      strength: preset.strength,
+                      speed: preset.speed,
+                      retuneSpeedMs: preset.retuneSpeedMs,
+                      humanize: preset.humanize,
+                    });
+                  }
+                  store.announce(`Auto-pitch preset ${id}`);
+                }}
+              >
+                {(Object.keys(AUTO_PITCH_PRESETS) as Exclude<AutoPitchPresetId, 'custom'>[]).map((id) => (
+                  <option key={id} value={id}>{AUTO_PITCH_PRESETS[id].label}</option>
+                ))}
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <label className="field" style={{ flex: 1, minWidth: 140 }}>
+              <span>Intensity: {currentAutoPitch?.strength ?? 45}%</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={currentAutoPitch?.strength ?? 45}
+                aria-label="Auto-pitch intensity"
+                aria-valuetext={`${currentAutoPitch?.strength ?? 45} percent`}
+                onChange={(e) => store.setTrackAutoPitch(targetTrackId, { strength: Number(e.target.value), enabled: true, preset: 'custom' })}
+              />
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Decorative visual input level meter — hidden from screen readers so 80ms updates never interrupt singing */}
       <div className="level-meter" aria-hidden="true" aria-live="off">

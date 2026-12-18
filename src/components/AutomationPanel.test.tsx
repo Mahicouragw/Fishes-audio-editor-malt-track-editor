@@ -70,7 +70,7 @@ describe('AutomationPanel & Studio Vocal Automation Accessibility (Android TalkB
 
     // Configure Auto-Pitch on Region 2
     fireEvent.click(screen.getByRole('tab', { name: /Auto-Pitch/i }));
-    fireEvent.click(screen.getByRole('button', { name: /^Strong$/i }));
+    fireEvent.change(screen.getByLabelText(/Auto-Pitch preset/i), { target: { value: 'strong' } });
     fireEvent.change(screen.getByLabelText(/Auto-Pitch musical key/i), { target: { value: 'G' } });
     fireEvent.change(screen.getByLabelText(/Auto-Pitch musical scale/i), { target: { value: 'minor' } });
 
