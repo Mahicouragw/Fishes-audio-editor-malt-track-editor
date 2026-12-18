@@ -484,6 +484,12 @@ export interface VoiceKeyDetected {
   confidence: number;
   /** Seconds of clearly sung, pitched voice the decision is based on. */
   voicedSeconds: number;
+  /**
+   * The singer's own center, in cents (e.g. -25 = naturally a quarter-tone
+   * flat of the A440 grid). Auto-pitch lands on THIS center, so correction
+   * fixes note-to-note error without yanking a naturally flat singer up.
+   */
+  centsOffset: number;
 }
 
 export interface VoiceKeyNotFound {
@@ -524,21 +530,27 @@ function pearson(a: Float64Array | number[], b: number[], offset: number): numbe
   return da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0;
 }
 
-export function detectVoiceKey(input: AudioData | AudioData[]): VoiceKeyResult {
-  const datas = (Array.isArray(input) ? input : [input]).filter((d) => d.length > 0);
-  if (datas.length === 0) {
-    return { status: 'no-key', reason: 'there is no audio to listen to' };
-  }
+/**
+ * INCREMENTAL key detector — short vocal chunks are enough; never a full song,
+ * never manual tuning. Feed any length of audio with `update()` as it arrives
+ * (a live buffer, a half-finished recording, one clip at a time) and call
+ * `result()` whenever an answer is needed. The measurement only improves as
+ * more singing arrives — and the honesty gates never relax: no evidence, no
+ * claimed key.
+ */
+export class VoiceKeyAnalyzer {
+  private readonly hist = new Float64Array(12);
+  /** Weighted cents deviation from the nearest tempered note — the singer's center. */
+  private devSum = 0;
+  private devWeight = 0;
+  private voicedSeconds = 0;
 
-  const hist = new Float64Array(12);
-  let voicedSeconds = 0;
-  let totalSeconds = 0;
-
-  for (const data of datas) {
-    const sr = data.sampleRate;
-    const mono = toMonoArray(data);
+  /** Feed the next vocal chunk — any size, any sample rate. */
+  update(chunk: AudioData): void {
+    if (!chunk || chunk.length <= 0) return;
+    const sr = chunk.sampleRate;
+    const mono = toMonoArray(chunk);
     const len = mono.length;
-    totalSeconds += len / sr;
     const frameSize = Math.min(2048, Math.max(512, 1 << Math.round(Math.log2(sr * 0.046))));
     const hop = Math.max(128, Math.floor(frameSize / 4));
     const frameBuf = new Float32Array(frameSize);
@@ -553,77 +565,101 @@ export function detectVoiceKey(input: AudioData | AudioData[]): VoiceKeyResult {
       if (frequency > 0 && confidence > 0.65) {
         const midi = 69 + 12 * Math.log2(frequency / 440);
         const pc = ((Math.round(midi) % 12) + 12) % 12;
-        hist[pc] += confidence * hopSec;
-        voicedSeconds += hopSec;
+        const weight = confidence * hopSec;
+        this.hist[pc] += weight;
+        this.devSum += (midi - Math.round(midi)) * 100 * weight;
+        this.devWeight += weight;
+        this.voicedSeconds += hopSec;
       }
     }
   }
 
-  // Honesty gate 1: not enough clearly sung material → no key, ever.
-  if (voicedSeconds < 1.2) {
-    return {
-      status: 'no-key',
-      reason: `only ${voicedSeconds.toFixed(1)}s of clear singing found — at least 1.2s of sustained voice is needed to detect a key`,
-    };
+  /** Seconds of clearly sung voice gathered so far. */
+  get voiced(): number {
+    return this.voicedSeconds;
   }
 
-  let total = 0;
-  for (let i = 0; i < 12; i++) total += hist[i];
-  if (total <= 1e-6) {
-    return { status: 'no-key', reason: 'no pitched voice was detected in the audio' };
-  }
+  /** Decide honestly: `detected` with key + cents offset, or `no-key` with the reason. */
+  result(): VoiceKeyResult {
+    // Honesty gate 1: not enough clearly sung material -> no key, ever.
+    if (this.voicedSeconds < 1.2) {
+      return {
+        status: 'no-key',
+        reason: `only ${this.voicedSeconds.toFixed(1)}s of clear singing found — at least 1.2s of sustained voice is needed to detect a key`,
+      };
+    }
 
-  // Score all 24 keys: profile correlation + how much of the singing fits the scale.
-  let best = { root: 0, mode: 'major' as 'major' | 'minor', score: -Infinity, r: 0, coverage: 0 };
-  let secondScore = -Infinity;
-  for (let root = 0; root < 12; root++) {
-    for (const mode of ['major', 'minor'] as const) {
-      const profile = mode === 'major' ? KS_MAJOR : KS_MINOR;
-      const r = pearson(hist, profile, root);
-      const degrees = mode === 'major' ? MAJOR_PCS : MINOR_PCS;
-      let onScale = 0;
-      for (let i = 0; i < 12; i++) if (degrees.has(((i - root) % 12 + 12) % 12)) onScale += hist[i];
-      const coverage = onScale / total;
-      // A key must both fit the profile shape AND contain the sung notes.
-      const score = r + coverage * 0.55;
-      if (score > best.score) {
-        secondScore = best.score;
-        best = { root, mode, score, r, coverage };
-      } else if (score > secondScore) {
-        secondScore = score;
+    const hist = this.hist;
+    let total = 0;
+    for (let i = 0; i < 12; i++) total += hist[i];
+    if (total <= 1e-6) {
+      return { status: 'no-key', reason: 'no pitched voice was detected in the audio' };
+    }
+
+    // Score all 24 keys: profile correlation + how much of the singing fits the scale.
+    let best = { root: 0, mode: 'major' as 'major' | 'minor', score: -Infinity, r: 0, coverage: 0 };
+    let secondScore = -Infinity;
+    for (let root = 0; root < 12; root++) {
+      for (const mode of ['major', 'minor'] as const) {
+        const profile = mode === 'major' ? KS_MAJOR : KS_MINOR;
+        const r = pearson(hist, profile, root);
+        const degrees = mode === 'major' ? MAJOR_PCS : MINOR_PCS;
+        let onScale = 0;
+        for (let i = 0; i < 12; i++) if (degrees.has(((i - root) % 12 + 12) % 12)) onScale += hist[i];
+        const coverage = onScale / total;
+        // A key must both fit the profile shape AND contain the sung notes.
+        const score = r + coverage * 0.55;
+        if (score > best.score) {
+          secondScore = best.score;
+          best = { root, mode, score, r, coverage };
+        } else if (score > secondScore) {
+          secondScore = score;
+        }
       }
     }
-  }
 
-  // Honesty gate 2: the singing must fit ONE key clearly. A flat, chromatic or
-  // wandering performance scores low on every key — refuse rather than guess.
-  if (best.r < 0.32 || best.coverage < 0.78) {
+    // Honesty gate 2: the singing must fit ONE key clearly. A flat, chromatic or
+    // wandering performance scores low on every key — refuse rather than guess.
+    if (best.r < 0.32 || best.coverage < 0.78) {
+      return {
+        status: 'no-key',
+        reason: 'the singing wanders across notes instead of staying in one key',
+      };
+    }
+    const margin = best.score - secondScore;
+    const confidence = clamp(
+      ((best.r - 0.32) / 0.5) * 0.55 + Math.min(1, best.coverage) * 0.25 + Math.min(1, margin / 0.25) * 0.2,
+      0,
+      1,
+    );
+    // Honesty gate 3: two keys almost equally good -> say so instead of coin-flipping.
+    if (margin < 0.02) {
+      return {
+        status: 'no-key',
+        reason: 'two keys fit the singing almost equally well — set the key by hand to be sure',
+      };
+    }
+
     return {
-      status: 'no-key',
-      reason: 'the singing wanders across notes instead of staying in one key',
+      status: 'detected',
+      key: MUSICAL_KEYS[best.root],
+      scale: best.mode,
+      confidence,
+      voicedSeconds: this.voicedSeconds,
+      centsOffset: this.devWeight > 0 ? Math.round(clamp(this.devSum / this.devWeight, -50, 50)) : 0,
     };
   }
-  const margin = best.score - secondScore;
-  const confidence = clamp(
-    ((best.r - 0.32) / 0.5) * 0.55 + Math.min(1, best.coverage) * 0.25 + Math.min(1, margin / 0.25) * 0.2,
-    0,
-    1,
-  );
-  // Honesty gate 3: two keys almost equally good → say so instead of coin-flipping.
-  if (margin < 0.02) {
-    return {
-      status: 'no-key',
-      reason: 'two keys fit the singing almost equally well — set the key by hand to be sure',
-    };
-  }
+}
 
-  return {
-    status: 'detected',
-    key: MUSICAL_KEYS[best.root],
-    scale: best.mode,
-    confidence,
-    voicedSeconds,
-  };
+/** One-shot convenience: detect the key of one or more audio buffers. */
+export function detectVoiceKey(input: AudioData | AudioData[]): VoiceKeyResult {
+  const datas = (Array.isArray(input) ? input : [input]).filter((d) => d && d.length > 0);
+  if (datas.length === 0) {
+    return { status: 'no-key', reason: 'there is no audio to listen to' };
+  }
+  const analyzer = new VoiceKeyAnalyzer();
+  for (const data of datas) analyzer.update(data);
+  return analyzer.result();
 }
 
 /**
@@ -659,7 +695,11 @@ export function applyAutoPitch(data: AudioData, config: AutoPitchConfig): AudioD
       f0Track[f] = frequency;
       voicedTrack[f] = 1;
       const detectedMidi = 69 + 12 * Math.log2(frequency / 440);
-      const targetMidi = nearestScaleMidi(detectedMidi, config.key, config.scale);
+      // Land on the singer's OWN center (the measured cents offset), not the
+      // rigid A440 grid: a naturally 25-cents-flat singer keeps their center
+      // and is corrected note-to-note instead of being yanked up — that is what
+      // "natural human voice, not robotic" means in practice.
+      const targetMidi = nearestScaleMidi(detectedMidi, config.key, config.scale) + (config.centsOffset ?? 0) / 100;
       rawShiftTrack[f] = targetMidi - detectedMidi;
     }
   }
