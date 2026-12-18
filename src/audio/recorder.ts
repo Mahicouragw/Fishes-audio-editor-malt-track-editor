@@ -61,6 +61,7 @@ export class PcmRecorder {
   private source: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
   private monitor: GainNode | null = null;
+  private livePitchNode: AudioWorkletNode | null = null;
   private node: RecorderNode | null = null;
   private sink: GainNode | null = null;
   private assembler: PcmFrameAssembler | null = null;
@@ -391,6 +392,38 @@ export class PcmRecorder {
     }
   }
 
+  /**
+   * Route the microphone through a live-processing node (auto-pitch) into the
+   * headphone monitor instead of the raw signal. Passing `null` restores the
+   * raw monitor path. The take itself is always captured RAW — correction is
+   * applied on playback/export by the auto-pitch region, so what you hear on
+   * playback is exactly what exports.
+   */
+  setLivePitchNode(node: AudioWorkletNode | null): void {
+    if (!this.source || !this.monitor) return;
+    try {
+      this.source.disconnect(this.monitor);
+    } catch {
+      // not connected
+    }
+    if (this.livePitchNode) {
+      try {
+        this.source.disconnect(this.livePitchNode);
+        this.livePitchNode.disconnect(this.monitor);
+      } catch {
+        // already gone
+      }
+      this.livePitchNode = null;
+    }
+    if (node) {
+      this.source.connect(node);
+      node.connect(this.monitor);
+      this.livePitchNode = node;
+    } else {
+      this.source.connect(this.monitor);
+    }
+  }
+
   async stop(): Promise<RecordedResult> {
     this.stopped = true;
     this.active = false;
@@ -410,6 +443,8 @@ export class PcmRecorder {
       this.source?.disconnect();
       this.analyser?.disconnect();
       this.monitor?.disconnect();
+      this.livePitchNode?.disconnect();
+      this.livePitchNode = null;
       this.sink?.disconnect();
       this.stream?.getTracks().forEach((track) => track.stop());
     } finally {
