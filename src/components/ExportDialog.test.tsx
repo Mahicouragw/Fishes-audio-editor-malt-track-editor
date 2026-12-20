@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { ExportDialog } from './ExportDialog';
 import { audioData } from '../audio/dsp';
-import { defaultExportSettings, defaultVocalState, type Project, type ProjectStore } from '../types';
+import { defaultExportSettings, defaultVocalState, type Project } from '../types';
+import type { ProjectStore } from '../store/projectStore';
 import { downloadExportNative, shareExportNative, saveExportNative } from '../updates/nativeBridge';
 
 vi.mock('../audio/mixdown', () => ({
