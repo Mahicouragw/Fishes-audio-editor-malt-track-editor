@@ -161,6 +161,24 @@ class NativeBridge(
      * the bridge; the export dialog only calls this when the app is inside the
      * shell.
      */
+    /**
+     * Downloads an exported file straight into the device's Downloads folder.
+     * The page calls this for the Download button; the share sheet is only for
+     * the explicit Share button.
+     */
+    @JavascriptInterface
+    fun downloadExport(base64: String, fileName: String, mimeType: String, requestId: String) {
+        fileBridge.downloadExport(base64, fileName, mimeType) { result ->
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.wishesNativeReply(${JSONObject.quote(requestId)}," +
+                        "${JSONObject.quote(JSONObject().put("type", "download-export").put("result", result).toString())})",
+                    null,
+                )
+            }
+        }
+    }
+
     @JavascriptInterface
     fun saveExport(base64: String, fileName: String, mimeType: String, requestId: String) {
         fileBridge.saveExport(base64, fileName, mimeType) { result ->
