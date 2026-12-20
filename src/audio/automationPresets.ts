@@ -279,7 +279,60 @@ export const AUTO_PITCH_PRESETS: Record<Exclude<AutoPitchPresetId, 'custom'>, {
     retuneSpeedMs: 55,
     humanize: 55,
   },
+
+  // ---- Studio-grade set: applied automatically the moment the key is
+  // measured. Every one keeps the singer's natural timbre and formant
+  // balance (period-synced formant-preserving correction) — never chipmunk.
+  'natural-warm': {
+    label: 'Natural Warm',
+    description: 'Studio default: warm, transparent tuning that keeps your timbre and vibrato — formants untouched',
+    strength: 50,
+    speed: 45,
+    retuneSpeedMs: 90,
+    humanize: 80,
+  },
+  'smooth-retune': {
+    label: 'Smooth Retune',
+    description: 'Gentle note-to-note glide — modern pop polish without a single hard snap',
+    strength: 75,
+    speed: 45,
+    retuneSpeedMs: 120,
+    humanize: 60,
+  },
+  'radio-crisp': {
+    label: 'Radio Crisp',
+    description: 'Tight, locked-in radio lead tuning — fast retune, minimal drift, still human',
+    strength: 95,
+    speed: 90,
+    retuneSpeedMs: 15,
+    humanize: 15,
+  },
+  'hall-harmony': {
+    label: 'Hall Harmony',
+    description: 'Tuned for stacked harmonies and hall vocals — strong enough to lock, slow enough to breathe',
+    strength: 80,
+    speed: 60,
+    retuneSpeedMs: 70,
+    humanize: 50,
+  },
 };
+
+/** The preset auto-pitch turns on with when the key is measured (if none chosen). */
+export const AUTO_APPLY_PRESET_ID = 'natural-warm' as const;
+
+/** The parameter patch for a preset id (or the auto-apply default). */
+export function autoPitchPresetPatch(id: Exclude<AutoPitchPresetId, 'custom'> = AUTO_APPLY_PRESET_ID) {
+  const preset = AUTO_PITCH_PRESETS[id];
+  return {
+    preset: id,
+    strength: preset.strength,
+    speed: preset.speed,
+    retuneSpeedMs: preset.retuneSpeedMs,
+    humanize: preset.humanize,
+    preserveFormants: true,
+  };
+}
+
 
 export const DELAY_PRESETS: Record<Exclude<DelayPresetId, 'custom'>, {
   label: string;

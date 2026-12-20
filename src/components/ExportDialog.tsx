@@ -6,6 +6,7 @@ import { mixEntries, type MixEntry } from '../audio/mixdown';
 import { resampleAudio, sliceAudio, softLimit, normalize, peak } from '../audio/dsp';
 import { audioData } from '../audio/dsp';
 import { encodeWavBlob } from '../audio/wav';
+import { BackgroundPlaybackMonitor } from '../audio/backgroundMonitor';
 import { encodeMp3Blob, encodeAacBlob, aacEncoderAvailable, aacUnavailableReason } from '../audio/encoders';
 import { formatTime } from '../types';
 import { AccessibleProgress } from './AccessibleProgress';
@@ -69,6 +70,18 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
   };
 
   const renderAndEncode = async (controller: AbortController): Promise<ExportFile[]> => {
+    // Deterministic export audio: ducking callbacks and any resumed
+    // background sound are disabled for the whole render, so nothing can
+    // interfere with the offline mixdown.
+    const releaseAudioFocus = BackgroundPlaybackMonitor.suspendAutoDucking();
+    try {
+      return await renderAndEncodeInner(controller);
+    } finally {
+      releaseAudioFocus();
+    }
+  };
+
+  const renderAndEncodeInner = async (controller: AbortController): Promise<ExportFile[]> => {
     const project = store.project;
     const allClips = project.tracks.flatMap((t) => t.clips.map((c) => ({ clip: c, track: t })));
     if (!allClips.length) throw new Error('No audio to export — import or record something first');

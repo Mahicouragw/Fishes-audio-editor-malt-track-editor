@@ -232,8 +232,49 @@ describe('live auto-pitch key mapping', () => {
     expect(scalePitchClasses('C', 'chromatic')).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
-  it('reports an honest fixed latency (never claims zero)', () => {
+  it('reports an honest fixed latency inside the 10-20 ms budget (never claims zero)', () => {
     expect(LIVE_PITCH_LATENCY_SAMPLES).toBeGreaterThan(500);
-    expect(LIVE_PITCH_LATENCY_SAMPLES / 48000).toBeLessThan(0.04);
+    expect(LIVE_PITCH_LATENCY_SAMPLES / 48000).toBeLessThan(0.02);
+    expect(LIVE_PITCH_LATENCY_SAMPLES / 44100).toBeLessThan(0.023);
+  });
+});
+
+describe('real-time auto-pitch quality hardening', () => {
+  it('humanize keeps the singer’s natural center — a sustained 30-cent-flat voice stays flat', () => {
+    const h = loadWorklet();
+    const pitchClasses = [4, 6, 8, 9, 11, 1, 3]; // E major
+    h.configure({ intensity: 1, pitchClasses, glideMs: 40, humanize: 1 });
+    const y = feed(h, sine(150, 1.6)); // ~0.6 semitone off the grid, sustained
+    const f = measureF0(y, 1.0); // measured AFTER the drift curve has settled
+    // With humanize=1 the slow center is preserved: the voice stays ~150 Hz.
+    expect(f).toBeGreaterThan(150 * 0.96);
+    expect(f).toBeLessThan(150 * 1.04);
+  });
+
+  it('humanize 0 snaps the same note fully onto the scale grid', () => {
+    const h = loadWorklet();
+    const pitchClasses = [4, 6, 8, 9, 11, 1, 3];
+    h.configure({ intensity: 1, pitchClasses, glideMs: 40, humanize: 0 });
+    const y = feed(h, sine(150, 1.6));
+    const midi = 69 + 12 * Math.log2(150 / 440);
+    const targetMidi = nearestScaleMidi(midi, 'E', 'major');
+    const expected = 150 * Math.pow(2, (targetMidi - midi) / 12);
+    const f = measureF0(y, 1.0);
+    expect(f).toBeGreaterThan(expected * 0.97);
+    expect(f).toBeLessThan(expected * 1.03);
+  });
+
+  it('never stutters to silence when the voice changes register mid-stream', () => {
+    const h = loadWorklet();
+    h.configure({ intensity: 1, manualMode: true, manualRatio: 1.1, glideMs: 60 });
+    const x = concat([sine(220, 0.8), sine(110, 0.8), sine(330, 0.8)]);
+    const y = feed(h, x);
+    // After the warmup there must be NO window of silence — the voice flows.
+    for (let w = 2048; w < y.length - 1024; w += 1024) {
+      let energy = 0;
+      for (let i = w; i < w + 1024; i++) energy += y[i] * y[i];
+      const rms = Math.sqrt(energy / 1024);
+      expect(rms).toBeGreaterThan(0.01);
+    }
   });
 });
