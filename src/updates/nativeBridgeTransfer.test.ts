@@ -68,14 +68,14 @@ describe('export download & share bridge (the Download button must DOWNLOAD)', (
   });
 
   it('shareExportNative in a browser uses the Web Share API — and never runs automatically', async () => {
-    const share = vi.fn(async () => {});
+    const share = vi.fn(async (_data: { files?: File[] }) => {});
     const original = navigator.share;
     Object.defineProperty(navigator, 'share', { value: share, configurable: true, writable: true });
     try {
       expect(canShareFiles()).toBe(true);
       await shareExportNative(blob, 'song.wav', 'audio/wav');
       expect(share).toHaveBeenCalledTimes(1);
-      const data = share.mock.calls[0][0] as { files?: File[] };
+      const data = share.mock.calls[0][0];
       expect(data.files?.[0]?.name).toBe('song.wav');
     } finally {
       Object.defineProperty(navigator, 'share', { value: original, configurable: true, writable: true });
