@@ -10,7 +10,7 @@ import { BackgroundPlaybackMonitor } from '../audio/backgroundMonitor';
 import { encodeMp3Blob, encodeAacBlob, aacEncoderAvailable, aacUnavailableReason } from '../audio/encoders';
 import { formatTime } from '../types';
 import { AccessibleProgress } from './AccessibleProgress';
-import { isNativeShell, saveExportNative } from '../updates/nativeBridge';
+import { isNativeShell, saveExportNative, downloadExportNative, shareExportNative, canShareFiles } from '../updates/nativeBridge';
 
 interface ExportFile {
   name: string;
@@ -209,17 +209,30 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
    * mix has to be handed to the shell explicitly: it writes the bytes to the
    * app's private cache and opens the system save sheet.
    */
-  const saveToDevice = async (file: ExportFile) => {
+  const mimeOf = (file: ExportFile) =>
+    file.name.toLowerCase().endsWith('.wav') ? 'audio/wav'
+      : file.name.toLowerCase().endsWith('.mp3') ? 'audio/mpeg'
+      : file.name.toLowerCase().endsWith('.m4a') ? 'audio/mp4'
+      : 'application/octet-stream';
+
+  /** Download: the file lands in the device's Downloads folder — no share menu. */
+  const downloadToDevice = async (file: ExportFile) => {
     try {
-      const mime = file.name.toLowerCase().endsWith('.wav') ? 'audio/wav'
-        : file.name.toLowerCase().endsWith('.mp3') ? 'audio/mpeg'
-        : file.name.toLowerCase().endsWith('.m4a') ? 'audio/mp4'
-        : 'application/octet-stream';
-      await saveExportNative(file.blob, file.name, mime);
+      await downloadExportNative(file.blob, file.name, mimeOf(file));
       setSaved((current) => new Set(current).add(file.name));
-      store.announce(`${file.name} ready to save`);
+      store.announce(`${file.name} downloaded to your device`);
     } catch (e) {
-      setError((e as Error).message || 'The file could not be saved');
+      setError((e as Error).message || 'The file could not be downloaded');
+    }
+  };
+
+  /** Share: the explicit share sheet — only when the Share button is pressed. */
+  const shareFile = async (file: ExportFile) => {
+    try {
+      await shareExportNative(file.blob, file.name, mimeOf(file));
+    } catch (e) {
+      const name = (e as Error).name;
+      if (name !== 'AbortError') setError((e as Error).message || 'The file could not be shared');
     }
   };
 
@@ -341,6 +354,10 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
           <span>Prevent clipping (soft limiter)</span>
         </label>
 
+        <p className="hint" style={{ margin: '4px 0' }}>
+          Download saves the file to your device's Downloads folder. Share opens the share menu — only when you tap it.
+        </p>
+
         {busy && <AccessibleProgress progress={progress} message={message} />}
         {error && <div className="error" role="alert">{error}</div>}
         {files.length > 0 && (
@@ -354,13 +371,23 @@ export function ExportDialog({ store, onClose }: { store: ProjectStore; onClose:
                     <button
                       type="button"
                       className="btn btn-primary btn-xs"
-                      aria-label={`Download ${file.name}`}
-                      onClick={() => { void saveToDevice(file); }}
+                      aria-label={`Download ${file.name} to this device`}
+                      onClick={() => { void downloadToDevice(file); }}
                     >
-                      {saved.has(file.name) ? 'Saved' : 'Download'}
+                      {saved.has(file.name) ? 'Downloaded' : 'Download'}
                     </button>
                   ) : (
                     <a className="btn btn-primary btn-xs" href={urlsRef.current.get(file.name)} download={file.name} aria-label={`Download ${file.name}`}>Download</a>
+                  )}
+                  {(isNativeShell() || canShareFiles()) && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      aria-label={`Share ${file.name}`}
+                      onClick={() => { void shareFile(file); }}
+                    >
+                      Share
+                    </button>
                   )}
                 </li>
               ))}

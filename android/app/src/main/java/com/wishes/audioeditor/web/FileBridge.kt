@@ -31,6 +31,118 @@ class FileBridge(private val activity: Activity, private val webView: WebView) {
         .build()
 
     /**
+     * DOWNLOADS an exported file straight into the device's public Downloads
+     * folder — no share sheet, no picker, no "where did it go". On Android 10+
+     * this goes through MediaStore (no permission needed); on older devices it
+     * writes the public Downloads directory directly and, only if the system
+     * refuses that, falls back to the share sheet so the file is never lost.
+     *
+     * The file keeps its own name; a name that already exists gets " (1)",
+     * " (2)"… appended rather than overwriting anything.
+     */
+    fun downloadExport(base64: String, fileName: String, mimeType: String, onDone: (String) -> Unit) {
+        val safeName = sanitiseFileName(fileName)
+        val mime = mimeType.ifBlank { "application/octet-stream" }
+        Thread {
+            val result = try {
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    downloadViaMediaStore(bytes, safeName, mime)
+                } else {
+                    downloadToPublicDir(bytes, safeName)
+                }
+            } catch (e: Exception) {
+                "error:${e.message ?: "could not save the file"}"
+            }
+            activity.runOnUiThread {
+                if (result.startsWith("ok:")) {
+                    onDone(result)
+                } else {
+                    // Last resort: hand the file to the system save/share sheet
+                    // so the export is never simply lost.
+                    saveExport(base64, fileName, mimeType) { fallback ->
+                        if (fallback.startsWith("ok:")) onDone("ok-share:$safeName") else onDone(fallback)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Android 10+: MediaStore.Downloads — the file appears in Files → Downloads. */
+    private fun downloadViaMediaStore(bytes: ByteArray, safeName: String, mime: String): String {
+        val resolver = activity.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, uniqueDownloadName(resolver, safeName))
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: return "error:the device refused the download"
+        try {
+            resolver.openOutputStream(uri)?.use { out -> out.write(bytes) }
+                ?: return "error:could not open the download folder"
+            values.clear()
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            return "error:${e.message ?: "could not write the file"}"
+        }
+        return "ok:$safeName"
+    }
+
+    /** Android 7-9: write the public Downloads directory directly. */
+    private fun downloadToPublicDir(bytes: ByteArray, safeName: String): String {
+        val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        if (!dir.exists() && !dir.mkdirs()) return "error:could not open the download folder"
+        val target = java.io.File(dir, uniqueDownloadName(dir, safeName))
+        try {
+            java.io.FileOutputStream(target).use { it.write(bytes) }
+        } catch (e: Exception) {
+            return "error:${e.message ?: "could not write the file"}"
+        }
+        // Make the media scanner see it right away.
+        android.media.MediaScannerConnection.scanFile(activity, arrayOf(target.absolutePath), null, null)
+        return "ok:$safeName"
+    }
+
+    /** "song.wav" exists → "song (1).wav", "song (2).wav"… (MediaStore variant). */
+    private fun uniqueDownloadName(resolver: android.content.ContentResolver, safeName: String): String {
+        var name = safeName
+        var counter = 0
+        val dot = safeName.lastIndexOf('.')
+        val stem = if (dot > 0) safeName.substring(0, dot) else safeName
+        val ext = if (dot > 0) safeName.substring(dot) else ""
+        while (resolver.query(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                arrayOf(name),
+                null,
+            )?.use { it.count > 0 } == true
+        ) {
+            counter += 1
+            name = "$stem ($counter)$ext"
+        }
+        return name
+    }
+
+    /** "song.wav" exists → "song (1).wav"… (plain directory variant). */
+    private fun uniqueDownloadName(dir: java.io.File, safeName: String): String {
+        var name = safeName
+        var counter = 0
+        val dot = safeName.lastIndexOf('.')
+        val stem = if (dot > 0) safeName.substring(0, dot) else safeName
+        val ext = if (dot > 0) safeName.substring(dot) else ""
+        while (java.io.File(dir, name).exists()) {
+            counter += 1
+            name = "$stem ($counter)$ext"
+        }
+        return name
+    }
+
+    /**
      * Writes bytes handed over from JavaScript (an exported WAV/MP3) into a cache
      * file and starts the system save/share sheet. The file is deleted after the
      * receiving app has had time to read it, so nothing accumulates.
@@ -58,7 +170,7 @@ class FileBridge(private val activity: Activity, private val webView: WebView) {
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                activity.startActivity(Intent.createChooser(share, "Save or share $safeName"))
+                activity.startActivity(Intent.createChooser(share, "Share $safeName"))
                 onDone("ok:$safeName")
                 webView.postDelayed({ runCatching { target.delete() } }, 120_000)
             } catch (e: Exception) {

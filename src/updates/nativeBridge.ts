@@ -54,6 +54,7 @@ export type NativeReply =
   | { type: 'download-cancelled' }
   | { type: 'install-settings' }
   | { type: 'save-export'; result: string }
+  | { type: 'download-export'; result: string }
   | { type: 'error'; message: string };
 
 interface AndroidBridge {
@@ -76,6 +77,8 @@ interface AndroidBridge {
   openPendingUpdate?(): boolean;
   requestMicrophone(): void;
   saveExport(base64: string, fileName: string, mimeType: string, requestId: string): void;
+  /** Saves the file straight into the device's Downloads folder (no share sheet). */
+  downloadExport(base64: string, fileName: string, mimeType: string, requestId: string): void;
 }
 
 declare global {
@@ -285,23 +288,78 @@ export function requestNativeMicrophone(): void {
  * Passes an exported file to the shell so it lands in a real file the user can
  * keep — a WebView silently ignores `<a download>`.
  */
+/**
+ * Downloads an exported file INTO THE DEVICE — the public Downloads folder on
+ * Android, no share sheet involved. This is what the Download button uses;
+ * `saveExportNative` (the system share/save sheet) is kept for the explicit
+ * Share button only.
+ */
+/**
+ * Blob -> base64. `Blob.arrayBuffer` is missing on older Android WebViews (and
+ * in jsdom), so fall back to FileReader there — an export must never die on a
+ * missing helper.
+ */
+function blobToBase64(blob: Blob): Promise<string> {
+  const toBase64 = (buffer: ArrayBuffer): string => {
+    let binary = '';
+    const bytes = new Uint8Array(buffer);
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer().then(toBase64);
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(toBase64(fr.result as ArrayBuffer));
+    fr.onerror = () => reject(fr.error ?? new Error('could not read the file'));
+    fr.readAsArrayBuffer(blob);
+  });
+}
+
+export function downloadExportNative(blob: Blob, fileName: string, mimeType: string): Promise<string> {
+  if (!window.WishesNative) return Promise.reject(new Error('Not running inside the app'));
+  return blobToBase64(blob).then((encoded) => new Promise<string>((resolve, reject) => {
+    request<string>(
+      'download',
+      (id) => window.WishesNative!.downloadExport(encoded, fileName, mimeType, id),
+      (reply) => (reply.type === 'download-export' ? reply.result : undefined),
+      // Large exports take a while to write; give the shell time, then fail.
+      60_000,
+      () => 'error:the download could not finish in time',
+    ).then((result) => {
+      if (result.startsWith('ok')) resolve(result.slice(result.indexOf(':') + 1));
+      else reject(new Error(result.replace(/^error:/, '') || 'the file could not be downloaded'));
+    }).catch(reject);
+  }));
+}
+
+/** True when the platform can offer a native share sheet from the page. */
+export function canShareFiles(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+/**
+ * Explicit Share: the system share sheet for one exported file. Uses the
+ * native shell inside the app (the file needs a real URI), the Web Share API
+ * in a mobile browser. Never called automatically — only from the Share button.
+ */
+export async function shareExportNative(blob: Blob, fileName: string, mimeType: string): Promise<void> {
+  if (window.WishesNative) {
+    await saveExportNative(blob, fileName, mimeType);
+    return;
+  }
+  if (!canShareFiles()) throw new Error('Sharing is not available on this device');
+  const file = new File([blob], fileName, { type: mimeType });
+  const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+  if (nav.canShare && !nav.canShare({ files: [file] })) throw new Error('This file cannot be shared from the browser');
+  await navigator.share({ files: [file], title: fileName });
+}
+
 export function saveExportNative(blob: Blob, fileName: string, mimeType: string): Promise<string> {
   if (!window.WishesNative) return Promise.reject(new Error('Not running inside the app'));
-  let base64: Promise<string>;
-  try {
-    base64 = blob.arrayBuffer().then((buffer) => {
-      let binary = '';
-      const bytes = new Uint8Array(buffer);
-      const chunk = 0x8000;
-      for (let i = 0; i < bytes.length; i += chunk) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-      }
-      return btoa(binary);
-    });
-  } catch (e) {
-    return Promise.reject(e instanceof Error ? e : new Error(String(e)));
-  }
-  return base64.then((encoded) => new Promise<string>((resolve, reject) => {
+  return blobToBase64(blob).then((encoded) => new Promise<string>((resolve, reject) => {
     request<string>(
       'save',
       (id) => window.WishesNative!.saveExport(encoded, fileName, mimeType, id),
