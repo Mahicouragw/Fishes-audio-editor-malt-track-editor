@@ -186,3 +186,58 @@ describe('BackgroundPlaybackMonitor (auto background playback + 38% ducking + no
     await monitor.dispose();
   });
 });
+
+describe('preview/export audio-focus guard (ducking callbacks disabled)', () => {
+  const makeRunning = async () => {
+    const project = makeMultitrackProject();
+    const mockCtx = makeMockAudioContext();
+    const fakeEngine = new PlaybackEngine(() => mockCtx);
+    const monitor = new BackgroundPlaybackMonitor({
+      contextFactory: () => mockCtx,
+      engineFactory: () => fakeEngine,
+      prepareClip: async (_track, clip) => audioData([new Float32Array(Math.round(clip.duration * 44100)).fill(0.2)], 44100),
+    });
+    await monitor.start(project, { startAt: 0.5 });
+    return { monitor, fakeEngine };
+  };
+
+  it('defers a ducking resume while suspended and runs it on release', async () => {
+    const { monitor, fakeEngine } = await makeRunning();
+    const resumeSpy = vi.spyOn(fakeEngine, 'resume');
+    monitor.pause();
+    expect(fakeEngine.isPaused()).toBe(true);
+
+    const release = BackgroundPlaybackMonitor.suspendAutoDucking();
+    expect(BackgroundPlaybackMonitor.isAutoDuckingSuspended()).toBe(true);
+    await monitor.resume();
+    expect(resumeSpy).not.toHaveBeenCalled(); // nothing plays under a preview/export
+
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(resumeSpy).toHaveBeenCalled(); // deferred resume ran exactly then
+    expect(BackgroundPlaybackMonitor.isAutoDuckingSuspended()).toBe(false);
+    monitor.stop();
+  });
+
+  it('a newer pause during suspension cancels the deferred resume', async () => {
+    const { monitor, fakeEngine } = await makeRunning();
+    const resumeSpy = vi.spyOn(fakeEngine, 'resume');
+    monitor.pause();
+    const release = BackgroundPlaybackMonitor.suspendAutoDucking();
+    await monitor.resume(); // deferred
+    monitor.pause(); // superseded
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(resumeSpy).not.toHaveBeenCalled();
+    monitor.stop();
+  });
+
+  it('nested suspends keep the guard until the last release', async () => {
+    const r1 = BackgroundPlaybackMonitor.suspendAutoDucking();
+    const r2 = BackgroundPlaybackMonitor.suspendAutoDucking();
+    r1();
+    expect(BackgroundPlaybackMonitor.isAutoDuckingSuspended()).toBe(true);
+    r2();
+    expect(BackgroundPlaybackMonitor.isAutoDuckingSuspended()).toBe(false);
+  });
+});

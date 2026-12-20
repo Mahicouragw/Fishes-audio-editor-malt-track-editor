@@ -4,7 +4,7 @@ import {
   defaultAppSettings, defaultExportSettings, defaultVocalState, makeId,
   type AppSettings, type AutomationPreset, type CustomStyle, type AutomationRegion, type Clip, type HarmonyLayer, type Project, type RecordingTake, type Track, type VocalState, type StoredCinematicPreset,
 } from '../types';
-import { createAutomationRegion, duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
+import { autoPitchPresetPatch, createAutomationRegion, duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
 import { applyVoicePolishToEffects } from '../audio/voicePolish';
 import { VoiceKeyAnalyzer } from '../audio/vocalAutomation';
 import * as db from '../storage/db';
@@ -679,6 +679,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
           region = createAutomationRegion({ scope: 'whole-track', name: 'Auto key' });
           t.automationRegions = [...regions, region];
         }
+        const studioPreset =
+          region.autoPitch.preset === undefined ? autoPitchPresetPatch() : {};
         region.autoPitch = {
           ...region.autoPitch,
           enabled: true,
@@ -687,6 +689,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
           scale: result.scale,
           centsOffset: result.centsOffset,
           detectedConfidence: result.confidence,
+          preserveFormants: true,
+          ...studioPreset,
         };
         return p;
       });

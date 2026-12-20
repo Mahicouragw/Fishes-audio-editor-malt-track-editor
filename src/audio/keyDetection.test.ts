@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyAutoPitch, detectPitchYin, detectVoiceKey, VoiceKeyAnalyzer } from './vocalAutomation';
-import { AUTO_PITCH_PRESETS } from './automationPresets';
+import { AUTO_PITCH_PRESETS, AUTO_APPLY_PRESET_ID, autoPitchPresetPatch } from './automationPresets';
 import { audioData } from './dsp';
 import type { AudioData, AutoPitchConfig } from '../types';
 
@@ -240,5 +240,42 @@ describe("cents offset — the singer's own center", () => {
     expect(centsBetween(fSnapped, fFlat)).toBeGreaterThan(12);
     // …with the offset, their natural center survives untouched.
     expect(Math.abs(centsBetween(fNatural, fFlat))).toBeLessThan(8);
+  });
+});
+
+describe('Krumhansl-Schmuckler tonic choice + studio preset set', () => {
+  it('relative-minor ambiguity: a melody built on A harmonic minor is reported A minor, not C major', () => {
+    // C major and A minor share every white key — only the TONIC profile can
+    // tell them apart. This melody leans on A and its leading tone G#.
+    const analyzer = new VoiceKeyAnalyzer();
+    analyzer.update(melody([57, 60, 64, 69, 68, 64, 60, 57], 0.5));
+    analyzer.update(melody([57, 64, 68, 69, 64, 60, 57], 0.5));
+    const result = analyzer.result();
+    expect(result.status).toBe('detected');
+    if (result.status === 'detected') {
+      expect(result.key).toBe('A');
+      expect(result.scale).toBe('minor');
+    }
+  });
+
+  it('the four studio presets exist and the auto-applied one preserves formants', () => {
+    for (const id of ['natural-warm', 'smooth-retune', 'radio-crisp', 'hall-harmony'] as const) {
+      expect(AUTO_PITCH_PRESETS[id]).toBeTruthy();
+      expect(AUTO_PITCH_PRESETS[id].label.length).toBeGreaterThan(3);
+    }
+    expect(AUTO_APPLY_PRESET_ID).toBe('natural-warm');
+    const patch = autoPitchPresetPatch();
+    expect(patch.preset).toBe('natural-warm');
+    expect(patch.preserveFormants).toBe(true);
+    expect(patch.strength).toBeGreaterThan(0);
+    expect(patch.retuneSpeedMs).toBeGreaterThan(0);
+    // Natural Warm is gentle and human — never a hard robotic snap.
+    expect(patch.humanize).toBeGreaterThan(50);
+  });
+
+  it('studio presets keep the legacy five working (old projects unchanged)', () => {
+    for (const id of ['natural', 'soft', 'moderate', 'strong', 'chocolate'] as const) {
+      expect(AUTO_PITCH_PRESETS[id].strength).toBeGreaterThan(0);
+    }
   });
 });

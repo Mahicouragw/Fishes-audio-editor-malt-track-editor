@@ -37,7 +37,7 @@ class YinTracker {
   constructor(sampleRate) {
     this.rate = Math.floor(sampleRate / 2);
     this.win = 1024;
-    this.hop = 256;
+    this.hop = 512; // decimated samples (~21 ms cadence) — half the CPU, plenty fast
     this.buf = new Float32Array(this.win);
     this.head = 0;
     this.lp = 0;
@@ -137,7 +137,9 @@ class PitchShifter {
     this.writeTotal = 0;
     this.outTotal = 0;
     // Fixed pipeline delay: the emitted stream lags the input by this much.
-    this.warmup = 1280;
+    // 768 samples = 16 ms at 48 kHz — with one 128-frame block the total is
+    // under 20 ms, inside the player's 10-20 ms budget.
+    this.warmup = 768;
     this.olaSize = 4096;
     this.ola = new Float32Array(this.olaSize);
     this.wsum = new Float32Array(this.olaSize);
@@ -147,9 +149,16 @@ class PitchShifter {
     this.uniPhase = -1024;
     this.voicedMix = 0;
     this.grain = new Float32Array(2048);
+    this.prevRatio = 1;
     this.out = new Float32Array(0);
     this.pSmooth = this.rate / 120;
-    this.maxP = 1024;
+    // Grain length is 2*P and reads need P past the mark, so the readable
+    // window must satisfy L <= 2*warmup - 1: maxP 760 keeps even a low bass
+    // voice (63 Hz) flowing without a single gap at this latency.
+    this.maxP = 760;
+    this.gridAnchored = false;
+    this.humanize = 0;
+    this.drift = 0;
   }
 
   addGrain(outPosF, readMark, L) {
@@ -189,6 +198,30 @@ class PitchShifter {
     const P = Math.max(40, Math.min(this.maxP, Math.round(this.pSmooth)));
     const L = Math.min(2048, 2 * P);
     const Hp = P / Math.max(0.5, Math.min(2, ratio));
+    if (!this.gridAnchored && this.writeTotal > this.warmup + P) {
+      // Anchor the period grid ONCE to the nearest rising zero crossing of
+      // the voice, so every grain center sits on a waveform zero (phase
+      // reference = the signal itself) — zero-crossing-aligned joins that
+      // stay coherent because the whole grid moves together.
+      this.gridAnchored = true;
+      const around = this.writeTotal - this.warmup;
+      let best = 0;
+      let bestDist = 1e9;
+      const from = Math.max(1, around - (P >> 1));
+      const to = Math.min(this.writeTotal - 2, around + (P >> 1));
+      for (let i = from; i < to; i++) {
+        const a = this.ring[((i % size) + size) % size];
+        const b = this.ring[(((i + 1) % size) + size) % size];
+        if (a <= 0 && b > 0) {
+          const d = Math.abs(i - around);
+          if (d < bestDist) {
+            bestDist = d;
+            best = i;
+          }
+        }
+      }
+      if (best > 0) this.mark = best;
+    }
     while (this.outGrainF < this.outTotal + n) {
       // Rate-1 mapping: output position t carries input (t - warmup), snapped
       // onto the SELF-CONSISTENT period grid of the previous mark (never an
@@ -209,14 +242,20 @@ class PitchShifter {
     const wsum = this.wsum;
     const osize = this.olaSize;
     const G = this.G;
+    const ratioA = this.prevRatio;
+    const ratioB = ratio;
+    this.prevRatio = ratio;
     for (let i = 0; i < n; i++) {
       const outAbs = this.outTotal + i;
       const slot = outAbs % osize;
       const w = wsum[slot];
-      const psola = w > 0.001 ? ola[slot] / w : 0;
+      const v = ola[slot];
+      // Smooth retune curve: the ratio glides linearly across the block, so a
+      // slider move or a key change can never step the phase.
+      const sampleRatio = ratioA + ((ratioB - ratioA) * (i + 1)) / n;
       ola[slot] = 0;
       wsum[slot] = 0;
-      this.uniPhase += ratio - 1;
+      this.uniPhase += sampleRatio - 1;
       if (this.uniPhase > 0) this.uniPhase -= G;
       else if (this.uniPhase <= -G) this.uniPhase += G;
       const base = outAbs - this.warmup;
@@ -235,6 +274,9 @@ class PitchShifter {
       const x2 = ring[i2] * (1 - f2) + ring[j2] * f2;
       const wgt = (this.uniPhase + G) / G;
       const dop = x1 * (1 - wgt) + x2 * wgt;
+      // If no grain landed (a starve gap at any ratio), fall through to the
+      // wrapped-tap signal instead of silence — the voice never stutters.
+      const psola = w > 0.001 ? v / w : dop;
       out[i] = psola * this.voicedMix + dop * (1 - this.voicedMix);
     }
     this.outTotal += n;
@@ -255,6 +297,11 @@ class RealtimePitchEngine {
     this.intensitySmooth = 0;
     this.ratioSmooth = 1;
     this.glideMs = 80;
+    // Humanize 0..1: how much of the singer's SLOW natural center is kept.
+    // 1 = a naturally 30-cent-flat singer stays flat (only note-to-note error
+    // is fixed); 0 = every note snaps fully to the grid.
+    this.humanize = 0;
+    this.drift = 0;
     this.chunk = new Float32Array(4096);
     this.chunkLen = 0;
     this.outBuf = new Float32Array(0);
@@ -290,7 +337,14 @@ class RealtimePitchEngine {
       targetRatio = Math.pow(2, (best + this.centsOffset / 100) / 12);
     }
     const inten = this.intensity;
-    const effRatio = 1 + (targetRatio - 1) * inten;
+    // Humanize curve: split the correction into a slow "center" term and a
+    // fast "note" term; the slow term is preserved proportionally to the
+    // humanize amount, so the voice stays yours and the tuning stays honest.
+    const delta = targetRatio > 0 ? Math.log2(targetRatio) : 0;
+    const driftCoef = Math.min(0.5, Math.max(0.0005, n / (1.2 * this.rate)));
+    this.drift += (delta - this.drift) * driftCoef;
+    const appliedDelta = delta - Math.max(0, Math.min(1, this.humanize)) * this.drift;
+    const effRatio = Math.pow(2, appliedDelta * inten);
     const glideCoef = Math.min(0.9, Math.max(0.002, n / ((this.glideMs / 1000) * this.rate)));
     this.ratioSmooth += (effRatio - this.ratioSmooth) * glideCoef;
     this.intensitySmooth += (inten - this.intensitySmooth) * glideCoef;
@@ -328,10 +382,12 @@ class RealtimePitchProcessor extends AudioWorkletProcessor {
         if (Array.isArray(v.pitchClasses)) eng.pitchClasses = v.pitchClasses;
         if (typeof v.centsOffset === 'number') eng.centsOffset = v.centsOffset;
         if (typeof v.glideMs === 'number') eng.glideMs = Math.max(5, Math.min(400, v.glideMs));
+        if (typeof v.humanize === 'number') eng.humanize = Math.max(0, Math.min(1, v.humanize));
         if (typeof v.manualMode === 'boolean') eng.manualMode = v.manualMode;
         if (typeof v.manualRatio === 'number') eng.manualRatio = Math.max(0.5, Math.min(2, v.manualRatio));
       } else if (d.type === 'reset') {
         const keep = {
+          humanize: eng.humanize,
           intensity: eng.intensity,
           pitchClasses: eng.pitchClasses,
           centsOffset: eng.centsOffset,
@@ -342,6 +398,7 @@ class RealtimePitchProcessor extends AudioWorkletProcessor {
         this.engine = new RealtimePitchEngine(sampleRate);
         const e2 = this.engine;
         e2.intensity = keep.intensity;
+        e2.humanize = keep.humanize;
         e2.pitchClasses = keep.pitchClasses;
         e2.centsOffset = keep.centsOffset;
         e2.glideMs = keep.glideMs;

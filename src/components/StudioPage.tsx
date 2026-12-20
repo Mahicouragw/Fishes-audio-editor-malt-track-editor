@@ -23,6 +23,7 @@ import { sliceAudio } from '../audio/dsp';
 import { runDspJob } from '../audio/dspRunner';
 import { useDsp } from '../audio/useDsp';
 import type { SeparationResult } from '../audio/separation';
+import { BackgroundPlaybackMonitor } from '../audio/backgroundMonitor';
 import type { AudioData, Clip, RangeEffect, Track } from '../types';
 import { clamp, formatTime, makeId, projectDuration } from '../types';
 
@@ -142,6 +143,8 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
   }, [projectId, getEngine]);
 
   useEffect(() => () => {
+    duckReleaseRef.current?.();
+    duckReleaseRef.current = null;
     // The shared app context is not ours to close: the instrument keyboard and
     // the backing monitor may still be sounding through it.
     void getEngine().dispose().catch(() => undefined);
@@ -268,6 +271,17 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     }
   }, [getEngine, playing, project.tracks]);
 
+  // Preview/export audio-focus guard: ducking callbacks stay off for the
+  // whole time sound is playing (and are released on stop/ended/unmount).
+  const duckReleaseRef = useRef<null | (() => void)>(null);
+  const holdAudioFocus = () => {
+    if (!duckReleaseRef.current) duckReleaseRef.current = BackgroundPlaybackMonitor.suspendAutoDucking();
+  };
+  const releaseAudioFocus = () => {
+    duckReleaseRef.current?.();
+    duckReleaseRef.current = null;
+  };
+
   const startPlayback = useCallback(async (from: number, stopAt?: number) => {
     setError('');
     if (prep.busy) return;
@@ -280,12 +294,14 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
         return;
       }
       const engine = getEngine();
+      holdAudioFocus();
       await engine.play(clips, from, d, {
         onPosition: (p) => {
           positionRef.current = p;
           setPosition(p);
         },
         onEnded: () => {
+          releaseAudioFocus();
           setPlaying(false);
           setPaused(false);
           positionRef.current = d;
@@ -296,6 +312,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       setPlaying(true);
       setPaused(false);
     } catch (e) {
+      releaseAudioFocus();
       setError((e as Error).message);
       setPlaying(false);
       setPaused(false);
@@ -324,6 +341,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
   }, [getEngine, store]);
 
   const handleStop = useCallback(() => {
+    releaseAudioFocus();
     getEngine().stop();
     positionRef.current = 0;
     setPosition(0);
@@ -377,19 +395,21 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     try {
       const buffer = await audioDataToAudioBuffer(getAudioContext(), data);
       const engine = getEngine();
+      holdAudioFocus();
       await engine.play(
         [{ id: makeId('preview'), buffer, start: 0, sourceStart: 0, duration: buffer.duration, gain: 1 }],
         0,
         buffer.duration,
         {
           onPosition: (p) => { positionRef.current = p; setPosition(p); },
-          onEnded: () => { setPlaying(false); setPaused(false); },
+          onEnded: () => { releaseAudioFocus(); setPlaying(false); setPaused(false); },
         },
       );
       setPlaying(true);
       setPaused(false);
       store.announce(`Preview: ${label}`);
     } catch (e) {
+      releaseAudioFocus();
       setError((e as Error).message);
     }
   }, [getAudioContext, getEngine, store]);

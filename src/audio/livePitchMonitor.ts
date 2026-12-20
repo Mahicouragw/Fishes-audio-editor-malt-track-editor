@@ -53,7 +53,7 @@ export function scalePitchClasses(key: MusicalKey, scale: MusicalScale): number[
 }
 
 /** Fixed pipeline delay of the worklet in samples (warmup + one block). */
-export const LIVE_PITCH_LATENCY_SAMPLES = 1280 + 128;
+export const LIVE_PITCH_LATENCY_SAMPLES = 768 + 128; // ~19 ms at 48 kHz — inside the 10-20 ms budget
 
 export class LivePitchMonitor {
   private node: AudioWorkletNode | null = null;
@@ -120,6 +120,11 @@ export class LivePitchMonitor {
   /** How fast the correction glides to the target (ms) — the preset's feel. */
   setGlideMs(ms: number): void {
     this.post('configure', { glideMs: Math.max(5, Math.min(400, ms)) });
+  }
+
+  /** Humanize 0-100: how much of the singer's natural slow center is kept. */
+  setHumanize(percent: number): void {
+    this.post('configure', { humanize: Math.max(0, Math.min(1, percent / 100)) });
   }
 
   /** Manual override: snap to the player's chosen key, never the detected one. */

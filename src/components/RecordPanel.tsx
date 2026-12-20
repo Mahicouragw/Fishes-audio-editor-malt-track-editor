@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AUTO_PITCH_PRESETS } from '../audio/automationPresets';
+import { AUTO_PITCH_PRESETS, autoPitchPresetPatch } from '../audio/automationPresets';
 import { PcmRecorder } from '../audio/recorder';
 import { LivePitchMonitor, LIVE_PITCH_LATENCY_SAMPLES } from '../audio/livePitchMonitor';
 import {
@@ -146,6 +146,9 @@ export function RecordPanel({
       onKeyDetected: (d) => {
         const trackId = targetTrackRef.current;
         if (!trackId) return;
+        const existing = store.project.tracks
+          .find((t) => t.id === trackId)
+          ?.automationRegions?.find((r) => r.scope === 'whole-track')?.autoPitch;
         store.setTrackAutoPitch(trackId, {
           enabled: true,
           keyMode: 'auto',
@@ -153,6 +156,8 @@ export function RecordPanel({
           scale: d.scale,
           centsOffset: d.centsOffset,
           detectedConfidence: d.confidence,
+          preserveFormants: true,
+          ...(existing?.preset === undefined ? autoPitchPresetPatch() : {}),
         });
         store.setAutoKeyStatusEntry(trackId, {
           state: 'detected',
@@ -168,6 +173,7 @@ export function RecordPanel({
     await mon.attachRecorder(recorder);
     mon.setIntensity(currentAutoPitch?.strength ?? 45);
     mon.setGlideMs(currentAutoPitch?.retuneSpeedMs ?? 80);
+    mon.setHumanize(currentAutoPitch?.humanize ?? 70);
     if (currentAutoPitch?.keyMode === 'manual') {
       mon.setManualKey(currentAutoPitch.key, currentAutoPitch.scale, currentAutoPitch.centsOffset ?? 0);
     } else {
@@ -183,17 +189,19 @@ export function RecordPanel({
   const liveKey = currentAutoPitch?.key;
   const liveScale = currentAutoPitch?.scale;
   const liveCents = currentAutoPitch?.centsOffset;
+  const liveHumanize = currentAutoPitch?.humanize;
   useEffect(() => {
     const mon = liveRef.current;
     if (!mon) return;
     mon.setIntensity(liveStrength ?? 45);
     mon.setGlideMs(liveGlide ?? 80);
+    mon.setHumanize(liveHumanize ?? 70);
     if (liveKeyMode === 'manual' && liveKey && liveScale) {
       mon.setManualKey(liveKey, liveScale, liveCents ?? 0);
     } else {
       mon.useAutoKey();
     }
-  }, [liveStrength, liveGlide, liveKeyMode, liveKey, liveScale, liveCents]);
+  }, [liveStrength, liveGlide, liveKeyMode, liveKey, liveScale, liveCents, liveHumanize]);
 
   const start = async () => {
     if (busyRef.current) return;
@@ -546,7 +554,7 @@ export function RecordPanel({
         />
         <span>
           Live auto-pitch — hear your voice tuned in your headphones while you sing (fixed latency ≈
-          {Math.round((LIVE_PITCH_LATENCY_SAMPLES / 44100) * 1000)}–{Math.round((LIVE_PITCH_LATENCY_SAMPLES / 48000) * 1000)} ms)
+          {Math.round((LIVE_PITCH_LATENCY_SAMPLES / 48000) * 1000)}–{Math.round((LIVE_PITCH_LATENCY_SAMPLES / 44100) * 1000)} ms)
         </span>
       </label>
 

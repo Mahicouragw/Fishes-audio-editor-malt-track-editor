@@ -87,6 +87,35 @@ export function collectAudibleBackgroundClips(
 }
 
 export class BackgroundPlaybackMonitor {
+  // ---- Preview/export audio-focus guard ----
+  // While a preview or an export render holds a suspension, ducking callbacks
+  // never fire and a resume request is DEFERRED — so no ducking, volume or
+  // resumed background sound can disturb what the user is listening to or
+  // the deterministic export render.
+  private static suspendCount = 0;
+  private static pendingResume: BackgroundPlaybackMonitor | null = null;
+
+  /** Suspend auto-ducking callbacks; call the returned function to release. */
+  static suspendAutoDucking(): () => void {
+    BackgroundPlaybackMonitor.suspendCount += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      BackgroundPlaybackMonitor.suspendCount = Math.max(0, BackgroundPlaybackMonitor.suspendCount - 1);
+      if (BackgroundPlaybackMonitor.suspendCount === 0 && BackgroundPlaybackMonitor.pendingResume) {
+        const m = BackgroundPlaybackMonitor.pendingResume;
+        BackgroundPlaybackMonitor.pendingResume = null;
+        void m.resume();
+      }
+    };
+  }
+
+  /** True while preview/export owns the audio (ducking callbacks disabled). */
+  static isAutoDuckingSuspended(): boolean {
+    return BackgroundPlaybackMonitor.suspendCount > 0;
+  }
+
   private engine: PlaybackEngine | null = null;
   private decodeCtx: AudioContext | null = null;
   /** Clip audio decoded ahead of the recording window (one file load, no gap). */
@@ -313,6 +342,8 @@ export class BackgroundPlaybackMonitor {
 
   /** Pauses background monitor playback cleanly at the current synchronized position. */
   pause(): void {
+    // A newer pause supersedes any deferred resume for this monitor.
+    if (BackgroundPlaybackMonitor.pendingResume === this) BackgroundPlaybackMonitor.pendingResume = null;
     if (this.engine && this.active) {
       this.engine.pause();
       this.active = false;
@@ -321,6 +352,11 @@ export class BackgroundPlaybackMonitor {
 
   /** Resumes paused background monitor playback at the exact synchronized position. */
   async resume(): Promise<void> {
+    if (BackgroundPlaybackMonitor.suspendCount > 0) {
+      // Preview/export owns the audio right now — never start sound under it.
+      BackgroundPlaybackMonitor.pendingResume = this;
+      return;
+    }
     if (this.engine && this.engine.isPaused()) {
       this.engine.setVolume(this.monitorLevel);
       await this.engine.resume();
@@ -330,6 +366,7 @@ export class BackgroundPlaybackMonitor {
 
   /** Stops background monitor playback cleanly. Project track volumes remain untouched at their originals. */
   stop(): void {
+    if (BackgroundPlaybackMonitor.pendingResume === this) BackgroundPlaybackMonitor.pendingResume = null;
     if (this.engine) {
       this.engine.stop();
     }
