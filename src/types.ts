@@ -461,6 +461,10 @@ export interface Project {
   recordings: RecordingTake[];
   media: MediaRef[];
   exportSettings: ExportSettings;
+  /** Project tempo in BPM — Arrange mode's grid and the metronome follow it. */
+  tempo?: number;
+  /** The scale chosen in Arrange mode (or detected from the imported song). */
+  arrangeKey?: { key: MusicalKey; scale: 'major' | 'minor' };
 }
 
 export interface AppSettings {

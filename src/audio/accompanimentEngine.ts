@@ -339,6 +339,26 @@ export class AccompanimentEngine {
     }
   }
 
+  /** Current part volumes, for callers that need to isolate a part and restore. */
+  getVolumes(): PartVolumes {
+    return { ...this.volumes };
+  }
+
+  /** Current tempo in BPM. */
+  getTempo(): number {
+    return this.tempo;
+  }
+
+  /** Current style id. */
+  getStyle(): string {
+    return this.style;
+  }
+
+  /** Current section. */
+  getSection(): Section {
+    return this.section;
+  }
+
   setVolumes(vols: Partial<PartVolumes>) {
     Object.assign(this.volumes, vols);
   }

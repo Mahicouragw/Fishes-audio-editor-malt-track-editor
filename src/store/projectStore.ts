@@ -27,6 +27,7 @@ export function createEmptyProject(title = 'Untitled Project'): Project {
     selectedTrackId: null,
     selectedClipId: null,
     zoom: 1,
+    tempo: 100,
     recordings: [],
     media: [],
     exportSettings: defaultExportSettings(),

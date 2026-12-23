@@ -10,6 +10,7 @@ import { RecordPanel } from './RecordPanel';
 import { SilencePanel } from './SilencePanel';
 import { MergePanel } from './MergePanel';
 import { ExportDialog } from './ExportDialog';
+import { ArrangeMode } from './ArrangeMode';
 import { AccessibleProgress } from './AccessibleProgress';
 import { PlaybackEngine, type ScheduledClip } from '../audio/engine';
 import { loadAudioData, storeAudioData, cacheAudioData } from '../storage/assets';
@@ -27,7 +28,7 @@ import { BackgroundPlaybackMonitor } from '../audio/backgroundMonitor';
 import type { AudioData, Clip, RangeEffect, Track } from '../types';
 import { clamp, formatTime, makeId, projectDuration } from '../types';
 
-export type StudioTab = 'effects' | 'automation' | 'record' | 'silence' | 'merge';
+export type StudioTab = 'effects' | 'automation' | 'record' | 'silence' | 'merge' | 'arrange';
 
 interface Prepared {
   /**
@@ -928,8 +929,8 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
 
         <aside className="studio-side" aria-label="Editing panels">
           <div className="tabs" role="tablist" aria-label="Studio panels">
-            {(['effects', 'automation', 'record', 'silence', 'merge'] as const).map((tab) => (
-              <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={`tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>{tab === 'automation' ? 'Vocal Automation' : tab}</button>
+            {(['effects', 'automation', 'record', 'silence', 'merge', 'arrange'] as const).map((tab) => (
+              <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={`tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>{tab === 'automation' ? 'Vocal Automation' : tab === 'arrange' ? 'Arrange' : tab}</button>
             ))}
           </div>
 
@@ -1015,6 +1016,16 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
           )}
           {activeTab === 'silence' && <SilencePanel store={store} />}
           {activeTab === 'merge' && <MergePanel store={store} />}
+          {activeTab === 'arrange' && (
+            <ArrangeMode
+              store={store}
+              position={position}
+              playing={playing}
+              onPlay={handlePlay}
+              onPause={handlePause}
+              onSkip={(delta) => { void handleSkip(delta); }}
+            />
+          )}
         </aside>
       </div>
 
