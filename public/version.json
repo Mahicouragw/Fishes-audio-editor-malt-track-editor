@@ -1,9 +1,9 @@
 {
-  "version_name": "1.10.0",
-  "version_code": 274,
+  "version_name": "1.11.0",
+  "version_code": 277,
   "title": "Update to the latest version",
-  "changelog": "- Paste cards and loops 1, 2, 4 or 8 times in a row - every bar, every 2 bars or every 4 bars - so melodies and chords play on through the whole song.\n- Import loop files in Arrange mode: play them, copy them, skip to the right time and paste them there - then hear the whole song from the start.\n- Wishes Audio Editor now appears in your phone share list: share any audio file to the app and it opens in Arrange mode, ready to edit, arrange or sing over.\n- Version code 274 (v1.10.0).",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.10.0/wishes-audio-editor-1.10.0.apk",
+  "changelog": "- Drums and Tabla now show the real drum sound names - DJ / Club Kit, Dhol, Dholak, Tabla, Kick, Snare, bols - each one you can play, copy and paste into the song.\n- One clean track per instrument, one volume for each: lower the piano and every pasted piano part follows; strings now end smoothly like real strings, never cut off dead.\n- New: add strings, bass or guitar wherever the piano plays - the same chords at the same times - and Repeat my parts loops your whole arrangement from any time you choose.\n- Version code 277 (v1.11.0).",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.11.0/wishes-audio-editor-1.11.0.apk",
   "force_update": false,
-  "sha256": "ed95e0500995422bbd2df12c9444b8d4bd1ede4c14f221626b2ad0a6d0d11842"
+  "sha256": "f227f6c1941afc6e8111c785cacecb92cc52f27d0b64704c00db2cefcdca3f82"
 }
