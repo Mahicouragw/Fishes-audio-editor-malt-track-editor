@@ -5,7 +5,14 @@ import type { Project } from '../types';
 import type { ProjectStore } from '../store/projectStore';
 import { audioData } from '../audio/dsp';
 
-const importAudioData = vi.fn(async () => 'asset-1');
+const importAudioData = vi.fn(async (_data: unknown, name: string, trackId: string, start: number) => {
+  // Really land a clip on the track, so repeat-my-parts sees it like the real store.
+  const tracks = (makeStoreRef.current?.project.tracks ?? []) as Array<{ id: string; clips: unknown[] }>;
+  const track = tracks.find((t) => t.id === trackId);
+  track?.clips.push({ id: `clip-${name}-${start}`, assetId: 'asset-1', name, start, sourceStart: 0, duration: 1, gain: 1, effects: [] });
+  return 'asset-1';
+});
+const makeStoreRef: { current: ProjectStore | null } = { current: null };
 
 vi.mock('../audio/decode', () => ({
   decodeAudioFile: vi.fn(async () => audioData([new Float32Array(4410)], 44100)),
@@ -77,6 +84,7 @@ function makeStore(): ProjectStore {
     updateAutomationRegion: vi.fn(),
     updateClip: vi.fn(),
   } as unknown as ProjectStore;
+  makeStoreRef.current = store;
   return store;
 }
 
@@ -192,6 +200,105 @@ describe('Arrange mode — the user builds the song from cards', () => {
     expect(trackId).toBe('tr-1'); // the freshly created "Arrange Loops" track
     expect(at).toBe(7);
     expect(store.addTrack).toHaveBeenCalledWith('Arrange Loops', expect.anything());
+  });
+
+  it('selecting Drums shows the real kit names and the drum sound names, each playable and copyable', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'drums' } });
+    const kit = screen.getByLabelText('Drum kit') as HTMLSelectElement;
+    const kitNames = Array.from(kit.options).map((o) => o.textContent);
+    expect(kitNames).toContain('DJ / Club Kit');
+    expect(kitNames).toContain('Dhol'); // the "double" drum, by its own name
+    expect(kitNames).toContain('Tabla');
+    // Drum sounds appear by name, with screen-reader labels.
+    expect(screen.getByLabelText('Preview Kick drum')).toBeTruthy();
+    expect(screen.getByLabelText('Copy Snare drum')).toBeTruthy();
+    // No chord cards in drum mode.
+    expect(screen.queryByLabelText('Cards for C minor')).toBeNull();
+  });
+
+  it('selecting Tabla shows the hand-drum strokes (Ge, Na, Tin…)', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'tabla' } });
+    expect(screen.getByLabelText('Preview Bayan bass stroke (Ge)')).toBeTruthy();
+    expect(screen.getByLabelText('Preview Dayan ringing stroke (Tin)')).toBeTruthy();
+  });
+
+  it('pasting the same instrument twice keeps ONE clean track, and its volume slider drives all of it', async () => {
+    const store = makeStore();
+    renderPanel(store, 0);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Scale type'), { target: { value: 'major' } });
+    fireEvent.click(screen.getByLabelText('Copy C major chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste C major at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByLabelText('Copy G major chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste G major at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(2));
+    // ONE piano track — never "Arrange Piano 2".
+    const pianoTracks = store.project.tracks.filter((t) => t.name.startsWith('Arrange Piano'));
+    expect(pianoTracks).toHaveLength(1);
+    expect(store.addTrack).toHaveBeenCalledTimes(1);
+    // The instrument volume slider exists and controls that one track.
+    const volume = screen.getByLabelText('Piano volume') as HTMLInputElement;
+    expect(volume.disabled).toBe(false);
+    fireEvent.change(volume, { target: { value: '0.5' } });
+    expect(store.setTrackVolume).toHaveBeenCalledWith(pianoTracks[0].id, 0.5);
+  });
+
+  it('repeating my parts duplicates the whole arrangement from the playhead', async () => {
+    const store = makeStore();
+    renderPanel(store, 0);
+    turnOnArrange();
+    // Piano C major at 0 s…
+    fireEvent.change(screen.getByLabelText('Scale type'), { target: { value: 'major' } });
+    fireEvent.click(screen.getByLabelText('Copy C major chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste C major at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    // …and G major at 2 s (one bar later).
+    cleanup();
+    renderPanel(store, 2);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Scale type'), { target: { value: 'major' } });
+    fireEvent.change(screen.getByLabelText('Root note'), { target: { value: 'G' } });
+    fireEvent.click(screen.getByLabelText('Copy G major chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste G major at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(2));
+    // Playhead to 4 s, repeat once.
+    cleanup();
+    renderPanel(store, 4);
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: /Repeat my parts from 4 seconds/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(4));
+    const calls = importAudioData.mock.calls.map((c) => ({
+      name: (c as unknown[])[1] as string,
+      start: (c as unknown[])[3] as number,
+    }));
+    // Originals at 0 and 2; repeats land at 4 and 6 — the same route, again.
+    expect(calls[2].name).toBe('C major');
+    expect(calls[2].start).toBeCloseTo(4, 5);
+    expect(calls[3].name).toBe('G major');
+    expect(calls[3].start).toBeCloseTo(6, 5);
+  });
+
+  it('matching the piano adds the SAME chords on strings at the same times', async () => {
+    const store = makeStore();
+    renderPanel(store, 0);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Scale type'), { target: { value: 'major' } });
+    fireEvent.click(screen.getByLabelText('Copy C major chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste C major at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByLabelText('Add parts to match the piano'));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(2));
+    const [, label, trackId, at] = importAudioData.mock.calls[1] as unknown as [unknown, string, string, number];
+    expect(label).toBe('C major');
+    expect(at).toBe(0);
+    const stringsTrack = store.project.tracks.find((t) => t.name === 'Arrange Strings');
+    expect(stringsTrack?.id).toBe(trackId);
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Added strings to match the piano'));
   });
 
   it('shows only user-facing controls — no internal jargon on screen', () => {
