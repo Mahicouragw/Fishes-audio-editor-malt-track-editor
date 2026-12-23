@@ -465,6 +465,31 @@ export interface Project {
   tempo?: number;
   /** The scale chosen in Arrange mode (or detected from the imported song). */
   arrangeKey?: { key: MusicalKey; scale: 'major' | 'minor' };
+  /**
+   * Every part pasted in Arrange mode, with what it was — the chord, the
+   * instrument, the time. This is what lets "add strings wherever the piano
+   * is" rebuild the SAME chords on another instrument.
+   */
+  arrangeParts?: ArrangePart[];
+}
+
+/** One part placed in Arrange mode (a card, a drum hit, or a loop). */
+export interface ArrangePart {
+  id: string;
+  /** Arrange instrument id: 'piano' | 'strings' | 'bass' | 'guitar' | 'drums' | 'tabla' | … */
+  instrumentId: string;
+  kind: 'chord' | 'note' | 'drum' | 'loop';
+  label: string;
+  /** Chord root pitch class 0..11 — present for chord and note parts. */
+  rootPc?: number;
+  /** Chord quality ('major', 'minor', …) — present for chord parts. */
+  chordType?: string;
+  /** For drum hits: the kit and pad that was pasted. */
+  kitId?: string;
+  padMidi?: number;
+  /** Timeline position in seconds. */
+  at: number;
+  duration: number;
 }
 
 export interface AppSettings {

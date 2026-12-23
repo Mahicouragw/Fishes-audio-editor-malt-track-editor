@@ -16,9 +16,10 @@
  */
 import type { AudioData, MusicalKey } from '../types';
 import type { ChordType, DetectedChord, PartVolumes, Section } from './arranger';
+import type { DrumPad } from './drumPads';
 import { chordTones, NOTE_NAMES } from './arranger';
 import { chordTypeForKeyScale, getScaleDef, keyToPitchClass } from './scales';
-import { audioData } from './dsp';
+import { audioData, applyFades } from './dsp';
 import { instrumentEngine } from './instrumentEngine';
 import { accompanimentEngine } from './accompanimentEngine';
 
@@ -170,13 +171,58 @@ export function barSeconds(tempo: number): number {
 }
 
 /**
+ * Natural release tail per instrument, in seconds.
+ *
+ * A real string section does not stop dead at a bar line — it rings and fades
+ * the way the bow leaves the string. Sustained instruments therefore render
+ * with a tail after the bar and fade out across it, so a pasted card ENDS the
+ * way the real instrument ends, instead of being chopped off mid-note.
+ */
+export function cardTailSeconds(part: ArrangeInstrumentOption['part']): number {
+  switch (part) {
+    case 'strings': return 0.8;
+    case 'solo': return 0.6;
+    case 'piano': return 0.5;
+    case 'bass': return 0.35;
+    case 'guitar': return 0.35;
+    case 'tabla': return 0.05;
+    case 'drums': return 0.05;
+    default: return 0.3;
+  }
+}
+
+/** Fade-in/out at the clip edges: no clicks, a smooth natural ending. */
+export function applyEdgeFades(data: AudioData, tailSeconds: number): AudioData {
+  const fadeIn = Math.min(0.005, tailSeconds);
+  const fadeOut = Math.max(0.05, tailSeconds + 0.05);
+  return applyFades(data, fadeIn, fadeOut);
+}
+
+/** Trims trailing silence so a pasted drum hit is only as long as it rings. */
+export function trimTrailingSilence(data: AudioData, threshold = 0.001, keepSeconds = 0.05): AudioData {
+  let lastLoud = 0;
+  for (const ch of data.channels) {
+    for (let i = 0; i < ch.length; i++) {
+      if (Math.abs(ch[i]) > threshold) lastLoud = Math.max(lastLoud, i);
+    }
+  }
+  const keep = Math.min(data.length, lastLoud + Math.round(keepSeconds * data.sampleRate));
+  if (keep >= data.length) return data;
+  return audioData(data.channels.map((ch) => ch.slice(0, keep)), data.sampleRate);
+}
+
+/**
  * Renders a card to stereo audio at the project tempo. One bar, so cards line
  * up with the metronome grid wherever they are pasted.
  */
 export async function renderArrangeCard(card: ArrangeCard, options: RenderCardOptions): Promise<AudioData> {
   const sampleRate = options.sampleRate ?? 44100;
   const tempo = Math.max(40, Math.min(220, options.tempo));
-  const dur = barSeconds(tempo);
+  const bar = barSeconds(tempo);
+  // The bar plus the instrument's own release tail: strings ring out and fade
+  // like real strings instead of stopping dead at the bar line.
+  const tail = cardTailSeconds(options.instrument.part);
+  const dur = bar + tail;
   const section: Section = options.section ?? 'mainA';
   const style = options.styleId ?? 'piano-ballad';
 
@@ -195,7 +241,8 @@ export async function renderArrangeCard(card: ArrangeCard, options: RenderCardOp
             startTime: 0,
             duration: dur,
           }));
-    return instrumentEngine.renderToAudioData(notes, instrumentId, dur, sampleRate);
+    const rendered = await instrumentEngine.renderToAudioData(notes, instrumentId, dur, sampleRate);
+    return applyEdgeFades(rendered, tail);
   }
 
   // A real part of the style's arrangement — strums, grooves, the works.
@@ -212,16 +259,68 @@ export async function renderArrangeCard(card: ArrangeCard, options: RenderCardOp
       isolated[key] = key === volumeKey ? Math.max(0.9, savedVolumes[key] ?? 0.9) : 0;
     }
     engine.setVolumes(isolated);
-    return await engine.renderToAudioData(
+    const rendered = await engine.renderToAudioData(
       dur,
       [{ time: 0, chord: card.chord, style, section }],
       sampleRate,
     );
+    return applyEdgeFades(rendered, tail);
   } finally {
     engine.setVolumes(savedVolumes);
     if (savedSong) engine.setSong(savedSong);
     engine.setTempo(savedTempo);
   }
+}
+
+/**
+ * One drum-pad hit (kick, snare, a tabla bol, a dhol stroke…) as audio the
+ * user can paste. The sample rings out naturally; trailing silence is trimmed
+ * so a hit is only as long as it actually sounds.
+ */
+export async function renderDrumPadHit(
+  kitId: string,
+  pad: DrumPad,
+  sampleRate = 44100,
+): Promise<AudioData> {
+  const rendered = await instrumentEngine.renderToAudioData(
+    [{ midi: pad.midi, velocity: 1, startTime: 0, duration: 1.5 }],
+    kitId,
+    1.5,
+    sampleRate,
+  );
+  return trimTrailingSilence(rendered);
+}
+
+/**
+ * Rebuilds the card a stored part was pasted from — this is how "add strings
+ * wherever the piano is" renders the SAME chord on another instrument.
+ */
+export function cardFromStoredPart(part: {
+  kind: 'chord' | 'note';
+  rootPc: number;
+  chordType?: string;
+}): ArrangeCard | null {
+  const type = (part.chordType ?? 'major') as ChordType;
+  if (part.kind === 'note') {
+    const chord = makeChord(part.rootPc, 'major');
+    return {
+      id: `note-${part.rootPc}`,
+      label: NOTE_NAMES[((part.rootPc % 12) + 12) % 12],
+      spoken: spokenNoteName(part.rootPc),
+      kind: 'note',
+      chord,
+      degree: 0,
+    };
+  }
+  const chord = makeChord(part.rootPc, type);
+  return {
+    id: `chord-${chord.root}-${chord.type}`,
+    label: chord.name,
+    spoken: spokenChordName(chord),
+    kind: 'chord',
+    chord,
+    degree: 1,
+  };
 }
 
 function soloInstrumentIdForPart(part: ArrangeInstrumentOption['part']): string {
