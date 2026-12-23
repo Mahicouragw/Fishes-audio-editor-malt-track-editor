@@ -1,0 +1,169 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { ArrangeMode } from './ArrangeMode';
+import type { Project } from '../types';
+import type { ProjectStore } from '../store/projectStore';
+import { audioData } from '../audio/dsp';
+
+const importAudioData = vi.fn(async () => 'asset-1');
+
+vi.mock('../audio/decode', () => ({
+  decodeAudioFile: vi.fn(async () => audioData([new Float32Array(4410)], 44100)),
+  validateMediaFile: vi.fn(() => null),
+  audioDataToAudioBuffer: vi.fn(async () => ({ duration: 1 })),
+}));
+
+vi.mock('../audio/audioContext', () => ({
+  getSharedAudioContext: vi.fn(() => ({
+    state: 'running',
+    currentTime: 0,
+    destination: {},
+    resume: vi.fn(async () => undefined),
+    createBufferSource: vi.fn(() => ({ buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null })),
+    createOscillator: vi.fn(() => ({ frequency: { value: 0 }, connect: vi.fn(() => ({ connect: vi.fn() })), start: vi.fn(), stop: vi.fn() })),
+    createGain: vi.fn(() => ({ gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() }, connect: vi.fn(() => ({ connect: vi.fn() })) })),
+  })),
+}));
+
+vi.mock('../audio/mixdown', () => ({
+  prepareClipData: vi.fn(async () => audioData([new Float32Array(4410).fill(0.1)], 44100)),
+}));
+
+vi.mock('../audio/arrangeCards', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../audio/arrangeCards')>();
+  return {
+    ...actual,
+    renderArrangeCard: vi.fn(async () => audioData([new Float32Array(4410).fill(0.2), new Float32Array(4410).fill(0.2)], 44100)),
+  };
+});
+
+function makeStore(): ProjectStore {
+  const project = {
+    id: 'p1',
+    title: 'Test',
+    createdAt: 0,
+    updatedAt: 0,
+    tracks: [],
+    harmonies: [],
+    selection: null,
+    selectedTrackId: null,
+    selectedClipId: null,
+    zoom: 1,
+    recordings: [],
+    media: [],
+    tempo: 100,
+    exportSettings: {},
+  } as unknown as Project;
+  const store = {
+    project,
+    settings: { maxFileSizeMB: 100 },
+    announce: vi.fn(),
+    updateProject: vi.fn((fn: (p: Project) => Project) => { fn(project); return project; }),
+    addTrack: vi.fn((name: string) => {
+      const id = `tr-${project.tracks.length + 1}`;
+      project.tracks.push({
+        id, name, volume: 1, pan: 0, delayMs: 0, delayFeedback: 0.35, delayMix: 0,
+        muted: false, solo: false, pitchSemis: 0, pitchFineCents: 0,
+        clips: [], vocal: {}, automationRegions: [],
+      } as never);
+      return id;
+    }),
+    importAudioData,
+    importWithNewTrack: vi.fn(async () => ({ trackId: 'tr-song', assetId: 'a-song' })),
+    deleteClip: vi.fn(),
+    setTrackVolume: vi.fn(),
+    toggleMute: vi.fn(),
+    addAutomationRegion: vi.fn(() => 'region-1'),
+    updateAutomationRegion: vi.fn(),
+    updateClip: vi.fn(),
+  } as unknown as ProjectStore;
+  return store;
+}
+
+function renderPanel(store: ProjectStore, position = 0) {
+  return render(
+    <ArrangeMode store={store} position={position} playing={false}
+      onPlay={() => {}} onPause={() => {}} onSkip={() => {}} />,
+  );
+}
+
+function turnOnArrange() {
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Arrange mode' }));
+}
+
+describe('Arrange mode — the user builds the song from cards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it('has an "Arrange mode" option; turning it on shows imports, tempo, scale and cards', () => {
+    renderPanel(makeStore());
+    expect(screen.getByText(/Turn on Arrange mode/i)).toBeTruthy();
+    turnOnArrange();
+    expect(screen.getByLabelText('Import vocal')).toBeTruthy();
+    expect(screen.getByLabelText('Import audio track')).toBeTruthy();
+    expect(screen.getByLabelText('Tempo in beats per minute')).toBeTruthy();
+    expect(screen.getByLabelText('Scale type')).toBeTruthy();
+    expect(screen.getByLabelText('Root note')).toBeTruthy();
+    expect(screen.getByLabelText('Instrument')).toBeTruthy();
+    expect(screen.getByLabelText('Cards for C minor')).toBeTruthy();
+  });
+
+  it('C# minor puts C# minor first and C# second — and nothing outside the scale', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Root note'), { target: { value: 'C#' } });
+    fireEvent.change(screen.getByLabelText('Scale type'), { target: { value: 'minor' } });
+    const items = screen.getByLabelText('Cards for C# minor').querySelectorAll('li');
+    expect(items[0].textContent).toContain('C# minor');
+    expect(items[1].textContent).toContain('C#');
+    expect(screen.getByText('Only the notes and chords of C# minor are shown.')).toBeTruthy();
+    expect(screen.queryByText('C major')).toBeNull();
+  });
+
+  it('every card can be played and copied, with screen-reader names', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    expect(screen.getByLabelText('Preview C minor chord')).toBeTruthy();
+    expect(screen.getByLabelText('Copy C minor chord')).toBeTruthy();
+    expect(screen.getByLabelText('Preview C note')).toBeTruthy();
+  });
+
+  it('copy a card, then paste it at the playhead — it lands on the instrument track at that time', async () => {
+    const store = makeStore();
+    renderPanel(store, 4);
+    turnOnArrange();
+    fireEvent.click(screen.getByLabelText('Copy C minor chord'));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Copied C minor'));
+    const paste = screen.getByRole('button', { name: /Paste C minor at/ });
+    expect(paste.textContent).toContain('Paste C minor here');
+    expect(paste.getAttribute('aria-label')).toBe('Paste C minor at 4 seconds');
+    fireEvent.click(paste);
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const [, label, trackId, at] = importAudioData.mock.calls[0] as unknown as [unknown, string, string, number];
+    expect(label).toBe('C minor');
+    expect(at).toBe(4);
+    expect(trackId).toBe('tr-1'); // the freshly created "Arrange Piano" track
+    expect(store.addTrack).toHaveBeenCalledWith('Arrange Piano', expect.anything());
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Pasted C minor at 4 seconds'));
+  });
+
+  it('changing tempo updates the project', () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Tempo in beats per minute'), { target: { value: '120' } });
+    expect(store.project.tempo).toBe(120);
+  });
+
+  it('shows only user-facing controls — no internal jargon on screen', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/assetId|worklet|automationRegion|AudioBuffer|backend|debug/i);
+    expect(text).toContain('Import vocal');
+    expect(text).toContain('Detect scale');
+    expect(text).toContain('Metronome');
+  });
+});
