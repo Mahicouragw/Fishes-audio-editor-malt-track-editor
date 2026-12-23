@@ -8,6 +8,8 @@ import { InstrumentStudio } from './components/InstrumentStudio';
 import { UpdatePanel } from './components/UpdatePanel';
 import { useProjectStore } from './store/projectStore';
 import { isNativeShell } from './updates/nativeBridge';
+import { installSharedFileReceiver } from './updates/sharedFile';
+import { decodeAudioFile, validateMediaFile } from './audio/decode';
 import { MANIFEST_URL } from './updates/updateConfig';
 
 export type View = 'home' | 'studio' | 'library' | 'settings' | 'instruments';
@@ -28,6 +30,34 @@ export default function App() {
     document.documentElement.dataset.highContrast = String(store.settings.highContrast);
     document.documentElement.dataset.reduceMotion = String(store.settings.reduceMotion);
   }, [store.settings.theme, store.settings.highContrast, store.settings.reduceMotion]);
+
+  // Files shared INTO the app (system share sheet → Wishes Audio Editor):
+  // import each one on its own track and open Arrange mode, where the user
+  // wanted to work on them.
+  useEffect(() => {
+    installSharedFileReceiver(async (file) => {
+      try {
+        const validation = validateMediaFile(file, 'audio', store.settings.maxFileSizeMB);
+        if (validation) {
+          store.announce(validation);
+          return;
+        }
+        const data = await decodeAudioFile(file);
+        await store.importWithNewTrack(data, file.name);
+        setStudioTab('arrange');
+        setView('studio');
+        store.announce(`${file.name} came in from sharing — it is ready in Arrange mode.`);
+      } catch (e) {
+        store.announce((e as Error).message || 'The shared file could not be imported.');
+      }
+    });
+    const tooLarge = (event: Event) => {
+      const detail = (event as CustomEvent<{ name?: string }>).detail;
+      store.announce(`${detail?.name ?? 'The shared file'} is too large — the limit is 64 MB.`);
+    };
+    window.addEventListener('wishes:shared-file-too-large', tooLarge);
+    return () => window.removeEventListener('wishes:shared-file-too-large', tooLarge);
+  }, [store]);
 
   if (store.loading) return <div className="loading" role="status" aria-live="polite">Loading Wishes Audio Editor…</div>;
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
-import type { AutomationRegion, Clip, MusicalKey, Track } from '../types';
+import type { AudioData, AutomationRegion, Clip, MusicalKey, Track } from '../types';
 import { formatTime } from '../types';
 import { audioDataToAudioBuffer, decodeAudioFile, validateMediaFile } from '../audio/decode';
 import { getSharedAudioContext } from '../audio/audioContext';
@@ -34,6 +34,31 @@ interface Props {
 
 const KEY_OPTIONS: MusicalKey[] = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const MIX_REGION_NAME = 'Arrange mix';
+const LOOP_TRACK_NAME = 'Arrange Loops';
+
+/** How many times a paste repeats, and how far apart the repeats sit. */
+const REPEAT_COUNTS = [1, 2, 4, 8];
+const REPEAT_EVERY_BARS = [1, 2, 4];
+
+/**
+ * Whatever is currently copied — a scale card or an imported loop. Both paste
+ * the same way, at the playhead, and can repeat (melodies and chords rarely
+ * want just one bar).
+ */
+interface CopiedItem {
+  id: string;
+  kind: 'card' | 'loop';
+  label: string;
+  spoken: string;
+  trackName: string;
+  render: () => Promise<AudioData>;
+}
+
+interface ImportedLoop {
+  id: string;
+  name: string;
+  data: AudioData;
+}
 
 /** A time a screen reader can say naturally: "4 seconds", "1 minute 5 seconds". */
 function formatSpokenTime(seconds: number): string {
@@ -54,7 +79,11 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [instrumentId, setInstrumentId] = useState('piano');
   const [styleId, setStyleId] = useState('piano-ballad');
-  const [copied, setCopied] = useState<ArrangeCard | null>(null);
+  const [copied, setCopied] = useState<CopiedItem | null>(null);
+  const [loops, setLoops] = useState<ImportedLoop[]>([]);
+  const [repeatCount, setRepeatCount] = useState(1);
+  const [repeatEveryBars, setRepeatEveryBars] = useState(1);
+  const loopInputRef = useRef<HTMLInputElement | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -285,17 +314,24 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   }, [fail, playCardAudio, renderCard]);
 
   const copyCard = useCallback((card: ArrangeCard) => {
-    setCopied(card);
-    say(`Copied ${card.label}. Play or skip to where you want it, then tap Paste.`);
-  }, [say]);
+    setCopied({
+      id: card.id,
+      kind: 'card',
+      label: card.label,
+      spoken: card.spoken,
+      trackName: arrangeTrackName(instrument),
+      render: () => renderCard(card),
+    });
+    say(`Copied ${card.label}. Play or skip to where you want it, then tap Paste. You can paste it once or several times in a row.`);
+  }, [instrument, renderCard, say]);
 
-  const pasteCard = useCallback(async () => {
+  const pasteCopied = useCallback(async () => {
     if (!copied) return;
     setError('');
     setBusy(`Pasting ${copied.label}…`);
     try {
-      const data = await renderCard(copied);
-      const trackName = arrangeTrackName(instrument);
+      const data = await copied.render();
+      const trackName = copied.trackName;
       let track = project.tracks.find((t) => t.name === trackName);
       if (!track) {
         const newId = store.addTrack(trackName, { silent: true, select: false });
@@ -303,14 +339,64 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
       }
       if (!track) throw new Error('Could not create the arrangement track');
       const at = Math.max(0, Math.round(position * 100) / 100);
-      await store.importAudioData(data, copied.label, track.id, at, { silent: true });
-      say(`Pasted ${copied.label} at ${formatSpokenTime(at)}. It plays there when the song plays.`);
+      // Melodies and chords rarely want a single bar: paste it as many times
+      // as asked, spaced evenly on the bar grid — "one, two, like that".
+      const spacing = repeatEveryBars * bar;
+      for (let i = 0; i < repeatCount; i++) {
+        await store.importAudioData(data, copied.label, track.id, at + i * spacing, { silent: true });
+      }
+      const times = repeatCount === 1 ? '' : ` ${repeatCount} times, every ${repeatEveryBars} bar${repeatEveryBars === 1 ? '' : 's'}`;
+      say(`Pasted ${copied.label}${times} at ${formatSpokenTime(at)}. It plays there when the song plays.`);
     } catch (e) {
       fail((e as Error).message || `Could not paste ${copied.label}`);
     } finally {
       setBusy('');
     }
-  }, [copied, fail, instrument, position, project.tracks, renderCard, say, store]);
+  }, [bar, copied, fail, position, project.tracks, repeatCount, repeatEveryBars, say, store]);
+
+  /* ----------------------------------------------------------------- loops */
+
+  const importLoopFiles = useCallback(async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError('');
+    setBusy('Importing loops…');
+    try {
+      const added: ImportedLoop[] = [];
+      for (const file of Array.from(files)) {
+        const validation = validateMediaFile(file, 'audio', store.settings.maxFileSizeMB);
+        if (validation) throw new Error(validation);
+        const data = await decodeAudioFile(file);
+        added.push({ id: `loop-${Date.now()}-${added.length}`, name: file.name.replace(/\.[a-z0-9]+$/i, ''), data });
+      }
+      setLoops((current) => [...current, ...added]);
+      say(`Imported ${added.length} loop${added.length === 1 ? '' : 's'}. Play one, copy it, then paste it where you want it.`);
+    } catch (e) {
+      fail((e as Error).message || 'The loop could not be imported');
+    } finally {
+      setBusy('');
+    }
+  }, [fail, say, store]);
+
+  const previewLoop = useCallback(async (loop: ImportedLoop) => {
+    setError('');
+    try {
+      await playCardAudio(loop.name, loop.data);
+    } catch (e) {
+      fail((e as Error).message || `Could not play ${loop.name}`);
+    }
+  }, [fail, playCardAudio]);
+
+  const copyLoop = useCallback((loop: ImportedLoop) => {
+    setCopied({
+      id: loop.id,
+      kind: 'loop',
+      label: loop.name,
+      spoken: loop.name,
+      trackName: LOOP_TRACK_NAME,
+      render: async () => loop.data,
+    });
+    say(`Copied loop ${loop.name}. Play or skip to where you want it, then tap Paste.`);
+  }, [say]);
 
   const removeClip = useCallback((clip: Clip, track: Track) => {
     store.deleteClip(clip.id);
@@ -468,7 +554,7 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
               <select aria-label="Scale type" value={scale} onChange={(e) => {
                 const next = e.target.value as ArrangeScale;
                 setScale(next);
-                setCopied(null);
+                setCopied((c) => (c && c.kind === 'card' ? null : c));
                 store.updateProject((p) => { p.arrangeKey = { key: rootKey, scale: next }; return p; }, false);
               }}>
                 <option value="minor">Minor</option>
@@ -480,7 +566,7 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
               <select aria-label="Root note" value={rootKey} onChange={(e) => {
                 const next = e.target.value as MusicalKey;
                 setRootKey(next);
-                setCopied(null);
+                setCopied((c) => (c && c.kind === 'card' ? null : c));
                 store.updateProject((p) => { p.arrangeKey = { key: next, scale }; return p; }, false);
               }}>
                 {KEY_OPTIONS.map((k) => <option key={k} value={k}>{k}</option>)}
@@ -507,7 +593,7 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
             <ul className="region-list" aria-label={`Cards for ${rootKey} ${scale}`}>
               {cards.map((card) => (
                 <li key={card.id} className="merge-item">
-                  <span>{card.label}{card.id === copied?.id ? ' · copied' : ''}</span>
+                  <span>{card.label}{copied?.id === card.id ? ' · copied' : ''}</span>
                   <button type="button" className="btn btn-xs" aria-label={previewAriaLabel(card)}
                     onClick={() => { void previewCard(card); }}>Play</button>
                   <button type="button" className="btn btn-xs" aria-label={copyAriaLabel(card)}
@@ -519,7 +605,32 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
           </fieldset>
 
           <fieldset>
-            <legend>5 · Paste into the song</legend>
+            <legend>5 · Loops</legend>
+            <div className="row wrap">
+              <button type="button" className="btn" aria-label="Import loop files" onClick={() => loopInputRef.current?.click()}>Import loops</button>
+            </div>
+            <input ref={loopInputRef} type="file" accept="audio/*" multiple hidden aria-label="Loop files"
+              onChange={(e) => { void importLoopFiles(e.target.files); e.target.value = ''; }} />
+            {loops.length === 0 && (
+              <p className="hint">Import loop files (from Files, or loops you downloaded), then play, copy and paste them at the right time.</p>
+            )}
+            {loops.length > 0 && (
+              <ul className="region-list" aria-label="Imported loops">
+                {loops.map((loop) => (
+                  <li key={loop.id} className="merge-item">
+                    <span>{loop.name}{copied?.id === loop.id ? ' · copied' : ''}</span>
+                    <button type="button" className="btn btn-xs" aria-label={`Play loop ${loop.name}`}
+                      onClick={() => { void previewLoop(loop); }}>Play</button>
+                    <button type="button" className="btn btn-xs" aria-label={`Copy loop ${loop.name}`}
+                      onClick={() => copyLoop(loop)}>Copy</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </fieldset>
+
+          <fieldset>
+            <legend>6 · Paste into the song</legend>
             <div className="row wrap" role="group" aria-label="Move around the song">
               <button type="button" className="btn" aria-label="Back one bar" onClick={() => onSkip(-bar)}>⏮ Back a bar</button>
               {playing
@@ -528,16 +639,34 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
               <button type="button" className="btn" aria-label="Forward one bar" onClick={() => onSkip(bar)}>⏭ Forward a bar</button>
             </div>
             <p className="hint" aria-live="off">Playhead: {formatTime(position)}</p>
+            <label className="field">
+              <span>How many times</span>
+              <select aria-label="How many times to paste" value={repeatCount}
+                onChange={(e) => setRepeatCount(Number(e.target.value))}>
+                {REPEAT_COUNTS.map((n) => <option key={n} value={n}>{n} time{n === 1 ? '' : 's'}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Repeat every</span>
+              <select aria-label="Repeat every how many bars" value={repeatEveryBars}
+                onChange={(e) => setRepeatEveryBars(Number(e.target.value))}>
+                {REPEAT_EVERY_BARS.map((n) => <option key={n} value={n}>{n} bar{n === 1 ? '' : 's'}</option>)}
+              </select>
+            </label>
             <button type="button" className="btn btn-primary"
-              aria-label={copied ? `Paste ${copied.spoken} at ${formatSpokenTime(position)}` : 'Copy a card first'}
+              aria-label={copied
+                ? `Paste ${copied.spoken}${repeatCount > 1 ? ` ${repeatCount} times` : ''} at ${formatSpokenTime(position)}`
+                : 'Copy a card first'}
               disabled={!copied || busy !== ''}
-              onClick={() => { void pasteCard(); }}>
-              {copied ? `Paste ${copied.label} here` : 'Copy a card first'}
+              onClick={() => { void pasteCopied(); }}>
+              {copied
+                ? `Paste ${copied.label}${repeatCount > 1 ? ` × ${repeatCount}` : ''} here`
+                : 'Copy a card first'}
             </button>
           </fieldset>
 
           <fieldset>
-            <legend>6 · Your arrangement</legend>
+            <legend>7 · Your arrangement</legend>
             {arrangeTracks.length === 0 && (
               <p className="hint">Nothing pasted yet. Copy a card, move the playhead, and paste it — it plays right there.</p>
             )}
