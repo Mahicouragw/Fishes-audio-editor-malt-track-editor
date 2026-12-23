@@ -49,6 +49,15 @@ class MainActivity : AppCompatActivity() {
     /** Set while a `<input type=file>` picker opened by the page is in flight. */
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
 
+    /**
+     * Files shared INTO the app (system share sheet → Wishes Audio Editor).
+     * Held as (display name, mime type, base64) until the page has installed
+     * `window.wishesReceiveSharedFile`, then delivered — a share must never be
+     * lost just because the WebView was still starting up.
+     */
+    private val pendingSharedFiles = mutableListOf<Triple<String, String, String>>()
+    private var pageReady = false
+
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
             // Whatever the user chose, the page is told — the browser API inside
@@ -114,6 +123,10 @@ class MainActivity : AppCompatActivity() {
         } else {
             webView.restoreState(savedInstanceState)
         }
+
+        // A cold start from the share sheet carries the shared file(s) in the
+        // launch intent itself.
+        handleShareIntent(intent)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -202,12 +215,108 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             super.onPageFinished(view, url)
+            pageReady = true
             // The web layer needs to know it is inside the shell before it asks
             // for anything native.
             view.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('wishes:native-ready'))",
                 null,
             )
+            // A share that arrived during cold start goes in now.
+            view.post { flushSharedFiles() }
+        }
+    }
+
+    /* ---------------------------------------------------------- share INTO the app */
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /**
+     * A share from any other app (Files, WhatsApp, a file manager…) hands us
+     * content URIs. Read them off the main thread, then deliver each file to
+     * the page, which imports it on its own track in Arrange mode.
+     */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) readSharedUri(uri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                uris?.forEach { readSharedUri(it) }
+            }
+            Intent.ACTION_VIEW -> intent.data?.let { readSharedUri(it) }
+        }
+    }
+
+    private fun readSharedUri(uri: Uri) {
+        Thread {
+            try {
+                val mime = contentResolver.getType(uri) ?: "audio/*"
+                var name = "shared audio"
+                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && cursor.moveToFirst()) name = cursor.getString(idx) ?: name
+                }
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
+                runOnUiThread {
+                    if (bytes.size > MAX_SHARED_FILE_BYTES) {
+                        // Honest limit, said out loud in the page — never a
+                        // silent drop.
+                        webView.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('wishes:shared-file-too-large'," +
+                                "{detail:{name:${org.json.JSONObject.quote(name)}}}))",
+                            null,
+                        )
+                    } else {
+                        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                        pendingSharedFiles.add(Triple(name, mime, base64))
+                        flushSharedFiles()
+                    }
+                }
+            } catch (_: Exception) {
+                // A broken share (revoked permission, vanished file) must not
+                // take the app down.
+            }
+        }.start()
+    }
+
+    /** Delivers queued shared files once the page's receiver exists. */
+    private fun flushSharedFiles(attempt: Int = 0) {
+        if (!pageReady || pendingSharedFiles.isEmpty()) return
+        webView.evaluateJavascript("typeof window.wishesReceiveSharedFile === 'function'") { ready ->
+            if (ready == "true") {
+                val items = pendingSharedFiles.toList()
+                pendingSharedFiles.clear()
+                for ((name, mime, base64) in items) {
+                    webView.evaluateJavascript(
+                        "window.wishesReceiveSharedFile(" +
+                            "${org.json.JSONObject.quote(name)}, " +
+                            "${org.json.JSONObject.quote(mime)}, " +
+                            "${org.json.JSONObject.quote(base64)})",
+                        null,
+                    )
+                }
+            } else if (attempt < 40) {
+                // The receiver installs when the app mounts; wait for it.
+                webView.postDelayed({ flushSharedFiles(attempt + 1) }, 500)
+            }
         }
     }
 
@@ -256,6 +365,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT
+        /** Shared-in files larger than this are refused with a spoken message. */
+        private const val MAX_SHARED_FILE_BYTES = 64 * 1024 * 1024
         const val APP_ORIGIN = "https://appassets.androidplatform.net"
         const val APP_URL = "$APP_ORIGIN/index.html"
 

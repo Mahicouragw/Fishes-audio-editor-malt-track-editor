@@ -157,6 +157,43 @@ describe('Arrange mode — the user builds the song from cards', () => {
     expect(store.project.tempo).toBe(120);
   });
 
+  it('melody and chords can repeat: pasting 4 times lays 4 parts on the bar grid', async () => {
+    const store = makeStore();
+    renderPanel(store, 4);
+    turnOnArrange();
+    fireEvent.click(screen.getByLabelText('Copy C minor chord'));
+    fireEvent.change(screen.getByLabelText('How many times to paste'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Repeat every how many bars'), { target: { value: '2' } });
+    const paste = screen.getByRole('button', { name: /Paste C minor 4 times at 4 seconds/ });
+    expect(paste.textContent).toContain('Paste C minor × 4 here');
+    fireEvent.click(paste);
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(4));
+    const starts = importAudioData.mock.calls.map((c) => (c as unknown[])[3] as number);
+    // bar at 100 BPM = 2.4 s; every 2 bars = 4.8 s apart, from 4 s.
+    expect(starts).toEqual([4, 4 + 4.8, 4 + 9.6, 4 + 14.4]);
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Pasted C minor 4 times, every 2 bars at 4 seconds'));
+  });
+
+  it('loops can be imported, played, copied and pasted at the chosen time', async () => {
+    const store = makeStore();
+    renderPanel(store, 7);
+    turnOnArrange();
+    const loopFile = new File([new Uint8Array([1, 2, 3, 4])], 'dholak groove.wav', { type: 'audio/wav' });
+    fireEvent.change(screen.getByLabelText('Loop files'), { target: { files: [loopFile] } });
+    await waitFor(() => expect(screen.getByLabelText('Imported loops')).toBeTruthy());
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Imported 1 loop'));
+    expect(screen.getByLabelText('Play loop dholak groove')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Copy loop dholak groove'));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Copied loop dholak groove'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste dholak groove at 7 seconds/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const [, label, trackId, at] = importAudioData.mock.calls[0] as unknown as [unknown, string, string, number];
+    expect(label).toBe('dholak groove');
+    expect(trackId).toBe('tr-1'); // the freshly created "Arrange Loops" track
+    expect(at).toBe(7);
+    expect(store.addTrack).toHaveBeenCalledWith('Arrange Loops', expect.anything());
+  });
+
   it('shows only user-facing controls — no internal jargon on screen', () => {
     renderPanel(makeStore());
     turnOnArrange();
@@ -165,5 +202,7 @@ describe('Arrange mode — the user builds the song from cards', () => {
     expect(text).toContain('Import vocal');
     expect(text).toContain('Detect scale');
     expect(text).toContain('Metronome');
+    expect(text).toContain('Import loops');
+    expect(text).toContain('How many times');
   });
 });

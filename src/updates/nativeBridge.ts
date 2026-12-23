@@ -85,6 +85,8 @@ declare global {
   interface Window {
     WishesNative?: AndroidBridge;
     wishesNativeReply?: (id: string | null, json: string) => void;
+    /** Installed by sharedFile.ts; the shell calls it with files shared INTO the app. */
+    wishesReceiveSharedFile?: (name: string, mime: string, base64: string) => void;
   }
 }
 
