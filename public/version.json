@@ -1,9 +1,9 @@
 {
-  "version_name": "1.8.1",
-  "version_code": 268,
+  "version_name": "1.9.0",
+  "version_code": 271,
   "title": "Update to the latest version",
-  "changelog": "- Download saves straight to your device's Downloads folder - no share menu. Share stays a separate button for when YOU want it.\n- Same for mixes, stems, tracks and ranges: one tap Download lands on the phone, confirmed - the export is never lost to a share sheet again.\n- Full auto-pitch on board: your real key and pitch read from your singing, tuned live with studio retune, kept natural and human.\n- Version code 268 (v1.8.1).",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.8.1/wishes-audio-editor-1.8.1.apk",
+  "changelog": "- NEW Arrange mode: import your vocal and track, auto-detect the song tempo and scale, then build the song from cards - chords, strings, tabla, drums and more.\n- Hear every card first, copy it, skip to where you want it and paste - it plays right there, on its own track, with volume, EQ, reverb and echo.\n- Only the notes and chords of YOUR scale are shown, C sharp minor first; every control speaks clearly with TalkBack - built with blind singers in mind.\n- Version code 271 (v1.9.0).",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.9.0/wishes-audio-editor-1.9.0.apk",
   "force_update": false,
-  "sha256": "45a6c114e3c469ee68dbb3fb1c62c834be177a5954d179cb852e9c92fafb08bf"
+  "sha256": "ff41f6299c254bb37b949f68c8b61ce5c08a6f07a7743e2d6e38f51cc3f9482e"
 }
