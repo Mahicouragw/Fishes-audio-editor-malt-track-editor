@@ -313,3 +313,236 @@ describe('Arrange mode — the user builds the song from cards', () => {
     expect(text).toContain('How many times');
   });
 });
+
+/* ================================================================== *
+ * 1.12 — exact MIDI timing, independent octaves, octave-aware        *
+ * copy/paste and accessible clip organisation (MASTER PROMPT tests   *
+ * A–G at component level).                                           *
+ * ================================================================== */
+
+/** Pastes one card on the piano at an exact position, ready for later use. */
+async function pastePianoPartAt(store: ProjectStore, position: number, cardLabel: RegExp = /Copy C minor chord/) {
+  cleanup();
+  renderPanel(store, position);
+  turnOnArrange();
+  fireEvent.click(screen.getByLabelText(cardLabel));
+  fireEvent.click(screen.getByRole('button', { name: /Paste C minor at/ }));
+  await waitFor(() => expect(importAudioData).toHaveBeenCalled());
+}
+
+describe('MIDI timing, octaves and copy/paste — 1.12', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it('G · each melodic instrument has its own labelled octave selector; drums have none; changes are announced and independent', () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    const pianoOctave = screen.getByLabelText('Octave for Piano') as HTMLSelectElement;
+    expect(pianoOctave.value).toBe('4');
+    fireEvent.change(pianoOctave, { target: { value: '3' } });
+    expect(store.announce).toHaveBeenCalledWith('Piano octave 3');
+    expect(store.project.arrangeOctaves?.piano).toBe(3);
+    // Switching instrument shows THAT instrument's own octave — untouched.
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'strings' } });
+    const stringsOctave = screen.getByLabelText('Octave for Strings') as HTMLSelectElement;
+    expect(stringsOctave.value).toBe('4'); // piano change never moved strings
+    fireEvent.change(stringsOctave, { target: { value: '2' } });
+    expect(store.project.arrangeOctaves).toEqual({ piano: 3, strings: 2 });
+    // Up/down buttons work, are labelled, and announce the new octave.
+    fireEvent.click(screen.getByLabelText('Strings octave up'));
+    expect(store.announce).toHaveBeenCalledWith('Strings octave 3');
+    expect((screen.getByLabelText('Octave for Strings') as HTMLSelectElement).value).toBe('3');
+    expect(store.project.arrangeOctaves?.piano).toBe(3); // still independent
+    // Percussion has no octave control, and says so plainly.
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'drums' } });
+    expect(screen.queryByLabelText('Octave for Drums')).toBeNull();
+    expect(screen.getByText(/Drums plays at its natural pitch/)).toBeTruthy();
+  });
+
+  it('A · pasting keeps the exact millisecond playhead position — no rounding anywhere', async () => {
+    const store = makeStore();
+    renderPanel(store, 1.237);
+    turnOnArrange();
+    fireEvent.click(screen.getByLabelText('Copy C minor chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste C minor at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const at = (importAudioData.mock.calls[0] as unknown[])[3] as number;
+    expect(at).toBe(1.237); // exact — 10 ms rounding is gone
+    const track = store.project.tracks[0];
+    expect((track.clips[0] as { start: number }).start).toBe(1.237);
+    expect(store.project.arrangeParts?.[0].at).toBe(1.237);
+    expect(store.project.arrangeParts?.[0].octave).toBe(4);
+    expect(store.project.arrangeParts?.[0].notes?.length).toBeGreaterThan(0);
+    expect(store.project.arrangeParts?.[0].clipId).toBe((track.clips[0] as { id: string }).id);
+  });
+
+  it('B + E · copy piano parts and paste them to strings — every relative gap is identical, to the millisecond', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 1.237);
+    await pastePianoPartAt(store, 3.9); // second chord, gap 2.663 s
+    importAudioData.mockClear();
+    cleanup();
+    renderPanel(store, 5);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'strings' } });
+    fireEvent.click(screen.getByLabelText('Copy Piano parts'));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Copied 2 parts from piano'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste 2 copied parts to Strings at 5 seconds/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(2));
+    const stringsTrack = store.project.tracks.find((t) => t.name === 'Arrange Strings')!;
+    expect(stringsTrack).toBeTruthy();
+    const starts = (importAudioData.mock.calls.map((c) => (c as unknown[])[3] as number));
+    expect(starts[0]).toBe(5);
+    expect(starts[1]).toBeCloseTo(5 + (3.9 - 1.237), 9); // gap preserved
+    const stringsParts = (store.project.arrangeParts ?? []).filter((p) => p.instrumentId === 'strings');
+    expect(stringsParts).toHaveLength(2);
+    // durations and MIDI note events carried across unchanged
+    const pianoParts = (store.project.arrangeParts ?? []).filter((p) => p.instrumentId === 'piano');
+    expect(stringsParts.map((p) => p.duration)).toEqual(pianoParts.map((p) => p.duration));
+    expect(stringsParts.map((p) => p.notes)).toEqual(pianoParts.map((p) => p.notes));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('original octaves'));
+  });
+
+  it('C · destination-octave mode transposes the whole progression by whole octaves, announced before and after', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 2); // piano C minor, octave 4 → C4 area
+    importAudioData.mockClear();
+    cleanup();
+    renderPanel(store, 5);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'strings' } });
+    fireEvent.click(screen.getByLabelText('Copy Piano parts'));
+    fireEvent.click(screen.getByLabelText('Use destination octave'));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Paste mode: use destination octave'));
+    const destOctave = screen.getByLabelText('Destination octave for Strings') as HTMLSelectElement;
+    fireEvent.change(destOctave, { target: { value: '2' } });
+    expect(store.announce).toHaveBeenCalledWith('Destination octave 2');
+    fireEvent.click(screen.getByRole('button', { name: /Paste 1 copied parts to Strings/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const stringsPart = (store.project.arrangeParts ?? []).find((p) => p.instrumentId === 'strings')!;
+    const pianoPart = (store.project.arrangeParts ?? []).find((p) => p.instrumentId === 'piano')!;
+    expect(stringsPart.octave).toBe(2);
+    // every MIDI note exactly two octaves lower — intervals and rhythm identical
+    expect(stringsPart.notes?.map((n) => n.midi)).toEqual(pianoPart.notes?.map((n) => n.midi - 24));
+    expect(stringsPart.notes?.map((n) => n.at)).toEqual(pianoPart.notes?.map((n) => n.at));
+    expect(stringsPart.notes?.map((n) => n.duration)).toEqual(pianoPart.notes?.map((n) => n.duration));
+    expect(stringsPart.at).toBe(5);
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('in strings octave 2'));
+  });
+
+  it('D · preserve-original-octaves mode keeps each source part in its own octave', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 1);
+    // set piano octave 2 and paste a second chord — mixed octaves in one source
+    cleanup();
+    renderPanel(store, 3);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Octave for Piano'), { target: { value: '2' } });
+    fireEvent.click(screen.getByLabelText('Copy C minor chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste C minor at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalled());
+    importAudioData.mockClear();
+    cleanup();
+    renderPanel(store, 6);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'strings' } });
+    fireEvent.click(screen.getByLabelText('Copy Piano parts'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste 2 copied parts to Strings/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(2));
+    const stringsParts = (store.project.arrangeParts ?? []).filter((p) => p.instrumentId === 'strings');
+    expect(stringsParts.map((p) => p.octave)).toEqual([4, 2]); // each kept its own octave
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('with their original octaves'));
+  });
+
+  it('F · copying one instrument never touches another instrument\'s arrangement', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 2);
+    // strings already has its own part, pasted independently
+    cleanup();
+    renderPanel(store, 9);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'strings' } });
+    fireEvent.click(screen.getByLabelText('Copy C minor chord'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste C minor at/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalled());
+    const before = JSON.stringify((store.project.arrangeParts ?? []).filter((p) => p.instrumentId === 'strings'));
+    importAudioData.mockClear();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'piano' } });
+    fireEvent.click(screen.getByLabelText('Copy Piano parts'));
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'guitar' } });
+    fireEvent.click(screen.getByRole('button', { name: /Paste 1 copied parts to Guitar/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const after = JSON.stringify((store.project.arrangeParts ?? []).filter((p) => p.instrumentId === 'strings'));
+    expect(after).toBe(before); // strings arrangement byte-for-byte untouched
+  });
+
+  it('G · paste controls, octave modes and success are all announced, once, with accessible names', async () => {
+    const store = makeStore();
+    renderPanel(store, 4);
+    turnOnArrange();
+    expect(screen.getByLabelText('Copy parts from instrument')).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Octave mode for pasting' })).toBeTruthy();
+    const preserve = screen.getByLabelText('Preserve original octaves') as HTMLInputElement;
+    const destination = screen.getByLabelText('Use destination octave') as HTMLInputElement;
+    expect(preserve.checked).toBe(true);
+    fireEvent.click(destination);
+    expect(destination.checked).toBe(true);
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Paste mode: use destination octave'));
+    // paste button is labelled for the screen reader with count, target and time
+    expect(screen.getByRole('button', { name: /Paste 0 copied parts to Piano at 4 seconds/ })).toBeTruthy();
+  });
+
+  it('millisecond start editor moves a pasted part exactly — 1.237 stays 1.237, never snapped', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 2.5);
+    const input = screen.getByLabelText('Start time of C minor in seconds, 0.001 equals one millisecond') as HTMLInputElement;
+    expect(input.value).toBe('2.5');
+    fireEvent.change(input, { target: { value: '1.237' } });
+    const clip = store.project.tracks[0].clips[0] as { id: string; start: number };
+    expect(store.updateClip).toHaveBeenCalledWith(clip.id, { start: 1.237 });
+    expect(store.project.arrangeParts?.[0].at).toBe(1.237);
+  });
+
+  it('pasted parts are grouped under their instrument, collapsible, with accessible names and a tidy control', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 1);
+    await pastePianoPartAt(store, 3);
+    expect(screen.getByRole('group', { name: 'Pasted parts by instrument' })).toBeTruthy();
+    expect(screen.getByLabelText('Piano pasted parts')).toBeTruthy();
+    expect(screen.getByText(/Piano — 2 parts/)).toBeTruthy();
+    const tidy = screen.getByRole('button', { name: 'Tidy Piano clips into one' });
+    fireEvent.click(tidy);
+    await waitFor(() => expect(store.deleteClip).toHaveBeenCalledTimes(2));
+    const merged = importAudioData.mock.calls.at(-1) as unknown[];
+    expect(merged[1]).toBe('Piano arrangement');
+    expect(merged[3]).toBe(1); // starts exactly where the first clip started
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Piano is now one clean clip'));
+    // every part kept its exact time
+    expect((store.project.arrangeParts ?? []).map((p) => p.at)).toEqual([1, 3]);
+  });
+
+  it('repeat uses a manual loop length exactly when the user sets one', async () => {
+    const store = makeStore();
+    await pastePianoPartAt(store, 0);
+    await pastePianoPartAt(store, 2);
+    importAudioData.mockClear();
+    cleanup();
+    renderPanel(store, 6);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('How many times to paste'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Loop length in seconds, blank means automatic'), { target: { value: '4.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Repeat my parts 2 times from 6 seconds' }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(4));
+    const starts = importAudioData.mock.calls.map((c) => (c as unknown[])[3] as number);
+    // Round 1 keeps the internal gap of 2 s exactly; round 2 begins exactly
+    // 4.5 s later — the user's own loop length, never "right after the chord".
+    expect(starts[0]).toBe(6);
+    expect(starts[1]).toBeCloseTo(8, 9);
+    expect(starts[2]).toBeCloseTo(10.5, 9);
+    expect(starts[3]).toBeCloseTo(12.5, 9);
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('your loop length of 4.500 seconds'));
+  });
+});

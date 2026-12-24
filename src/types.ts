@@ -471,6 +471,12 @@ export interface Project {
    * is" rebuild the SAME chords on another instrument.
    */
   arrangeParts?: ArrangePart[];
+  /**
+   * Each arrange instrument's own octave (1..8), keyed by instrument id.
+   * Independent per instrument: changing the piano octave never touches the
+   * strings octave.
+   */
+  arrangeOctaves?: Record<string, number>;
 }
 
 /** One part placed in Arrange mode (a card, a drum hit, or a loop). */
@@ -487,7 +493,24 @@ export interface ArrangePart {
   /** For drum hits: the kit and pad that was pasted. */
   kitId?: string;
   padMidi?: number;
-  /** Timeline position in seconds. */
+  /** Timeline position in seconds — EXACT, never quantised. */
+  at: number;
+  duration: number;
+  /** The instrument octave this part was pasted at (1..8); absent for percussion. */
+  octave?: number;
+  /**
+   * The part's MIDI: every note with its exact start offset and duration,
+   * relative to the part's own start. This is the musician's material — copy,
+   * paste and repeat preserve these numbers to the millisecond.
+   */
+  notes?: MidiNoteEvent[];
+  /** The timeline clip this part became, so timing edits reach the audio too. */
+  clipId?: string;
+}
+
+/** One MIDI note event. `at` is seconds from the part start — full precision. */
+export interface MidiNoteEvent {
+  midi: number;
   at: number;
   duration: number;
 }
