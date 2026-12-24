@@ -10,11 +10,15 @@ import { estimateBpm, detectSongKey } from '../audio/songDetect';
 import { drumKitOptions, padsForKitId, type DrumPad } from '../audio/drumPads';
 import {
   ARRANGE_INSTRUMENTS,
+  OCTAVE_OPTIONS,
   arrangeInstrumentById,
   arrangeTrackName,
   barSeconds,
+  buildCardNoteEvents,
   cardFromStoredPart,
+  clampOctave,
   copyAriaLabel,
+  instrumentOctave,
   previewAriaLabel,
   renderArrangeCard,
   renderDrumPadHit,
@@ -22,6 +26,13 @@ import {
   type ArrangeCard,
   type ArrangeScale,
 } from '../audio/arrangeCards';
+import {
+  buildPasteParts,
+  exactPosition,
+  planLoopRepetition,
+  type LoopSourcePart,
+  type PasteOctaveMode,
+} from '../audio/midiArrange';
 import { STYLES } from '../audio/arranger';
 
 interface Props {
@@ -92,6 +103,13 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   const [repeatCount, setRepeatCount] = useState(1);
   const [repeatEveryBars, setRepeatEveryBars] = useState(1);
   const [matchInstrumentId, setMatchInstrumentId] = useState('strings');
+  /** Per-instrument octave (1..8). Independent: one instrument never moves another. */
+  const [octaves, setOctaves] = useState<Record<string, number>>(project.arrangeOctaves ?? {});
+  const [copySourceInstrumentId, setCopySourceInstrumentId] = useState('piano');
+  const [copiedParts, setCopiedParts] = useState<ArrangePart[] | null>(null);
+  const [pasteMode, setPasteMode] = useState<PasteOctaveMode>('preserve');
+  const [destOctave, setDestOctave] = useState(4);
+  const [manualLoopPeriod, setManualLoopPeriod] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -109,6 +127,8 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   const isDrumInstrument = instrument.part === 'drums' || instrument.part === 'tabla';
   const cards = useMemo(() => scaleCards(rootKey, scale), [rootKey, scale]);
   const bar = barSeconds(tempo);
+  /** The selected octave for the current instrument — null for percussion. */
+  const currentOctave = instrumentOctave(instrument, octaves);
 
   /** Every kit the selected drum instrument offers, with their real names. */
   const kitChoices = useMemo(() => {
@@ -138,6 +158,18 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   useEffect(() => {
     setTempo(project.tempo || 100);
   }, [project.tempo]);
+
+  useEffect(() => {
+    setOctaves(project.arrangeOctaves ?? {});
+  }, [project.id]);
+
+  useEffect(() => {
+    const option = arrangeInstrumentById(instrumentId);
+    const own = instrumentOctave(option, octaves);
+    if (own !== null) setDestOctave(own);
+    // Follows only when the chosen destination instrument changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instrumentId]);
 
   // Selecting the instrument picks a sensible default kit.
   useEffect(() => {
@@ -186,8 +218,24 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
       styleId,
       section: 'mainA',
       tempo,
+      octave: currentOctave ?? undefined,
     });
-  }, [instrument, styleId, tempo]);
+  }, [currentOctave, instrument, styleId, tempo]);
+
+  /**
+   * Sets ONE instrument's octave (1..8). Stored per instrument in the project,
+   * so changing the piano octave can never touch the strings octave.
+   */
+  const changeOctave = useCallback((instrumentKey: string, next: number) => {
+    const clamped = clampOctave(next);
+    setOctaves((current) => {
+      const updated = { ...current, [instrumentKey]: clamped };
+      store.updateProject((p) => { p.arrangeOctaves = { ...updated }; return p; }, false);
+      return updated;
+    });
+    const label = arrangeInstrumentById(instrumentKey).label;
+    say(`${label} octave ${clamped}`);
+  }, [say, store]);
 
   /* ------------------------------------------------------------- transport */
 
@@ -436,11 +484,17 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
       const data = await copied.render();
       const track = resolveArrangeTrack(copied.trackName);
       if (!track) throw new Error('Could not create the arrangement track');
-      const at = Math.max(0, Math.round(position * 100) / 100);
+      // EXACT position — the musician's millisecond timing is never rounded.
+      const at = exactPosition(position);
       const spacing = repeatEveryBars * bar;
       const entries: ArrangePart[] = [];
+      const pasteOctave = copied.kind === 'card' ? currentOctave ?? undefined : undefined;
       for (let i = 0; i < repeatCount; i++) {
-        await store.importAudioData(data, copied.label, track.id, at + i * spacing, { silent: true });
+        const clipStart = at + i * spacing;
+        await store.importAudioData(data, copied.label, track.id, clipStart, { silent: true });
+        // Find the clip we just made, so millisecond timing edits can reach it.
+        const freshTrack = store.project.tracks.find((t) => t.id === track.id);
+        const clip = freshTrack?.clips.find((c) => c.name === copied.label && c.start === clipStart);
         entries.push({
           id: `part-${Date.now().toString(36)}-${i}`,
           instrumentId: copied.instrumentId,
@@ -450,8 +504,18 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
           chordType: copied.chordType,
           kitId: copied.kitId,
           padMidi: copied.padMidi,
-          at: at + i * spacing,
+          at: clipStart,
           duration: data.length / data.sampleRate,
+          octave: pasteOctave,
+          notes: copied.kind === 'card' && copied.rootPc !== undefined
+            ? buildCardNoteEvents(
+                cardFromStoredPart({ kind: copied.chordType ? 'chord' : 'note', rootPc: copied.rootPc, chordType: copied.chordType })!,
+                arrangeInstrumentById(copied.instrumentId),
+                pasteOctave ?? null,
+                barSeconds(tempo),
+              )
+            : undefined,
+          clipId: clip?.id,
         });
       }
       recordParts(entries);
@@ -462,7 +526,7 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
     } finally {
       setBusy('');
     }
-  }, [bar, copied, fail, position, recordParts, repeatCount, repeatEveryBars, resolveArrangeTrack, say, store]);
+  }, [bar, copied, currentOctave, fail, position, recordParts, repeatCount, repeatEveryBars, resolveArrangeTrack, say, store, tempo]);
 
   const removeClip = useCallback((clip: Clip, track: Track) => {
     store.deleteClip(clip.id);
@@ -560,37 +624,242 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
 
   /* -------------------------------------------------------- repeat my parts */
 
+  /**
+   * Repeats the whole arrangement from the playhead, preserving every
+   * hand-set gap to the millisecond. The loop period is measured from the
+   * ACTUAL event positions (first chord to its own repeat) — never "the end
+   * of the last chord" — so an intentional breath before the progression
+   * comes round again is respected. An explicit loop length overrides it.
+   */
   const repeatMyParts = useCallback(async () => {
     setError('');
-    const snapshot = store.project.tracks
-      .filter((t) => t.name.startsWith('Arrange ') && t.clips.length > 0)
-      .flatMap((t) => t.clips.map((c) => ({ trackId: t.id, clip: { ...c } })));
-    if (snapshot.length === 0) {
+    const sources: Array<{ clip: Clip; trackName: string; instrumentId: string }> = [];
+    for (const track of store.project.tracks) {
+      if (!track.name.startsWith('Arrange ')) continue;
+      for (const clip of track.clips) {
+        sources.push({
+          clip: { ...clip },
+          trackName: track.name,
+          instrumentId: instrument.id,
+        });
+      }
+    }
+    if (sources.length === 0) {
       say('Paste some parts first — then this repeats all of them from the playhead.');
       return;
     }
     setBusy('Repeating your parts…');
     try {
-      const minStart = Math.min(...snapshot.map((s) => s.clip.start));
-      const maxEnd = Math.max(...snapshot.map((s) => s.clip.start + s.clip.duration));
-      const span = Math.max(0.1, maxEnd - minStart);
-      const at = Math.max(0, Math.round(position * 100) / 100);
-      for (let i = 0; i < repeatCount; i++) {
-        const offset = at + i * span;
-        for (const { trackId, clip } of snapshot) {
-          const track = store.project.tracks.find((t) => t.id === trackId);
-          if (!track) continue;
-          const data = await prepareClipData(track, clip);
-          await store.importAudioData(data, clip.name, trackId, offset + (clip.start - minStart), { silent: true });
+      const loopParts: LoopSourcePart[] = sources.map((s, i) => ({
+        id: `${s.trackName}-${i}`,
+        label: s.clip.name,
+        instrumentId: s.trackName,
+        at: s.clip.start,
+        duration: s.clip.duration,
+      }));
+      const manual = Number(manualLoopPeriod);
+      const plan = planLoopRepetition(loopParts, {
+        startAt: position,
+        times: repeatCount,
+        manualPeriod: manualLoopPeriod.trim() !== '' && Number.isFinite(manual) && manual > 0 ? manual : undefined,
+      });
+      // Render each source clip's audio once, then place every repetition at
+      // its EXACT planned position.
+      const audioCache = new Map<string, AudioData>();
+      const sourceById = new Map(loopParts.map((lp, i) => [lp.id, sources[i]]));
+      for (const placement of plan.placements) {
+        const source = sourceById.get(placement.sourceId);
+        if (!source) continue;
+        const track = store.project.tracks.find((t) => t.name === source.trackName);
+        if (!track) continue;
+        let data = audioCache.get(placement.sourceId);
+        if (!data) {
+          data = await prepareClipData(track, source.clip);
+          audioCache.set(placement.sourceId, data);
         }
+        await store.importAudioData(data, source.clip.name, track.id, placement.newAt, { silent: true });
       }
-      say(`Repeated your parts ${repeatCount} time${repeatCount === 1 ? '' : 's'} from ${formatSpokenTime(at)}. Piano, strings, bass, guitar, drums and loops — all of them.`);
+      const periodText = plan.periodSource === 'manual'
+        ? `your loop length of ${plan.period.toFixed(3)} seconds`
+        : plan.periodSource === 'repeat'
+          ? `a loop of ${plan.period.toFixed(3)} seconds, measured from your own parts`
+          : `a loop of ${plan.period.toFixed(3)} seconds, measured from the gaps in your parts`;
+      say(`Repeated your parts ${repeatCount} time${repeatCount === 1 ? '' : 's'} from ${formatSpokenTime(position)} — ${periodText}. Every gap stayed exactly as you set it.`);
     } catch (e) {
       fail((e as Error).message || 'Could not repeat your parts');
     } finally {
       setBusy('');
     }
-  }, [fail, position, repeatCount, say, store]);
+  }, [fail, instrument.id, manualLoopPeriod, position, repeatCount, say, store]);
+
+  /* ------------------------------------------------------ MIDI copy & paste */
+
+  /** Copies every chord/note part of the chosen source instrument — with its
+   *  exact timing and octave — ready to paste on another instrument. */
+  const copyInstrumentParts = useCallback(() => {
+    const source = arrangeInstrumentById(copySourceInstrumentId);
+    const parts = (store.project.arrangeParts ?? [])
+      .filter((p) => p.instrumentId === source.id && (p.kind === 'chord' || p.kind === 'note'))
+      .sort((a, b) => a.at - b.at);
+    if (parts.length === 0) {
+      say(`Nothing is pasted on ${source.label.toLowerCase()} yet — paste some parts there first.`);
+      return;
+    }
+    setCopiedParts(parts.map((p) => ({ ...p, notes: p.notes?.map((n) => ({ ...n })) })));
+    say(`Copied ${parts.length} part${parts.length === 1 ? '' : 's'} from ${source.label.toLowerCase()}. Choose the instrument to paste to, then choose the octave mode.`);
+  }, [copySourceInstrumentId, say, store]);
+
+  /** Pastes the copied progression onto the destination instrument. */
+  const pasteCopiedParts = useCallback(async () => {
+    if (!copiedParts || copiedParts.length === 0) return;
+    setError('');
+    const destination = arrangeInstrumentById(instrumentId);
+    if (destination.id === 'drums' || destination.id === 'tabla') {
+      fail('Choose a melodic instrument to paste a chord progression to — piano, strings, bass, guitar or a solo voice.');
+      return;
+    }
+    const destinationOctave = pasteMode === 'destination'
+      ? destOctave
+      : instrumentOctave(destination, octaves);
+    setBusy(`Pasting ${copiedParts.length} parts to ${destination.label.toLowerCase()}…`);
+    try {
+      const specs = buildPasteParts(copiedParts, {
+        pasteAt: position,
+        mode: pasteMode,
+        destinationOctave,
+      });
+      const track = resolveArrangeTrack(arrangeTrackName(destination));
+      if (!track) throw new Error('Could not create the arrangement track');
+      const entries: ArrangePart[] = [];
+      let index = 0;
+      for (const spec of specs) {
+        const card = cardFromStoredPart({
+          kind: spec.notes.length === 1 && copiedParts.find((p) => p.id === spec.sourceId)?.kind === 'note' ? 'note' : 'chord',
+          rootPc: copiedParts.find((p) => p.id === spec.sourceId)?.rootPc ?? 0,
+          chordType: copiedParts.find((p) => p.id === spec.sourceId)?.chordType,
+        });
+        if (!card) continue;
+        // The octave each pasted part renders at: its own (mode A) or the
+        // destination's selected octave (mode B).
+        const renderOctave = pasteMode === 'preserve'
+          ? spec.octave ?? undefined
+          : destinationOctave ?? undefined;
+        const data = await renderArrangeCard(card, {
+          instrument: destination,
+          styleId,
+          section: 'mainA',
+          tempo,
+          octave: renderOctave,
+        });
+        await store.importAudioData(data, spec.label, track.id, spec.at, { silent: true });
+        entries.push({
+          id: `part-${Date.now().toString(36)}-c${index}`,
+          instrumentId: destination.id,
+          kind: card.kind === 'note' ? 'note' : 'chord',
+          label: spec.label,
+          rootPc: card.chord.root,
+          chordType: card.kind === 'chord' ? card.chord.type : undefined,
+          at: spec.at,
+          duration: spec.duration,
+          octave: pasteMode === 'preserve' ? spec.octave : destinationOctave ?? undefined,
+          notes: spec.notes,
+        });
+        index++;
+      }
+      recordParts(entries);
+      const modeText = pasteMode === 'preserve'
+        ? 'with their original octaves'
+        : `in ${destination.label.toLowerCase()} octave ${destinationOctave}`;
+      say(`Pasted ${entries.length} part${entries.length === 1 ? '' : 's'} to ${destination.label.toLowerCase()} at ${formatSpokenTime(position)}, ${modeText}. Every gap between the chords stayed exactly as it was.`);
+    } catch (e) {
+      fail((e as Error).message || 'Could not paste the progression');
+    } finally {
+      setBusy('');
+    }
+  }, [copiedParts, destOctave, fail, instrumentId, octaves, pasteMode, position, recordParts, resolveArrangeTrack, say, store, styleId, tempo]);
+
+  /* ------------------------------------------------- tidy + timing editing */
+
+  /**
+   * Merges one instrument's many pasted clips into a single clean clip,
+   * keeping every part at its EXACT millisecond position. Explicit only — it
+   * never runs on its own, and nothing is lost unless the user asks.
+   */
+  const tidyInstrumentClips = useCallback(async (instrumentKey: string, label: string, trackName: string) => {
+    setError('');
+    const track = store.project.tracks.find((t) => t.name === trackName);
+    if (!track || track.clips.length < 2) {
+      say(`${label} has nothing to tidy yet — it is already one clean track.`);
+      return;
+    }
+    setBusy(`Tidying ${label.toLowerCase()} clips…`);
+    try {
+      const clips = [...track.clips].sort((a, b) => a.start - b.start);
+      const minStart = clips[0].start;
+      const maxEnd = Math.max(...clips.map((c) => c.start + c.duration));
+      const sampleRate = 44100;
+      const totalLength = Math.ceil((maxEnd - minStart) * sampleRate);
+      const left = new Float32Array(totalLength);
+      const right = new Float32Array(totalLength);
+      for (const clip of clips) {
+        const data = await prepareClipData(track, clip);
+        const offset = Math.round((clip.start - minStart) * sampleRate);
+        for (let c = 0; c < data.channels.length && c < 2; c++) {
+          const target = c === 0 ? left : right;
+          const src = data.channels[c];
+          for (let i = 0; i < src.length && offset + i < target.length; i++) {
+            target[offset + i] += src[i];
+          }
+        }
+      }
+      for (const clip of clips) store.deleteClip(clip.id);
+      const merged = { channels: [left, right], sampleRate, length: totalLength } as AudioData;
+      await store.importAudioData(merged, `${label} arrangement`, track.id, minStart, { silent: true });
+      const freshTrack = store.project.tracks.find((t) => t.id === track.id);
+      const mergedClip = freshTrack?.clips.find((c) => c.start === minStart);
+      // Parts keep their exact positions; their clip now points at the tidy clip.
+      store.updateProject((p) => {
+        p.arrangeParts = (p.arrangeParts ?? []).map((part) =>
+          part.instrumentId === instrumentKey && part.clipId
+            ? { ...part, clipId: mergedClip?.id ?? part.clipId }
+            : part,
+        );
+        return p;
+      }, false);
+      say(`${label} is now one clean clip from ${formatSpokenTime(minStart)} to ${formatSpokenTime(maxEnd)}. Every part stayed at its exact time.`);
+    } catch (e) {
+      fail((e as Error).message || 'Could not tidy the clips');
+    } finally {
+      setBusy('');
+    }
+  }, [fail, say, store]);
+
+  /** Millisecond-exact retiming of one pasted part — never quantised. */
+  const retimePart = useCallback((part: ArrangePart, nextStart: number) => {
+    const at = exactPosition(nextStart);
+    if (part.clipId) store.updateClip(part.clipId, { start: at });
+    store.updateProject((p) => {
+      p.arrangeParts = (p.arrangeParts ?? []).map((candidate) =>
+        candidate.id === part.id ? { ...candidate, at } : candidate,
+      );
+      return p;
+    }, false);
+  }, [store]);
+
+  /** Retiming from the parts list: moves the clip AND its part record, exactly. */
+  const retimeClipAndPart = useCallback((clip: Clip, nextStart: number) => {
+    const at = exactPosition(nextStart);
+    const previousStart = clip.start;
+    store.updateClip(clip.id, { start: at });
+    store.updateProject((p) => {
+      p.arrangeParts = (p.arrangeParts ?? []).map((candidate) =>
+        candidate.clipId === clip.id || (!candidate.clipId && candidate.label === clip.name && candidate.at === previousStart)
+          ? { ...candidate, at, clipId: clip.id }
+          : candidate,
+      );
+      return p;
+    }, false);
+  }, [store]);
 
   /* ----------------------------------------------------------- track mix */
 
@@ -783,6 +1052,29 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
               </select>
             </label>
 
+            {instrument.defaultOctave !== null ? (
+              <div className="stack" role="group" aria-label={`${instrument.label} octave`}>
+                <label className="field">
+                  <span>{instrument.label} octave: {currentOctave}</span>
+                  <select aria-label={`Octave for ${instrument.label}`} value={currentOctave ?? 4}
+                    onChange={(e) => changeOctave(instrument.id, Number(e.target.value))}>
+                    {OCTAVE_OPTIONS.map((o) => <option key={o} value={o}>Octave {o}</option>)}
+                  </select>
+                </label>
+                <div className="btn-row">
+                  <button type="button" className="btn btn-xs" aria-label={`${instrument.label} octave down`}
+                    disabled={(currentOctave ?? 4) <= 1}
+                    onClick={() => changeOctave(instrument.id, (currentOctave ?? 4) - 1)}>Octave down</button>
+                  <button type="button" className="btn btn-xs" aria-label={`${instrument.label} octave up`}
+                    disabled={(currentOctave ?? 4) >= 8}
+                    onClick={() => changeOctave(instrument.id, (currentOctave ?? 4) + 1)}>Octave up</button>
+                </div>
+                <p className="hint">Each instrument keeps its own octave — changing {instrument.label.toLowerCase()} never changes any other instrument.</p>
+              </div>
+            ) : (
+              <p className="hint">{instrument.label} plays at its natural pitch — drums have no octave setting.</p>
+            )}
+
             {isDrumInstrument ? (
               <>
                 <label className="field">
@@ -914,6 +1206,12 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
                         onClick={() => store.toggleMute(track.id)}>
                         {track.muted ? 'Unmute' : 'Mute'}
                       </button>
+                      <button type="button" className="btn btn-xs"
+                        aria-label={`Tidy ${row.label} clips into one`}
+                        disabled={busy !== '' || track.clips.length < 2}
+                        onClick={() => { void tidyInstrumentClips(row.id, row.label, row.trackName); }}>
+                        Tidy clips ({track.clips.length})
+                      </button>
                       <details>
                         <summary>Sound shape for {row.label.toLowerCase()}</summary>
                         <label className="field">
@@ -949,15 +1247,35 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
             })}
 
             {pastedParts.length > 0 && (
-              <ul className="region-list" aria-label="Pasted parts">
-                {pastedParts.map(({ clip, track }) => (
-                  <li key={clip.id} className="merge-item">
-                    <span>{track.name.replace(/^Arrange /, '')} — {clip.name} · {formatTime(clip.start)}</span>
-                    <button type="button" className="btn btn-xs" aria-label={`Remove ${clip.name} at ${formatSpokenTime(clip.start)}`}
-                      onClick={() => removeClip(clip, track)}>Remove</button>
-                  </li>
-                ))}
-              </ul>
+              <div role="group" aria-label="Pasted parts by instrument">
+                <p className="hint">Parts are grouped under their own instrument. Open or close each group, and set any part's start to the exact millisecond — it is never snapped or corrected.</p>
+                {mixRows.filter((row) => pastedParts.some(({ track }) => track.name === row.trackName)).map((row) => {
+                  const rows = pastedParts.filter(({ track }) => track.name === row.trackName);
+                  return (
+                    <details key={row.id} open>
+                      <summary>{row.label} — {rows.length} part{rows.length === 1 ? '' : 's'}</summary>
+                      <ul className="region-list" aria-label={`${row.label} pasted parts`}>
+                        {rows.map(({ clip, track }) => (
+                          <li key={clip.id} className="merge-item">
+                            <span>{clip.name} · {formatTime(clip.start)}</span>
+                            <label className="field">
+                              <span>Start time (seconds)</span>
+                              <input type="number" min={0} step={0.001} value={clip.start}
+                                aria-label={`Start time of ${clip.name} in seconds, 0.001 equals one millisecond`}
+                                onChange={(e) => {
+                                  const value = Number(e.target.value);
+                                  if (Number.isFinite(value) && value >= 0) retimeClipAndPart(clip, value);
+                                }} />
+                            </label>
+                            <button type="button" className="btn btn-xs" aria-label={`Remove ${clip.name} at ${formatSpokenTime(clip.start)}`}
+                              onClick={() => removeClip(clip, track)}>Remove</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  );
+                })}
+              </div>
             )}
             {pastedParts.length === 0 && (
               <p className="hint">Nothing pasted yet. Copy a card, move the playhead, and paste it — it plays right there.</p>
@@ -965,7 +1283,54 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
           </fieldset>
 
           <fieldset>
-            <legend>8 · Layer with the piano</legend>
+            <legend>8 · MIDI copy and paste</legend>
+            <p className="hint">Copy the exact chord timing from one instrument and paste it on the instrument chosen above — every millisecond gap between the chords stays exactly the same.</p>
+            <label className="field">
+              <span>Copy parts from</span>
+              <select aria-label="Copy parts from instrument" value={copySourceInstrumentId}
+                onChange={(e) => setCopySourceInstrumentId(e.target.value)}>
+                {ARRANGE_INSTRUMENTS.filter((i) => i.defaultOctave !== null)
+                  .map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
+              </select>
+            </label>
+            <button type="button" className="btn" aria-label={`Copy ${arrangeInstrumentById(copySourceInstrumentId).label} parts`}
+              onClick={copyInstrumentParts}>
+              Copy parts
+            </button>
+            {copiedParts && (
+              <p className="hint">{copiedParts.length} part{copiedParts.length === 1 ? '' : 's'} copied, ready for {instrument.label.toLowerCase()}.</p>
+            )}
+            <div className="stack" role="radiogroup" aria-label="Octave mode for pasting">
+              <label className="check">
+                <input type="radio" name="arrange-paste-octave-mode" checked={pasteMode === 'preserve'}
+                  onChange={() => { setPasteMode('preserve'); say('Paste mode: preserve original octaves — every chord keeps its own octave'); }} />
+                Preserve original octaves
+              </label>
+              <label className="check">
+                <input type="radio" name="arrange-paste-octave-mode" checked={pasteMode === 'destination'}
+                  onChange={() => { setPasteMode('destination'); say(`Paste mode: use destination octave — chords move to octave ${destOctave}`); }} />
+                Use destination octave
+              </label>
+            </div>
+            {pasteMode === 'destination' && instrument.defaultOctave !== null && (
+              <label className="field">
+                <span>Destination octave for {instrument.label}</span>
+                <select aria-label={`Destination octave for ${instrument.label}`} value={destOctave}
+                  onChange={(e) => { const value = Number(e.target.value); setDestOctave(value); say(`Destination octave ${value}`); }}>
+                  {OCTAVE_OPTIONS.map((o) => <option key={o} value={o}>Octave {o}</option>)}
+                </select>
+              </label>
+            )}
+            <button type="button" className="btn btn-primary"
+              aria-label={`Paste ${copiedParts?.length ?? 0} copied parts to ${instrument.label} at ${formatSpokenTime(position)}`}
+              disabled={!copiedParts || busy !== ''}
+              onClick={() => { void pasteCopiedParts(); }}>
+              Paste progression here
+            </button>
+          </fieldset>
+
+          <fieldset>
+            <legend>9 · Layer with the piano</legend>
             <p className="hint">Wherever you pasted the piano, this adds the SAME chords on another instrument — D major piano becomes D major strings at the same time. You can still place parts one by one yourself.</p>
             <label className="field">
               <span>Instrument to add</span>
@@ -982,8 +1347,14 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
           </fieldset>
 
           <fieldset>
-            <legend>9 · Repeat my parts</legend>
-            <p className="hint">When everything is pasted — piano, strings, bass, guitar, drums, loops — this plays the whole arrangement again from the playhead, as many times as you choose.</p>
+            <legend>10 · Repeat my parts</legend>
+            <p className="hint">When everything is pasted — piano, strings, bass, guitar, drums, loops — this plays the whole arrangement again from the playhead. The loop is measured from your own parts, so the breath before the progression comes round again is kept exactly as you set it.</p>
+            <label className="field">
+              <span>Loop length in seconds (blank = measured from your parts)</span>
+              <input type="number" min={0} step={0.001} value={manualLoopPeriod} placeholder="automatic"
+                aria-label="Loop length in seconds, blank means automatic"
+                onChange={(e) => setManualLoopPeriod(e.target.value)} />
+            </label>
             <button type="button" className="btn btn-primary"
               aria-label={repeatCount > 1 ? `Repeat my parts ${repeatCount} times from ${formatSpokenTime(position)}` : `Repeat my parts from ${formatSpokenTime(position)}`}
               disabled={busy !== ''}

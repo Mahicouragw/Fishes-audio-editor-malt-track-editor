@@ -14,10 +14,10 @@
  *  - solo instruments (flute, sitar, violin…) and the single root-note card
  *    render through the instrument engine's sampled voices.
  */
-import type { AudioData, MusicalKey } from '../types';
+import type { AudioData, MidiNoteEvent, MusicalKey } from '../types';
 import type { ChordType, DetectedChord, PartVolumes, Section } from './arranger';
 import type { DrumPad } from './drumPads';
-import { chordTones, NOTE_NAMES } from './arranger';
+import { chordTones, NOTE_NAMES, transposeChord } from './arranger';
 import { chordTypeForKeyScale, getScaleDef, keyToPitchClass } from './scales';
 import { audioData, applyFades } from './dsp';
 import { instrumentEngine } from './instrumentEngine';
@@ -127,19 +127,49 @@ export interface ArrangeInstrumentOption {
   label: string;
   /** Which rendering path this instrument uses. */
   part: 'piano' | 'strings' | 'bass' | 'guitar' | 'drums' | 'tabla' | 'solo';
+  /**
+   * The octave this instrument's default voicing sits in (1..8), or null for
+   * percussion, where an octave means nothing.
+   */
+  defaultOctave: number | null;
 }
 
 export const ARRANGE_INSTRUMENTS: ArrangeInstrumentOption[] = [
-  { id: 'piano', label: 'Piano', part: 'piano' },
-  { id: 'strings', label: 'Strings', part: 'strings' },
-  { id: 'bass', label: 'Bass', part: 'bass' },
-  { id: 'guitar', label: 'Guitar', part: 'guitar' },
-  { id: 'tabla', label: 'Tabla', part: 'tabla' },
-  { id: 'drums', label: 'Drums', part: 'drums' },
-  { id: 'flute', label: 'Flute', part: 'solo' },
-  { id: 'sitar', label: 'Sitar', part: 'solo' },
-  { id: 'violin-section', label: 'Violin section', part: 'solo' },
+  { id: 'piano', label: 'Piano', part: 'piano', defaultOctave: 4 },
+  { id: 'strings', label: 'Strings', part: 'strings', defaultOctave: 4 },
+  { id: 'bass', label: 'Bass', part: 'bass', defaultOctave: 2 },
+  { id: 'guitar', label: 'Guitar', part: 'guitar', defaultOctave: 3 },
+  { id: 'tabla', label: 'Tabla', part: 'tabla', defaultOctave: null },
+  { id: 'drums', label: 'Drums', part: 'drums', defaultOctave: null },
+  { id: 'flute', label: 'Flute', part: 'solo', defaultOctave: 4 },
+  { id: 'sitar', label: 'Sitar', part: 'solo', defaultOctave: 4 },
+  { id: 'violin-section', label: 'Violin section', part: 'solo', defaultOctave: 4 },
 ];
+
+/** The octaves the selector offers — 1 to 8, as asked. */
+export const OCTAVE_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+export function clampOctave(octave: number): number {
+  return Math.max(1, Math.min(8, Math.round(Number.isFinite(octave) ? octave : 4)));
+}
+
+/** The MIDI note of pitch class `pc` (0..11) in the given octave (C4 = 60). */
+export function noteMidiForOctave(pc: number, octave: number): number {
+  const safePc = ((pc % 12) + 12) % 12;
+  return Math.max(21, Math.min(108, 12 * (clampOctave(octave) + 1) + safePc));
+}
+
+/**
+ * The octave the user chose for this instrument (1..8), or null when the
+ * instrument is percussion. Falls back to the instrument's own default.
+ */
+export function instrumentOctave(
+  instrument: ArrangeInstrumentOption,
+  selected: Record<string, number> | undefined,
+): number | null {
+  if (instrument.defaultOctave === null) return null;
+  return clampOctave(selected?.[instrument.id] ?? instrument.defaultOctave);
+}
 
 export function arrangeInstrumentById(id: string): ArrangeInstrumentOption {
   return ARRANGE_INSTRUMENTS.find((i) => i.id === id) ?? ARRANGE_INSTRUMENTS[0];
@@ -162,6 +192,12 @@ export interface RenderCardOptions {
   section?: Section;
   tempo: number;
   sampleRate?: number;
+  /**
+   * The instrument's selected octave (1..8). The voicing is moved to this
+   * octave without changing the chord's internal intervals. Omitted → the
+   * instrument's own default voicing.
+   */
+  octave?: number;
 }
 
 /** One bar of 4/4 at the given tempo, in seconds. */
@@ -225,6 +261,9 @@ export async function renderArrangeCard(card: ArrangeCard, options: RenderCardOp
   const dur = bar + tail;
   const section: Section = options.section ?? 'mainA';
   const style = options.styleId ?? 'piano-ballad';
+  // Octave shift relative to this instrument's own default voicing — chord
+  // intervals inside the voicing are untouched.
+  const octaveShift = octaveShiftSemitones(options.instrument, options.octave);
 
   if (card.kind === 'note' || options.instrument.part === 'solo') {
     // A single sampled voice: the root note, or the chord tones for solo
@@ -234,9 +273,9 @@ export async function renderArrangeCard(card: ArrangeCard, options: RenderCardOp
       : soloInstrumentIdForPart(options.instrument.part);
     const notes: Array<{ midi: number; velocity: number; startTime: number; duration: number }> =
       card.kind === 'note'
-        ? [{ midi: 60 + card.chord.root, velocity: 0.9, startTime: 0, duration: dur }]
+        ? [{ midi: noteMidiForOctave(card.chord.root, options.octave ?? options.instrument.defaultOctave ?? 4), velocity: 0.9, startTime: 0, duration: dur }]
         : chordTones(card.chord).piano.slice(0, 3).map((midi) => ({
-            midi,
+            midi: clampMidi(midi + octaveShift),
             velocity: 0.85,
             startTime: 0,
             duration: dur,
@@ -261,7 +300,7 @@ export async function renderArrangeCard(card: ArrangeCard, options: RenderCardOp
     engine.setVolumes(isolated);
     const rendered = await engine.renderToAudioData(
       dur,
-      [{ time: 0, chord: card.chord, style, section }],
+      [{ time: 0, chord: shiftChord(card.chord, octaveShift), style, section }],
       sampleRate,
     );
     return applyEdgeFades(rendered, tail);
@@ -321,6 +360,46 @@ export function cardFromStoredPart(part: {
     chord,
     degree: 1,
   };
+}
+
+function clampMidi(midi: number): number {
+  return Math.max(21, Math.min(108, Math.round(midi)));
+}
+
+/** Semitones to move this instrument's default voicing to the selected octave. */
+export function octaveShiftSemitones(instrument: ArrangeInstrumentOption, octave: number | undefined): number {
+  if (instrument.defaultOctave === null || octave === undefined) return 0;
+  return (clampOctave(octave) - instrument.defaultOctave) * 12;
+}
+
+/** The same chord, moved up or down by octaves — intervals untouched. */
+function shiftChord(chord: DetectedChord, semitones: number): DetectedChord {
+  return semitones === 0 ? chord : transposeChord(chord, semitones);
+}
+
+/**
+ * The MIDI note events of one card at the given instrument octave — the
+ * musician's material, stored on every pasted part so copy/paste/repeat can
+ * preserve it exactly. `at` is relative to the part start, full precision.
+ */
+export function buildCardNoteEvents(
+  card: ArrangeCard,
+  instrument: ArrangeInstrumentOption,
+  octave: number | null,
+  durationSeconds: number,
+): MidiNoteEvent[] {
+  const effectiveOctave = octave ?? instrument.defaultOctave ?? 4;
+  const shift = octaveShiftSemitones(instrument, octave ?? undefined);
+  if (card.kind === 'note') {
+    return [{ midi: noteMidiForOctave(card.chord.root, effectiveOctave), at: 0, duration: durationSeconds }];
+  }
+  const tones = chordTones(card.chord);
+  const voicing = tones.piano.slice(0, 4);
+  return voicing.map((midi) => ({
+    midi: clampMidi(midi + shift),
+    at: 0,
+    duration: durationSeconds,
+  }));
 }
 
 function soloInstrumentIdForPart(part: ArrangeInstrumentOption['part']): string {

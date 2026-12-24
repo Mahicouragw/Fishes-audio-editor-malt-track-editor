@@ -107,3 +107,85 @@ describe('arrange helpers', () => {
     expect(ids).toContain('guitar');
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * Independent octave selection (MASTER PROMPT §3)                    *
+ * ------------------------------------------------------------------ */
+import {
+  OCTAVE_OPTIONS,
+  buildCardNoteEvents,
+  clampOctave,
+  instrumentOctave,
+  noteMidiForOctave,
+  octaveShiftSemitones,
+} from './arrangeCards';
+import { chordTones } from './arranger';
+
+describe('octave selection is per instrument and never leaks across', () => {
+  it('offers octaves 1 to 8 only', () => {
+    expect(OCTAVE_OPTIONS).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(clampOctave(0)).toBe(1);
+    expect(clampOctave(9)).toBe(8);
+    expect(clampOctave(3.4)).toBe(3);
+  });
+
+  it('every melodic instrument has its own default; drums have none', () => {
+    expect(arrangeInstrumentById('piano').defaultOctave).toBe(4);
+    expect(arrangeInstrumentById('strings').defaultOctave).toBe(4);
+    expect(arrangeInstrumentById('bass').defaultOctave).toBe(2);
+    expect(arrangeInstrumentById('guitar').defaultOctave).toBe(3);
+    expect(arrangeInstrumentById('drums').defaultOctave).toBeNull();
+    expect(arrangeInstrumentById('tabla').defaultOctave).toBeNull();
+  });
+
+  it('one instrument changing octave never changes another', () => {
+    const selected = { piano: 3, bass: 1 };
+    expect(instrumentOctave(arrangeInstrumentById('piano'), selected)).toBe(3);
+    expect(instrumentOctave(arrangeInstrumentById('bass'), selected)).toBe(1);
+    expect(instrumentOctave(arrangeInstrumentById('strings'), selected)).toBe(4); // untouched
+    expect(instrumentOctave(arrangeInstrumentById('drums'), selected)).toBeNull();
+  });
+
+  it('noteMidiForOctave uses the C4 = 60 convention and stays in piano range', () => {
+    expect(noteMidiForOctave(0, 4)).toBe(60);   // C4
+    expect(noteMidiForOctave(0, 3)).toBe(48);   // C3
+    expect(noteMidiForOctave(0, 2)).toBe(36);   // C2
+    expect(noteMidiForOctave(0, 1)).toBe(24);
+    expect(noteMidiForOctave(11, 1)).toBe(35);
+    expect(noteMidiForOctave(0, 8)).toBe(108);  // clamped to the top of a piano
+    expect(noteMidiForOctave(0, 1)).toBeGreaterThanOrEqual(21);
+  });
+
+  it('octaveShiftSemitones is whole octaves relative to the instrument default', () => {
+    const piano = arrangeInstrumentById('piano');
+    expect(octaveShiftSemitones(piano, 4)).toBe(0);
+    expect(octaveShiftSemitones(piano, 3)).toBe(-12);
+    expect(octaveShiftSemitones(arrangeInstrumentById('bass'), 3)).toBe(12);
+    expect(octaveShiftSemitones(arrangeInstrumentById('drums'), 3)).toBe(0);
+  });
+
+  it('buildCardNoteEvents writes exact note starts at zero and keeps intervals', () => {
+    const cMinor = scaleCards('C', 'minor')[0];
+    const events4 = buildCardNoteEvents(cMinor, arrangeInstrumentById('piano'), 4, 2);
+    const events2 = buildCardNoteEvents(cMinor, arrangeInstrumentById('piano'), 2, 2);
+    expect(events4.length).toBeGreaterThan(0);
+    // every chord tone starts together, full duration, exact numbers
+    for (const e of events4) {
+      expect(e.at).toBe(0);
+      expect(e.duration).toBe(2);
+    }
+    // same intervals, two octaves lower — rhythm untouched
+    expect(events2.map((e) => e.midi)).toEqual(events4.map((e) => e.midi - 24));
+    const tones = chordTones(cMinor.chord).piano.slice(0, 4).map((m) => m % 12);
+    expect(events4.map((e) => e.midi % 12)).toEqual(tones);
+  });
+
+  it('a solo note card renders at the chosen octave', () => {
+    const cards = scaleCards('C', 'minor');
+    const noteCard = cards.find((c) => c.kind === 'note')!;
+    const events3 = buildCardNoteEvents(noteCard, arrangeInstrumentById('flute'), 3, 1);
+    const events5 = buildCardNoteEvents(noteCard, arrangeInstrumentById('flute'), 5, 1);
+    expect(events3).toHaveLength(1);
+    expect(events5[0].midi - events3[0].midi).toBe(24);
+  });
+});
