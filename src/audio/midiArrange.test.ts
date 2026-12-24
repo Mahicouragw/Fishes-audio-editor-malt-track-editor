@@ -211,3 +211,49 @@ describe('timing primitives', () => {
     expect(notesAtDestinationOctave(notes, undefined, 2)).toEqual(notes);
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * Drum pad repetition — "two times in one bar" + each pad's own speed *
+ * ------------------------------------------------------------------ */
+import { normalisePadSettings, padPatternDuration, planPadHits } from './midiArrange';
+
+describe('drum pads: times per bar and personal speed, exactly', () => {
+  it('"two times in one bar" strikes at the start and the half — exact positions', () => {
+    const hits = planPadHits({ at: 0.137, barSeconds: 2.4, hitsPerBar: 2, speed: 1 });
+    expect(hits).toHaveLength(2);
+    expect(hits[0]).toBe(0.137);                       // exact start
+    expect(hits[1] - hits[0]).toBeCloseTo(1.2, 12);    // exactly half a bar later
+  });
+
+  it('three hits at 1.5× speed squeeze only this pad — spacing bar / speed / hits', () => {
+    const hits = planPadHits({ at: 0, barSeconds: 2.4, hitsPerBar: 3, speed: 1.5 });
+    expect(hits).toHaveLength(3);
+    expect(hits[1] - hits[0]).toBeCloseTo(2.4 / 1.5 / 3, 12);
+    expect(hits[2] - hits[1]).toBeCloseTo(2.4 / 1.5 / 3, 12); // even, zero drift
+  });
+
+  it('eight hits across a bar stay evenly spaced with no accumulated drift', () => {
+    const hits = planPadHits({ at: 0.5, barSeconds: 3, hitsPerBar: 8, speed: 1 });
+    expect(hits).toHaveLength(8);
+    for (let i = 1; i < hits.length; i++) {
+      expect(hits[i] - hits[i - 1]).toBeCloseTo(3 / 8, 12);
+    }
+    expect(hits[7]).toBeCloseTo(0.5 + 7 * (3 / 8), 12);
+  });
+
+  it('settings are clamped to what can really be played', () => {
+    expect(normalisePadSettings({ hitsPerBar: 0, speed: 1 })).toEqual({ hitsPerBar: 1, speed: 1 });
+    expect(normalisePadSettings({ hitsPerBar: 99, speed: 99 })).toEqual({ hitsPerBar: 8, speed: 2 });
+    expect(normalisePadSettings({ hitsPerBar: 2, speed: 0.01 })).toEqual({ hitsPerBar: 2, speed: 0.5 });
+    expect(normalisePadSettings(undefined)).toEqual({ hitsPerBar: 1, speed: 1 });
+    expect(planPadHits({ at: -5, barSeconds: 0, hitsPerBar: 1, speed: 1 })[0]).toBe(0);
+  });
+
+  it('clip length covers the pad\'s own bar and the hit\'s natural ring-out', () => {
+    expect(padPatternDuration({ barSeconds: 2.4, hitsPerBar: 2, speed: 1, hitDurationSeconds: 0.3 })).toBeCloseTo(2.4, 12);
+    expect(padPatternDuration({ barSeconds: 2.4, hitsPerBar: 2, speed: 2, hitDurationSeconds: 0.3 })).toBeCloseTo(1.2, 12);
+    expect(padPatternDuration({ barSeconds: 2.4, hitsPerBar: 1, speed: 0.5, hitDurationSeconds: 0.3 })).toBeCloseTo(4.8, 12);
+    // A long ringing hit after the last strike is never cut off.
+    expect(padPatternDuration({ barSeconds: 2, hitsPerBar: 4, speed: 1, hitDurationSeconds: 3 })).toBeCloseTo(1.5 + 3, 12);
+  });
+});

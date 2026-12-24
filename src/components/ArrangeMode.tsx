@@ -22,15 +22,20 @@ import {
   previewAriaLabel,
   renderArrangeCard,
   renderDrumPadHit,
+  renderDrumPadPattern,
   scaleCards,
   type ArrangeCard,
   type ArrangeScale,
 } from '../audio/arrangeCards';
 import {
+  HITS_PER_BAR_OPTIONS,
+  PAD_SPEED_OPTIONS,
   buildPasteParts,
   exactPosition,
+  normalisePadSettings,
   planLoopRepetition,
   type LoopSourcePart,
+  type PadPatternSettings,
   type PasteOctaveMode,
 } from '../audio/midiArrange';
 import { STYLES } from '../audio/arranger';
@@ -70,6 +75,9 @@ interface CopiedItem {
   /** Drum details, for pad hits. */
   kitId?: string;
   padMidi?: number;
+  /** Drum pads only: "play it two times in one bar" + this pad's own speed. */
+  hitsPerBar?: number;
+  padSpeed?: number;
   render: () => Promise<AudioData>;
 }
 
@@ -110,6 +118,8 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   const [pasteMode, setPasteMode] = useState<PasteOctaveMode>('preserve');
   const [destOctave, setDestOctave] = useState(4);
   const [manualLoopPeriod, setManualLoopPeriod] = useState('');
+  /** Per-pad "times in one bar" and own speed — each pad independent. */
+  const [padSettings, setPadSettings] = useState<Record<string, PadPatternSettings>>({});
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -413,33 +423,71 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
 
   /* ------------------------------------------------------- drums and tabla */
 
+  /** The pad's own "times in one bar" + personal speed — per pad, per kit. */
+  const padKey = useCallback((pad: DrumPad) => `${drumKitId}:${pad.id}`, [drumKitId]);
+  const settingsForPad = useCallback((pad: DrumPad): PadPatternSettings => {
+    return normalisePadSettings(padSettings[padKey(pad)]);
+  }, [padKey, padSettings]);
+
+  const changePadHits = useCallback((pad: DrumPad, hitsPerBar: number) => {
+    setPadSettings((current) => ({
+      ...current,
+      [padKey(pad)]: normalisePadSettings({ ...current[padKey(pad)], hitsPerBar }),
+    }));
+    say(hitsPerBar === 1
+      ? `${pad.description} plays once in one bar`
+      : `${pad.description} plays ${hitsPerBar} times in one bar`);
+  }, [padKey, say]);
+
+  const changePadSpeed = useCallback((pad: DrumPad, speed: number) => {
+    setPadSettings((current) => ({
+      ...current,
+      [padKey(pad)]: normalisePadSettings({ ...current[padKey(pad)], speed }),
+    }));
+    say(speed === 1
+      ? `${pad.description} speed is the same as the song tempo`
+      : `${pad.description} speed ${speed} times the song tempo`);
+  }, [padKey, say]);
+
   const previewPad = useCallback(async (pad: DrumPad) => {
     setError('');
     setBusy(`Preparing ${pad.description}…`);
     try {
-      const data = await renderDrumPadHit(drumKitId, pad);
+      const settings = settingsForPad(pad);
+      const data = settings.hitsPerBar > 1 || settings.speed !== 1
+        ? await renderDrumPadPattern(drumKitId, pad, { ...settings, barSeconds: bar })
+        : await renderDrumPadHit(drumKitId, pad);
       await playCardAudio(pad.description, data);
     } catch (e) {
       fail((e as Error).message || `Could not play ${pad.description}. Download this drum kit's samples first.`);
     } finally {
       setBusy('');
     }
-  }, [drumKitId, fail, playCardAudio]);
+  }, [bar, drumKitId, fail, playCardAudio, settingsForPad]);
 
   const copyPad = useCallback((pad: DrumPad) => {
+    const settings = settingsForPad(pad);
+    const patterned = settings.hitsPerBar > 1 || settings.speed !== 1;
     setCopied({
       id: `pad-${drumKitId}-${pad.id}`,
       kind: 'drum',
-      label: pad.name,
+      label: settings.hitsPerBar > 1 ? `${pad.name} ×${settings.hitsPerBar}` : pad.name,
       spoken: pad.description,
       trackName: arrangeTrackName(instrument),
       instrumentId: instrument.id,
       kitId: drumKitId,
       padMidi: pad.midi,
-      render: () => renderDrumPadHit(drumKitId, pad),
+      hitsPerBar: settings.hitsPerBar,
+      padSpeed: settings.speed,
+      render: () => patterned
+        ? renderDrumPadPattern(drumKitId, pad, { ...settings, barSeconds: bar })
+        : renderDrumPadHit(drumKitId, pad),
     });
-    say(`Copied ${pad.description}. Play or skip to where you want it, then tap Paste.`);
-  }, [drumKitId, instrument, say]);
+    const patternText = patterned
+      ? ` It will play ${settings.hitsPerBar} time${settings.hitsPerBar === 1 ? '' : 's'} in one bar${settings.speed !== 1 ? `, at speed ${settings.speed}` : ''}.`
+      : '';
+    say(`Copied ${pad.description}.${patternText} Play or skip to where you want it, then tap Paste.`);
+  }, [bar, drumKitId, instrument, say, settingsForPad]);
 
   /* -------------------------------------------------------- track plumbing */
 
@@ -516,11 +564,16 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
               )
             : undefined,
           clipId: clip?.id,
+          hitsPerBar: copied.kind === 'drum' ? copied.hitsPerBar : undefined,
+          padSpeed: copied.kind === 'drum' ? copied.padSpeed : undefined,
         });
       }
       recordParts(entries);
       const times = repeatCount === 1 ? '' : ` ${repeatCount} times, every ${repeatEveryBars} bar${repeatEveryBars === 1 ? '' : 's'}`;
-      say(`Pasted ${copied.label}${times} at ${formatSpokenTime(at)}. It plays there when the song plays.`);
+      const patternText = copied.kind === 'drum' && ((copied.hitsPerBar ?? 1) > 1 || (copied.padSpeed ?? 1) !== 1)
+        ? ` — ${copied.spoken} plays ${(copied.hitsPerBar ?? 1) === 1 ? 'once' : `${copied.hitsPerBar} times`} in one bar${(copied.padSpeed ?? 1) !== 1 ? `, at its own speed ${copied.padSpeed}` : ''}`
+        : '';
+      say(`Pasted ${copied.label}${times} at ${formatSpokenTime(at)}${patternText}. It plays there when the song plays.`);
     } catch (e) {
       fail((e as Error).message || `Could not paste ${copied.label}`);
     } finally {
@@ -1084,17 +1137,34 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
                   </select>
                 </label>
                 <ul className="region-list" aria-label={`Drum sounds for ${kitChoices.find((k) => k.id === drumKitId)?.name ?? drumKitId}`}>
-                  {pads.map((pad) => (
-                    <li key={pad.id} className="merge-item">
-                      <span>{pad.name}{copied?.id === `pad-${drumKitId}-${pad.id}` ? ' · copied' : ''}</span>
-                      <button type="button" className="btn btn-xs" aria-label={`Preview ${pad.description}`}
-                        onClick={() => { void previewPad(pad); }}>Play</button>
-                      <button type="button" className="btn btn-xs" aria-label={`Copy ${pad.description}`}
-                        onClick={() => copyPad(pad)}>Copy</button>
-                    </li>
-                  ))}
+                  {pads.map((pad) => {
+                    const settings = settingsForPad(pad);
+                    return (
+                      <li key={pad.id} className="merge-item">
+                        <span>{pad.name}{copied?.id === `pad-${drumKitId}-${pad.id}` ? ' · copied' : ''}</span>
+                        <button type="button" className="btn btn-xs" aria-label={`Preview ${pad.description}`}
+                          onClick={() => { void previewPad(pad); }}>Play</button>
+                        <button type="button" className="btn btn-xs" aria-label={`Copy ${pad.description}`}
+                          onClick={() => copyPad(pad)}>Copy</button>
+                        <label className="field">
+                          <span>Times in one bar</span>
+                          <select aria-label={`Times in one bar for ${pad.description}`} value={settings.hitsPerBar}
+                            onChange={(e) => changePadHits(pad, Number(e.target.value))}>
+                            {HITS_PER_BAR_OPTIONS.map((n) => <option key={n} value={n}>{n === 1 ? 'once' : `${n} times`}</option>)}
+                          </select>
+                        </label>
+                        <label className="field">
+                          <span>Own speed</span>
+                          <select aria-label={`Speed of ${pad.description}`} value={settings.speed}
+                            onChange={(e) => changePadSpeed(pad, Number(e.target.value))}>
+                            {PAD_SPEED_OPTIONS.map((v) => <option key={v} value={v}>{v === 1 ? 'song tempo' : `${v}× tempo`}</option>)}
+                          </select>
+                        </label>
+                      </li>
+                    );
+                  })}
                 </ul>
-                <p className="hint">Tap Play to hear the drum sound, Copy to take it, then paste it into the song.</p>
+                <p className="hint">Each drum sound can strike as many times in one bar as you like — once, twice, "tin tin" — and each sound has its own speed, faster or slower than the song tempo, without changing any other sound. Tap Play to hear it, Copy to take it, then paste it into the song.</p>
               </>
             ) : (
               <>
@@ -1173,7 +1243,9 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
             </label>
             <button type="button" className="btn btn-primary"
               aria-label={copied
-                ? `Paste ${copied.spoken}${repeatCount > 1 ? ` ${repeatCount} times` : ''} at ${formatSpokenTime(position)}`
+                ? `Paste ${copied.spoken}${copied.kind === 'drum' && ((copied.hitsPerBar ?? 1) > 1 || (copied.padSpeed ?? 1) !== 1)
+                    ? `, ${copied.hitsPerBar ?? 1} time${(copied.hitsPerBar ?? 1) === 1 ? '' : 's'} in one bar${(copied.padSpeed ?? 1) !== 1 ? `, speed ${copied.padSpeed}` : ''}`
+                    : ''}${repeatCount > 1 ? ` ${repeatCount} times` : ''} at ${formatSpokenTime(position)}`
                 : 'Copy a card first'}
               disabled={!copied || busy !== ''}
               onClick={() => { void pasteCopied(); }}>
