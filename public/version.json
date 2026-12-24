@@ -1,9 +1,9 @@
 {
-  "version_name": "1.12.0",
-  "version_code": 280,
+  "version_name": "1.13.0",
+  "version_code": 283,
   "title": "Update to the latest version",
-  "changelog": "- Your millisecond timing is now sacred: pasted and repeated parts keep every hand-set gap exactly - nothing is ever snapped, aligned or corrected behind your back.\n- New Octave 1-8 selector with up and down buttons for EACH instrument - piano octave 3, strings octave 2, bass octave 1 - changing one never moves another.\n- Copy a progression from one instrument and paste it to another with exact timing: keep the original octaves or use the destination octave - announced for TalkBack. Parts are grouped per instrument with a millisecond start editor and a Tidy button; loops repeat from your real gaps, and you can set the loop length yourself.\n- Version code 280 (v1.12.0).",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.12.0/wishes-audio-editor-1.12.0.apk",
+  "changelog": "- Every drum and tabla sound can now strike as many times in one bar as you choose - once, twice, 'tin tin', 'dinner dinner' - each pad keeps its own count, announced for TalkBack.\n- Each pad now has its OWN speed: make the tabla faster or slower than the song tempo without changing any other drum - useful for tabla, dhol and every kit.\n- Hear it first: Play previews the exact pattern before you copy it, and pasted pad patterns keep their exact millisecond positions through repeat and loops.\n- Version code 283 (v1.13.0).",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.13.0/wishes-audio-editor-1.13.0.apk",
   "force_update": false,
-  "sha256": "79f92cdd9f43be590792d34c285767f4a844788b5dbcdb74f7a7c1446b4fc4f3"
+  "sha256": "095ab926fcb4a712c7a0edd06025326b88609a318695cf51875612d4da6d443e"
 }
