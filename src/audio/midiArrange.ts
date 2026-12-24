@@ -221,3 +221,67 @@ export function buildPasteParts(
     };
   });
 }
+
+/* ------------------------------------------------- drum pad repetition */
+
+/** Choices offered to the musician for "how many times in one bar". */
+export const HITS_PER_BAR_OPTIONS = [1, 2, 3, 4, 6, 8] as const;
+/** Choices offered for one pad's own speed (its personal tempo multiplier). */
+export const PAD_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+export interface PadPatternSettings {
+  /** How many times the pad strikes inside one bar — 1..8. */
+  hitsPerBar: number;
+  /** This pad's own speed multiplier — 0.5..2. 1 = exactly the song tempo. */
+  speed: number;
+}
+
+/** Clamps the musician's pad settings to values the app can really play. */
+export function normalisePadSettings(settings: Partial<PadPatternSettings> | undefined): PadPatternSettings {
+  const hits = Math.round(settings?.hitsPerBar ?? 1);
+  const speed = settings?.speed ?? 1;
+  return {
+    hitsPerBar: Number.isFinite(hits) ? Math.max(1, Math.min(8, hits)) : 1,
+    speed: Number.isFinite(speed) ? Math.max(0.5, Math.min(2, speed)) : 1,
+  };
+}
+
+/**
+ * The EXACT strike positions of one pad inside one bar, in seconds from
+ * `at`. "Two times in one bar" puts the strikes at the start and the half —
+ * `at + i * (barSeconds / speed / hitsPerBar)` — pure multiplication, full
+ * floating precision, never rounded or snapped. A pad's speed stretches or
+ * squeezes ITS OWN bar only; other pads and the song tempo are untouched.
+ */
+export function planPadHits(options: {
+  at: number;
+  barSeconds: number;
+  hitsPerBar: number;
+  speed: number;
+}): number[] {
+  const { hitsPerBar, speed } = normalisePadSettings(options);
+  const at = exactPosition(options.at);
+  const barSeconds = Number.isFinite(options.barSeconds) && options.barSeconds > 0 ? options.barSeconds : 2;
+  const spacing = barSeconds / speed / hitsPerBar;
+  const hits: number[] = [];
+  for (let i = 0; i < hitsPerBar; i++) hits.push(at + i * spacing);
+  return hits;
+}
+
+/**
+ * How long one pasted pad-pattern clip lasts: its own (speed-scaled) bar, or
+ * the last strike plus the hit's natural ring-out — whichever is longer.
+ */
+export function padPatternDuration(options: {
+  barSeconds: number;
+  hitsPerBar: number;
+  speed: number;
+  hitDurationSeconds: number;
+}): number {
+  const { hitsPerBar, speed } = normalisePadSettings(options);
+  const barSeconds = Number.isFinite(options.barSeconds) && options.barSeconds > 0 ? options.barSeconds : 2;
+  const hits = planPadHits({ at: 0, barSeconds, hitsPerBar, speed });
+  const last = hits[hits.length - 1];
+  const hitDuration = Number.isFinite(options.hitDurationSeconds) ? Math.max(0, options.hitDurationSeconds) : 0;
+  return Math.max(barSeconds / speed, last + hitDuration);
+}

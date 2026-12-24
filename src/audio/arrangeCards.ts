@@ -15,6 +15,7 @@
  *    render through the instrument engine's sampled voices.
  */
 import type { AudioData, MidiNoteEvent, MusicalKey } from '../types';
+import { padPatternDuration, planPadHits } from './midiArrange';
 import type { ChordType, DetectedChord, PartVolumes, Section } from './arranger';
 import type { DrumPad } from './drumPads';
 import { chordTones, NOTE_NAMES, transposeChord } from './arranger';
@@ -427,4 +428,34 @@ export function previewAriaLabel(card: ArrangeCard): string {
 /** The aria-label of a card's copy button. */
 export function copyAriaLabel(card: ArrangeCard): string {
   return `Copy ${card.spoken}${card.kind === 'note' ? ' note' : ' chord'}`;
+}
+
+/**
+ * One drum pad repeated inside one bar — the musician's "play it two times",
+ * "tin tin", "dinner dinner". The single hit is rendered once, then placed at
+ * the EXACT planned positions (start, half, …). `speed` is this pad's own
+ * tempo multiplier — it never changes the song tempo or any other pad.
+ */
+export async function renderDrumPadPattern(
+  kitId: string,
+  pad: DrumPad,
+  options: { hitsPerBar: number; speed: number; barSeconds: number },
+  sampleRate = 44100,
+): Promise<AudioData> {
+  const hit = await renderDrumPadHit(kitId, pad, sampleRate);
+  const hitDuration = hit.length / hit.sampleRate;
+  const total = padPatternDuration({ ...options, hitDurationSeconds: hitDuration });
+  const length = Math.max(1, Math.ceil(total * sampleRate));
+  const channels = [new Float32Array(length), new Float32Array(length)];
+  const starts = planPadHits({ at: 0, barSeconds: options.barSeconds, hitsPerBar: options.hitsPerBar, speed: options.speed });
+  for (const start of starts) {
+    const offset = Math.round(start * sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const src = hit.channels[Math.min(c, hit.channels.length - 1)];
+      for (let i = 0; i < src.length && offset + i < length; i++) {
+        channels[c][offset + i] += src[i];
+      }
+    }
+  }
+  return applyEdgeFades({ channels, sampleRate, length }, 0.01);
 }

@@ -106,3 +106,47 @@ describe('cardFromStoredPart — rebuilding parts for "match the piano"', () => 
     expect(card.label).toBe('C#');
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * Drum pad patterns — "play it two times in one bar" as real audio   *
+ * ------------------------------------------------------------------ */
+import { renderDrumPadPattern } from './arrangeCards';
+import { padsForKitId } from './drumPads';
+
+describe('drum pad pattern renders the exact strikes the musician chose', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const pad = () => padsForKitId('acoustic-kit')[0]; // Kick
+
+  it('two times in one bar: energy at the start AND exactly at the half', async () => {
+    const sr = 44100;
+    const barSeconds = 2; // 120 BPM
+    const data = await renderDrumPadPattern('acoustic-kit', pad(), { hitsPerBar: 2, speed: 1, barSeconds }, sr);
+    expect(data.sampleRate).toBe(sr);
+    expect(data.length / sr).toBeGreaterThanOrEqual(2 - 1 / sr); // covers the whole bar
+    const ch = data.channels[0];
+    const energy = (from: number, to: number) => {
+      let sum = 0;
+      for (let i = Math.floor(from * sr); i < Math.floor(to * sr); i++) sum += Math.abs(ch[i]);
+      return sum;
+    };
+    expect(energy(0, 0.15)).toBeGreaterThan(1);        // strike one, at 0
+    expect(energy(0.9, 1.1)).toBeGreaterThan(1);      // strike two, at exactly 1.0 (the half)
+    expect(energy(0.3, 0.8)).toBeLessThan(1);         // clear silence between the strikes
+  });
+
+  it('faster pad speed squeezes the strikes together without touching anything else', async () => {
+    const sr = 44100;
+    const data = await renderDrumPadPattern('acoustic-kit', pad(), { hitsPerBar: 2, speed: 2, barSeconds: 2 }, sr);
+    const ch = data.channels[0];
+    const energy = (from: number, to: number) => {
+      let sum = 0;
+      for (let i = Math.floor(from * sr); i < Math.floor(to * sr); i++) sum += Math.abs(ch[i]);
+      return sum;
+    };
+    // 2× speed → strikes at 0 and 0.5, clip only one second long.
+    expect(energy(0, 0.1)).toBeGreaterThan(1);
+    expect(energy(0.45, 0.6)).toBeGreaterThan(1);
+    expect(data.length / sr).toBeLessThan(1.5);
+  });
+});

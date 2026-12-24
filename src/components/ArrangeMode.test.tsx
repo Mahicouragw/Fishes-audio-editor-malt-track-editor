@@ -36,6 +36,23 @@ vi.mock('../audio/mixdown', () => ({
   prepareClipData: vi.fn(async () => audioData([new Float32Array(4410).fill(0.1)], 44100)),
 }));
 
+// Drum pads render through the instrument engine — give it a deterministic hit.
+vi.mock('../audio/instrumentEngine', async () => {
+  const { audioData: make } = await import('../audio/dsp');
+  return {
+    instrumentEngine: {
+      renderToAudioData: vi.fn(async (_events: unknown, _kit: unknown, dur: number, sr: number) => {
+        const n = Math.max(1, Math.ceil(dur * sr));
+        const left = new Float32Array(n);
+        const right = new Float32Array(n);
+        const loud = Math.min(n, Math.ceil(0.1 * sr));
+        for (let i = 0; i < loud; i++) { left[i] = 0.4; right[i] = 0.4; }
+        return make([left, right], sr);
+      }),
+    },
+  };
+});
+
 vi.mock('../audio/arrangeCards', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../audio/arrangeCards')>();
   return {
@@ -544,5 +561,81 @@ describe('MIDI timing, octaves and copy/paste — 1.12', () => {
     expect(starts[2]).toBeCloseTo(10.5, 9);
     expect(starts[3]).toBeCloseTo(12.5, 9);
     expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('your loop length of 4.500 seconds'));
+  });
+});
+
+/* ================================================================== *
+ * 1.13 — drum & tabla pads: "play it two times in one bar" and each  *
+ * pad's own speed — announced, accessible, exact.                    *
+ * ================================================================== */
+describe('drum pads: times per bar and own speed — 1.13', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it('every pad has accessible "times in one bar" and "own speed" controls, announced on change', () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'drums' } });
+    const hits = screen.getByLabelText('Times in one bar for Kick drum') as HTMLSelectElement;
+    expect(hits.value).toBe('1');
+    fireEvent.change(hits, { target: { value: '2' } });
+    expect(store.announce).toHaveBeenCalledWith('Kick drum plays 2 times in one bar');
+    const speed = screen.getByLabelText('Speed of Kick drum') as HTMLSelectElement;
+    expect(speed.value).toBe('1');
+    fireEvent.change(speed, { target: { value: '1.5' } });
+    expect(store.announce).toHaveBeenCalledWith('Kick drum speed 1.5 times the song tempo');
+    // each pad keeps its own settings — snare is untouched
+    expect((screen.getByLabelText('Times in one bar for Snare drum') as HTMLSelectElement).value).toBe('1');
+    expect((screen.getByLabelText('Speed of Snare drum') as HTMLSelectElement).value).toBe('1');
+  });
+
+  it('a tabla bol "tin tin": set Na to two times, copy and paste — labelled, recorded and announced', async () => {
+    const store = makeStore();
+    renderPanel(store, 3);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'tabla' } });
+    fireEvent.change(screen.getByLabelText('Times in one bar for Dayan treble stroke (Na)'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Speed of Dayan treble stroke (Na)'), { target: { value: '2' } });
+    fireEvent.click(screen.getByLabelText('Copy Dayan treble stroke (Na)'));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Copied Dayan treble stroke (Na). It will play 2 times in one bar, at speed 2.'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste Dayan treble stroke \(Na\), 2 times in one bar, speed 2 at 3 seconds/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const call = importAudioData.mock.calls[0] as unknown[];
+    expect(call[1]).toBe('Na ×2');
+    expect(call[3]).toBe(3); // exact position kept
+    const part = (store.project.arrangeParts ?? []).find((p) => p.kind === 'drum')!;
+    expect(part.hitsPerBar).toBe(2);
+    expect(part.padSpeed).toBe(2);
+    expect(part.at).toBe(3);
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Na ×2 at 3 seconds — Dayan treble stroke (Na) plays 2 times in one bar, at its own speed 2'));
+  });
+
+  it('a plain pad (once, song tempo) pastes with its plain name, exactly as before', async () => {
+    const store = makeStore();
+    renderPanel(store, 4);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'drums' } });
+    fireEvent.click(screen.getByLabelText('Copy Kick drum'));
+    fireEvent.click(screen.getByRole('button', { name: /Paste Kick drum at 4 seconds/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    expect((importAudioData.mock.calls[0] as unknown[])[1]).toBe('Kick');
+    const part = (store.project.arrangeParts ?? []).find((p) => p.kind === 'drum')!;
+    expect(part.hitsPerBar).toBe(1);
+    expect(part.padSpeed).toBe(1);
+  });
+
+  it('preview plays the chosen pattern before copying — hear "tin tin" first', async () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    fireEvent.change(screen.getByLabelText('Instrument'), { target: { value: 'tabla' } });
+    fireEvent.change(screen.getByLabelText('Times in one bar for Dayan ringing stroke (Tin)'), { target: { value: '2' } });
+    fireEvent.click(screen.getByLabelText('Preview Dayan ringing stroke (Tin)'));
+    // it played without errors and nothing was pasted yet
+    await waitFor(() => expect(store.announce).not.toHaveBeenCalledWith(expect.stringContaining('Could not play')));
+    expect(importAudioData).not.toHaveBeenCalled();
   });
 });

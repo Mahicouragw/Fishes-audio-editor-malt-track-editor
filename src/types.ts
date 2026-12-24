@@ -506,6 +506,10 @@ export interface ArrangePart {
   notes?: MidiNoteEvent[];
   /** The timeline clip this part became, so timing edits reach the audio too. */
   clipId?: string;
+  /** Drum pads only: how many times this pad strikes inside one bar (1..8). */
+  hitsPerBar?: number;
+  /** Drum pads only: this pad's own speed multiplier (0.5..2) — other pads unaffected. */
+  padSpeed?: number;
 }
 
 /** One MIDI note event. `at` is seconds from the part start — full precision. */
