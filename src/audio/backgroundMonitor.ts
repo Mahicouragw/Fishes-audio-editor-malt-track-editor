@@ -23,6 +23,12 @@ export interface BackgroundMonitorOptions {
   duckLevel?: number;
   /** Optional track ID to exclude from background monitoring (e.g., if replacing a take). */
   excludeTrackId?: string;
+  /**
+   * Clip IDs to leave out of background monitoring — the singer's earlier
+   * vocal takes. Imported audio (the song itself) is never in this set, so a
+   * song that lives on the recording track is still heard while recording.
+   */
+  excludeClipIds?: Set<string>;
   /** Optional override for clip renderer (defaults to `prepareClipData`). */
   prepareClip?: (track: Track, clip: Clip) => Promise<AudioData>;
   /** Optional AudioContext factory (for tests). */
@@ -69,6 +75,7 @@ export interface BackgroundMonitorStartResult {
 export function collectAudibleBackgroundClips(
   project: Project,
   excludeTrackId?: string,
+  excludeClipIds?: Set<string>,
 ): Array<{ track: Track; clip: Clip; effectiveGain: number }> {
   const hasSolo = project.tracks.some((t) => t.solo);
   const items: Array<{ track: Track; clip: Clip; effectiveGain: number }> = [];
@@ -78,6 +85,7 @@ export function collectAudibleBackgroundClips(
     if (hasSolo && !track.solo) continue;
     if (!track.clips.length) continue;
     for (const clip of track.clips) {
+      if (excludeClipIds?.has(clip.id)) continue;
       const effectiveGain = track.volume * clip.gain * harmonyClipFactor(track, clip, project.harmonies);
       if (effectiveGain <= 0) continue;
       items.push({ track, clip, effectiveGain });
@@ -173,8 +181,8 @@ export class BackgroundPlaybackMonitor {
    * captured, instead of inside the timed start. `start()` then reuses these
    * buffers, so the first backing sample lands on the armed timestamp.
    */
-  async prepare(project: Project, options: Pick<BackgroundMonitorOptions, 'excludeTrackId' | 'context'> = {}): Promise<number> {
-    const audible = collectAudibleBackgroundClips(project, options.excludeTrackId);
+  async prepare(project: Project, options: Pick<BackgroundMonitorOptions, 'excludeTrackId' | 'excludeClipIds' | 'context'> = {}): Promise<number> {
+    const audible = collectAudibleBackgroundClips(project, options.excludeTrackId, options.excludeClipIds);
     const context = options.context;
     if (!context || context.state === 'closed' || audible.length === 0) {
       return 0;
@@ -225,7 +233,7 @@ export class BackgroundPlaybackMonitor {
    */
   async start(
     project: Project,
-    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId' | 'context' | 'startAtContextTime'> = {},
+    options: Pick<BackgroundMonitorOptions, 'startAt' | 'duckLevel' | 'excludeTrackId' | 'excludeClipIds' | 'context' | 'startAtContextTime'> = {},
   ): Promise<BackgroundMonitorStartResult> {
     this.stop();
 
