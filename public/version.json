@@ -1,9 +1,9 @@
 {
-  "version_name": "1.13.0",
-  "version_code": 283,
+  "version_name": "1.14.0",
+  "version_code": 286,
   "title": "Update to the latest version",
-  "changelog": "- Every drum and tabla sound can now strike as many times in one bar as you choose - once, twice, 'tin tin', 'dinner dinner' - each pad keeps its own count, announced for TalkBack.\n- Each pad now has its OWN speed: make the tabla faster or slower than the song tempo without changing any other drum - useful for tabla, dhol and every kit.\n- Hear it first: Play previews the exact pattern before you copy it, and pasted pad patterns keep their exact millisecond positions through repeat and loops.\n- Version code 283 (v1.13.0).",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.13.0/wishes-audio-editor-1.13.0.apk",
+  "changelog": "- Fixed: your recordings are never deleted any more - every take you record is kept, and the app says 'Take saved at 5 seconds' calmly so you know it is safe. Replacing an old take is now YOUR choice with a switch, off by default.\n- Fixed: recording now starts EXACTLY where you choose - type 5 seconds in the new Record from field, or move the playhead - the song plays from there and your take is saved there, never from the beginning.\n- The song is always heard while recording, even when it sits on your recording track - only your earlier vocal takes are left out of the monitor. Use playhead button returns the start time to where you are listening.\n- Version code 286 (v1.14.0).",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.14.0/wishes-audio-editor-1.14.0.apk",
   "force_update": false,
-  "sha256": "095ab926fcb4a712c7a0edd06025326b88609a318695cf51875612d4da6d443e"
+  "sha256": "37eaeb026a227389648ffbf675f83300781638a0b31f9c40164a9346ffaadf37"
 }
