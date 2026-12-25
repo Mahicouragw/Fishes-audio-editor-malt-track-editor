@@ -212,8 +212,10 @@ describe('TalkBack & Screen-Reader Accessibility During Voice and Instrument Rec
     });
     await waitFor(() => expect(latestStore.project.recordings).toHaveLength(1));
     expect(monitorStopSpy).toHaveBeenCalled();
-    // Saving a take announces nothing at all.
-    expect(announcements).toEqual([]);
+    // Saving a take gives exactly ONE calm confirmation — the singer must KNOW
+    // the recording was kept (total silence felt like it had been thrown away).
+    expect(announcements).toHaveLength(1);
+    expect(announcements[0]).toContain('Take saved');
 
     // Original backing track volume untouched at 0.90!
     expect(latestStore.project.tracks.find((t) => t.id === backingTrackId)?.volume).toBeCloseTo(0.9, 5);

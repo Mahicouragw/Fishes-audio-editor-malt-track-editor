@@ -11,6 +11,16 @@ import { computeRecordingAlignment, trimAudioHead } from '../audio/recordingSync
 import type { ProjectStore } from '../store/projectStore';
 import { formatTime, type AutoPitchPresetId } from '../types';
 
+/** Natural spoken time — "5 seconds", "1 minute 3 seconds" — never a raw timestamp. */
+function spokenTime(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total} second${total === 1 ? '' : 's'}`;
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  if (rest === 0) return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  return `${minutes} minute${minutes === 1 ? '' : 's'} ${rest} second${rest === 1 ? '' : 's'}`;
+}
+
 /**
  * Voice recording panel.
  *
@@ -50,7 +60,14 @@ export function RecordPanel({
   const [recording, setRecording] = useState(false);
   const [paused, setPaused] = useState(false);
   const [startPosition, setStartPosition] = useState(0);
-  const [replaceTake, setReplaceTake] = useState(true);
+  /**
+   * OFF by default: every take the singer makes is KEPT. A recording is only
+   * ever deleted when the user turns this on themselves — never silently.
+   * (The old default silently deleted the previous take whenever a new one
+   * landed within 0.2 s of it, which singers experienced as "my recording
+   * disappeared".)
+   */
+  const [replaceTake, setReplaceTake] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   /**
@@ -121,13 +138,28 @@ export function RecordPanel({
     .find((t) => t.id === targetTrackId)
     ?.automationRegions?.find((r) => r.scope === 'whole-track')?.autoPitch;
 
+  /**
+   * Earlier vocal TAKES on the target track — these are muted out of the
+   * background monitor so a singer never hears their old takes while recording.
+   * Imported audio (the song itself!) is NEVER excluded: even when the song
+   * sits on the recording track, the singer hears it from the chosen position.
+   */
+  const targetTakeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const take of store.project.recordings) {
+      if (take.trackId === targetTrackId) ids.add(take.id);
+    }
+    return ids;
+  }, [store.project.recordings, targetTrackId]);
+
   const availableBackingCount = useMemo(() => {
     const items = collectAudibleBackgroundClips(
       store.project,
       replaceTake ? targetTrackId || undefined : undefined,
+      targetTakeIds,
     );
     return new Set(items.map((i) => i.track.id)).size;
-  }, [store.project, replaceTake, targetTrackId]);
+  }, [store.project, replaceTake, targetTakeIds, targetTrackId]);
 
   // Keep "place at playhead" in sync unless the user typed a custom value.
   const [positionTouched, setPositionTouched] = useState(false);
@@ -221,6 +253,9 @@ export function RecordPanel({
     const intendedStart = punch
       ? Math.max(0, punch.from)
       : Math.max(0, Number(startPosition.toFixed(3)) || 0);
+    // The transport playhead visibly jumps to the chosen start time, so the
+    // singer can SEE that recording begins there — never at the beginning.
+    onSeek?.(intendedStart);
     intendedStartRef.current = intendedStart;
     targetTrackRef.current = targetTrackId;
     playbackOriginRef.current = null;
@@ -276,6 +311,8 @@ export function RecordPanel({
           startAt: intendedStart,
           duckLevel: bgMonitorLevel,
           excludeTrackId: replaceTake ? targetTrackId || undefined : undefined,
+          // Earlier vocal takes never mask the song; the song itself always plays.
+          excludeClipIds: targetTakeIds,
           context: recorder.audioContext ?? undefined,
         });
         if (monResult.started) {
@@ -388,12 +425,15 @@ export function RecordPanel({
           void store.ensureAutoKey(target);
           return;
         }
+        let replacedCount = 0;
         if (replaceTake) {
-          // Only previous takes on the target track are replaced: imported
-          // karaoke clips are never in `recordings`, so they are never touched.
+          // Only when the user explicitly asked to replace: previous takes on
+          // the target track at the same position. Imported karaoke clips are
+          // never in `recordings`, so they are never touched.
           for (const take of store.project.recordings) {
             if (take.trackId === target && Math.abs(take.start - at) < 0.2) {
               store.deleteClip(take.id);
+              replacedCount++;
             }
           }
         }
@@ -417,11 +457,19 @@ export function RecordPanel({
           + (latencyMs > 0 ? ` · aligned for ${latencyMs} ms device latency` : '')
           + (alignment.usedMeasuredTiming ? '' : ' · playhead only'),
         );
+        // ONE calm confirmation after the take is safely on the timeline, so a
+        // singer using TalkBack KNOWS the recording was kept — silence after
+        // saving felt like the recording had been thrown away.
+        store.announce(
+          `Take saved, ${spokenTime(savedDuration)}, at ${spokenTime(at)}`
+          + (replacedCount > 0 ? `. Replaced ${replacedCount} earlier take${replacedCount === 1 ? '' : 's'} at the same time` : ''),
+        );
         // The take is on the track now — measure its key immediately.
         void store.ensureAutoKey(target);
       } else {
         setStatus('');
         setSavedNotice('Take discarded');
+        store.announce('Take discarded');
       }
     } catch (e) {
       if (!mountedRef.current) return;
@@ -653,6 +701,62 @@ export function RecordPanel({
         </p>
       )}
 
+      {/* Where recording begins — an exact, visible, editable number. The
+          singer can type "5" and the song, the take and the playhead all start
+          at exactly 5 seconds. */}
+      <div className="punch-row" role="group" aria-label="Recording start position">
+        <label className="field">
+          <span>Record from (seconds)</span>
+          <input
+            type="number"
+            min={0}
+            step={0.001}
+            value={startPosition}
+            aria-label="Record from time in seconds, 0.001 equals one millisecond"
+            disabled={recording || punchIn}
+            onChange={(e) => {
+              const v = Math.max(0, Number(e.target.value) || 0);
+              setStartPosition(v);
+              setPositionTouched(true);
+              onSeek?.(v);
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn"
+          aria-label="Use the playhead position for recording"
+          disabled={recording}
+          onClick={() => {
+            setStartPosition(Number(position.toFixed(3)));
+            setPositionTouched(false);
+            store.announce(`Recording will start at ${spokenTime(position)}`);
+          }}
+        >
+          Use playhead
+        </button>
+        <label className="field checkbox">
+          <input
+            type="checkbox"
+            checked={replaceTake}
+            aria-label="Replace an earlier take at the same time"
+            disabled={recording}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setReplaceTake(on);
+              store.announce(on
+                ? 'Replace is on: a new take at the same time replaces the earlier one'
+                : 'Replace is off: every take you record is kept');
+            }}
+          />
+          <span>Replace my earlier take at the same time (off = every take is kept)</span>
+        </label>
+        <p className="hint">
+          Recording starts at the time above — the song plays from there and your take is saved exactly
+          there. Every take is kept unless you turn replace on yourself.
+        </p>
+      </div>
+
       {/* Punch-in window and the rewind that puts the playhead in it. */}
       <div className="punch-row" role="group" aria-label="Punch-in recording">
         <label className="field checkbox">
@@ -662,7 +766,10 @@ export function RecordPanel({
             aria-label="Punch in over part of the take"
             onChange={(e) => {
               setPunchIn(e.target.checked);
-              if (e.target.checked) setStartPosition(Number(punchFrom.toFixed(3)));
+              if (e.target.checked) {
+                setStartPosition(Number(punchFrom.toFixed(3)));
+                setPositionTouched(true);
+              }
             }}
             disabled={recording}
           />
@@ -684,6 +791,7 @@ export function RecordPanel({
                   setPunchFrom(v);
                   setPunchTo((t) => Math.max(v + 0.2, t));
                   setStartPosition(v);
+                  setPositionTouched(true);
                   onSeek?.(v);
                 }}
               />

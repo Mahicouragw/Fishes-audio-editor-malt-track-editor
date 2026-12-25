@@ -13,11 +13,13 @@ function Harness({
   onStore,
   onAnnouncements,
   onPrepareRecording,
+  onSeek,
 }: {
   position: number;
   onStore: (s: ProjectStore) => void;
   onAnnouncements: (msg: string) => void;
   onPrepareRecording?: () => void;
+  onSeek?: (t: number) => void;
 }) {
   const store = useProjectStore({ autosave: false });
   useEffect(() => {
@@ -29,7 +31,7 @@ function Harness({
   if (store.loading) return <div>Loading</div>;
   return (
     <div>
-      <RecordPanel store={store} position={position} onPrepareRecording={onPrepareRecording} />
+      <RecordPanel store={store} position={position} onPrepareRecording={onPrepareRecording} onSeek={onSeek} />
       <div role="status" aria-live="polite" aria-atomic="true">
         {store.settings.announcements ? store.announcement : ''}
       </div>
@@ -52,6 +54,7 @@ interface SetupOptions {
   /** Extra tracks added with store.addTrack() before recording (voice tracks). */
   extraTracks?: number;
   onPrepareRecording?: () => void;
+  onSeek?: (t: number) => void;
 }
 
 async function setup(options: SetupOptions) {
@@ -102,6 +105,7 @@ async function setup(options: SetupOptions) {
       onStore={(s) => { store = s; }}
       onAnnouncements={(msg) => announcements.push(msg)}
       onPrepareRecording={options.onPrepareRecording}
+      onSeek={options.onSeek}
     />,
   );
   await waitFor(() => expect(store?.loading).toBe(false));
@@ -195,7 +199,8 @@ describe('single silent Record button', () => {
     // Second activation of the same button stops, saves and returns to idle.
     await act(async () => { fireEvent.click(recordButton()); });
     await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
-    expect(s.announcements).toEqual([]);
+    // Exactly ONE calm save confirmation after the take is kept — nothing else.
+    await waitFor(() => expect(s.announcements).toEqual([expect.stringContaining('Take saved')]));
     expect(screen.getAllByRole('button', { name: 'Record' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Pause take' })).toBeNull();
     expect(document.activeElement).toBe(targetSelect);
@@ -290,8 +295,13 @@ describe('recorded take placement on the song timeline', () => {
     const clip = s.store().project.tracks.find((t) => t.id === targetId)!.clips[0];
     expect(clip.start).toBeCloseTo(25, 6);
     expect(clip.duration).toBeCloseTo(1.7, 3);
-    // Monitoring asked for the record position and excluded only the target track.
-    expect(s.monitorStartSpy.mock.calls[0][1]).toMatchObject({ startAt: 25, excludeTrackId: targetId });
+    // Monitoring asked for the record position. The target track is NOT
+    // excluded wholesale (the song must stay audible) — only earlier vocal
+    // take clip ids are left out, and there are none yet.
+    expect(s.monitorStartSpy.mock.calls[0][1]).toMatchObject({ startAt: 25 });
+    expect(s.monitorStartSpy.mock.calls[0][1]?.excludeTrackId).toBeUndefined();
+    expect((s.monitorStartSpy.mock.calls[0][1]?.excludeClipIds as Set<string>).size).toBe(0);
+    void targetId;
   });
 
   it('trims the whole silent window when background preparation is slow', async () => {
@@ -387,6 +397,9 @@ describe('recording target safety', () => {
     });
     const karaokeTrackId = s.store().project.tracks[1].id;
     const targetId = s.store().project.tracks[2].id;
+
+    // Replacing is an EXPLICIT choice now — off by default, so enable it first.
+    fireEvent.click(screen.getByLabelText('Replace an earlier take at the same time'));
 
     // Two takes on Voice 3 at the same position: the retake replaces the first.
     for (let i = 0; i < 2; i++) {
@@ -562,5 +575,166 @@ describe('Rewind and punch-in controls', () => {
     expect(outField.value).toBe('30');
     // Choosing an in-point seeks the transport there, so the singer hears it.
     expect(seeks.at(-1)).toBe(20);
+  });
+});
+
+/* ================================================================== *
+ * 1.14 — the singer records EXACTLY where they choose, and nothing   *
+ * they recorded is ever deleted behind their back.                   *
+ * (Regression tests for the two complaints: "my recording is        *
+ * deleted" and "I give 5 seconds but it starts from the beginning".) *
+ * ================================================================== */
+describe('record exactly where I choose — and keep every take (1.14)', () => {
+  it('giving 5 seconds starts the SONG at 5 and saves the take at exactly 5 — never from the beginning', async () => {
+    const seeks: number[] = [];
+    const s = await setup({
+      position: 5,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 105,
+      playbackOriginContextTime: 105.05,
+      timelineStart: 5,
+      takeSeconds: 2,
+      onSeek: (t) => seeks.push(t),
+    });
+    const targetId = s.store().project.tracks[1].id;
+
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.monitorStartSpy).toHaveBeenCalledTimes(1));
+    // The backing song was asked to play FROM 5 — not from the beginning.
+    expect(s.monitorStartSpy.mock.calls[0][1]).toMatchObject({ startAt: 5 });
+    // The transport playhead visibly jumped to 5 so the singer can see it.
+    expect(seeks).toContain(5);
+
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
+    const clip = s.store().project.tracks.find((t) => t.id === targetId)!.clips[0];
+    expect(clip.start).toBeCloseTo(5, 6);
+    expect(s.store().project.recordings[0].start).toBeCloseTo(5, 6);
+    await waitFor(() => expect(s.announcements).toEqual([expect.stringContaining('Take saved')]));
+    expect(s.announcements[0]).toContain('at 5 seconds');
+  });
+
+  it('typing an exact time records exactly there even when the playhead is somewhere else', async () => {
+    const seeks: number[] = [];
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null, // playhead-only placement — exact by definition
+      takeSeconds: 1,
+      onSeek: (t) => seeks.push(t),
+    });
+    const field = screen.getByLabelText('Record from time in seconds, 0.001 equals one millisecond') as HTMLInputElement;
+    expect(field.value).toBe('0');
+    fireEvent.change(field, { target: { value: '5' } });
+    expect(seeks).toContain(5); // the playhead moved there visibly
+
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
+    expect(s.store().project.recordings[0].start).toBe(5);
+    expect(s.monitorStartSpy.mock.calls[0][1]).toMatchObject({ startAt: 5 });
+  });
+
+  it('a second take NEVER deletes the first — by default every take is kept', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    const targetId = s.store().project.tracks[1].id;
+    const clipsOnTarget = () => s.store().project.tracks.find((t) => t.id === targetId)!.clips;
+
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(2));
+
+    // BOTH takes still exist, as clips and as recordings — nothing was deleted.
+    expect(clipsOnTarget()).toHaveLength(2);
+    // Calm "Take saved" confirmation(s) — the store deliberately collapses an
+    // IDENTICAL repeated announcement within 1.2 s (anti-chatter rule), so two
+    // rapid takes with the very same spoken wording are announced at least once.
+    // NOT ONE "deleted" anywhere.
+    await waitFor(() => expect(s.announcements.filter((a) => a.includes('Take saved')).length).toBeGreaterThanOrEqual(1));
+    expect(s.announcements.some((a) => /deleted/i.test(a))).toBe(false);
+  });
+
+  it('explicitly turning replace on still replaces — and says so once, calmly', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    fireEvent.click(screen.getByLabelText('Replace an earlier take at the same time'));
+    s.announcements.length = 0;
+
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1)); // replaced, not doubled
+    await waitFor(() => expect(s.announcements.some((a) => /Replaced 1 earlier take/.test(a))).toBe(true));
+  });
+
+  it('"Use playhead" returns the start to the live playhead and says the time naturally', async () => {
+    const s = await setup({
+      position: 12,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    const field = screen.getByLabelText('Record from time in seconds, 0.001 equals one millisecond') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: '9' } });
+    expect(field.value).toBe('9');
+    fireEvent.click(screen.getByRole('button', { name: 'Use the playhead position for recording' }));
+    expect(field.value).toBe('12');
+    expect(s.announcements).toContain('Recording will start at 12 seconds');
+  });
+
+  it('the song sitting ON the recording track itself is still heard while recording', async () => {
+    const s = await setup({
+      position: 5,
+      seedClips: [[0, 'song.wav', 0, 30]], // the imported song IS the target track
+      targetIndex: 0,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    await act(async () => { fireEvent.click(recordButton()); });
+    // Before the fix, replace-take mode excluded the whole target track and the
+    // song was silent. Now the imported song ALWAYS plays; only earlier takes
+    // (none here) are left out.
+    expect(s.monitorStartSpy).toHaveBeenCalledTimes(1);
+    const opts = (s.monitorStartSpy.mock.calls[0] ?? [])[1] ?? {};
+    expect((opts as { excludeClipIds?: Set<string> }).excludeClipIds?.size ?? 0).toBe(0);
+  });
+
+  it('discarding a take says so once, calmly, and keeps every earlier take', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard' })); });
+    await waitFor(() => expect(s.announcements).toContain('Take discarded'));
+    expect(s.store().project.recordings).toHaveLength(0);
   });
 });
