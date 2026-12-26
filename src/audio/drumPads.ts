@@ -115,6 +115,46 @@ const PERCUSSION_PADS: DrumPad[] = [
   { id: 'triangle', name: 'Triangle', midi: 81, description: 'Triangle', shortcut: ']' },
 ];
 
+/** Dappu: one hand head and one stick head, like the real Telugu frame drum. */
+const DAPPU_PADS: DrumPad[] = [
+  { id: 'hand-open', name: 'Hand', midi: 36, description: 'Open hand tone', shortcut: 'q' },
+  { id: 'hand-deep', name: 'Deep', midi: 37, description: 'Deep bass head', shortcut: 'w' },
+  { id: 'hand-mute', name: 'Mute', midi: 38, description: 'Muted palm stroke', shortcut: 'e' },
+  { id: 'stick-1', name: 'Stick 1', midi: 40, description: 'Stick head, high', shortcut: 'r' },
+  { id: 'stick-2', name: 'Stick 2', midi: 41, description: 'Stick head, mid', shortcut: 't' },
+  { id: 'stick-3', name: 'Stick 3', midi: 42, description: 'Stick head, low', shortcut: 'y' },
+  { id: 'stick-4', name: 'Stick 4', midi: 43, description: 'Stick head, deepest', shortcut: 'u' },
+  { id: 'rim', name: 'Rim', midi: 45, description: 'Stick on the rim', shortcut: 'i' },
+  { id: 'frame', name: 'Frame', midi: 54, description: 'Frame-drum jingle', shortcut: 'o' },
+];
+
+/** Latin percussion: congas, cowbell, guiro, maraca, cabasa and friends. */
+const LATIN_PADS: DrumPad[] = [
+  { id: 'clap', name: 'Clap', midi: 39, description: 'Hand clap', shortcut: 'q' },
+  { id: 'tambourine', name: 'Tamb', midi: 54, description: 'Tambourine', shortcut: 'w' },
+  { id: 'cowbell', name: 'Cowbell', midi: 56, description: 'Cowbell', shortcut: 'e' },
+  { id: 'conga-h', name: 'Conga H', midi: 62, description: 'High conga', shortcut: 'r' },
+  { id: 'conga-m', name: 'Conga M', midi: 63, description: 'Mid conga', shortcut: 't' },
+  { id: 'conga-l', name: 'Conga L', midi: 64, description: 'Low conga', shortcut: 'y' },
+  { id: 'cabasa', name: 'Cabasa', midi: 69, description: 'Cabasa', shortcut: 'u' },
+  { id: 'maraca', name: 'Maraca', midi: 70, description: 'Maraca', shortcut: 'i' },
+  { id: 'guiro', name: 'Guiro', midi: 73, description: 'Guiro', shortcut: 'o' },
+  { id: 'woodblock', name: 'Block', midi: 76, description: 'Woodblock', shortcut: 'p' },
+  { id: 'triangle', name: 'Triangle', midi: 81, description: 'Triangle', shortcut: '[' },
+];
+
+/** Manjira / Chimta: small metal hand cymbals and the rattling tongued chimta. */
+const MANJIRA_PADS: DrumPad[] = [
+  { id: 'ring-closed', name: 'Ring', midi: 36, description: 'Manjira closed ring', shortcut: 'q' },
+  { id: 'ring-open', name: 'Open', midi: 37, description: 'Manjira open ring', shortcut: 'w' },
+  { id: 'splash-1', name: 'Splash', midi: 38, description: 'Manjira splash', shortcut: 'e' },
+  { id: 'splash-2', name: 'Bright', midi: 39, description: 'Manjira bright splash', shortcut: 'r' },
+  { id: 'chimta', name: 'Chimta', midi: 40, description: 'Chimta jingle', shortcut: 't' },
+  { id: 'bell', name: 'Bell', midi: 41, description: 'Chimta bell', shortcut: 'y' },
+  { id: 'crash', name: 'Crash', midi: 42, description: 'Manjira crash', shortcut: 'u' },
+  { id: 'ride-bell', name: 'Ride Bell', midi: 43, description: 'Ride bell', shortcut: 'i' },
+];
+
 /** Which pad set a kit uses, decided by the kit's own instrument id. */
 function padsForKit(kitId: string): DrumPad[] {
   switch (kitId) {
@@ -127,6 +167,12 @@ function padsForKit(kitId: string): DrumPad[] {
       return DOUBLE_HEADED_PADS;
     case 'percussion':
       return PERCUSSION_PADS;
+    case 'dappu':
+      return DAPPU_PADS;
+    case 'latin':
+      return LATIN_PADS;
+    case 'manjira':
+      return MANJIRA_PADS;
     default:
       return CORE_PADS;
   }
@@ -146,6 +192,9 @@ const DRUM_KIT_IDS = [
   'dholak',
   'dhol',
   'tavil',
+  'dappu',
+  'manjira',
+  'latin',
   'percussion',
 ] as const;
 

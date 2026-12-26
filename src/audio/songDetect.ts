@@ -261,3 +261,25 @@ export function makeTestSignal(
   for (let i = 0; i < n; i++) ch[i] = render(i / sampleRate, i);
   return audioData([ch], sampleRate);
 }
+
+/** How much of the singer's audio the scale check listens to. */
+export const VOICE_SCALE_SECONDS = 30;
+
+/**
+ * The scale of a SINGER, measured with the very same detector Arrange Mode
+ * uses for its scale. Only the singer's own audio goes in (the caller passes
+ * the separated vocal or the recorded takes — never an imported backing
+ * track), and only its first 30 seconds are listened to. Returns null when
+ * the detector cannot tell honestly.
+ */
+export function detectVoiceScaleLikeArrange(sources: AudioData[]): SongKeyEstimate | null {
+  let longest: AudioData | null = null;
+  for (const source of sources) {
+    if (!source || source.length === 0) continue;
+    if (!longest || source.length > longest.length) longest = source;
+  }
+  if (!longest) return null;
+  const frames = Math.min(longest.length, Math.round(VOICE_SCALE_SECONDS * longest.sampleRate));
+  const clip = audioData(longest.channels.map((ch) => ch.slice(0, frames)), longest.sampleRate);
+  return detectSongKey(clip);
+}

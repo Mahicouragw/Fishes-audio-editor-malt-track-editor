@@ -285,9 +285,9 @@ export const AUTO_PITCH_PRESETS: Record<Exclude<AutoPitchPresetId, 'custom'>, {
   // balance (period-synced formant-preserving correction) — never chipmunk.
   'natural-warm': {
     label: 'Natural Warm',
-    description: 'Studio default: warm, transparent tuning that keeps your timbre and vibrato — formants untouched',
-    strength: 50,
-    speed: 45,
+    description: 'Studio default: full correction (100%) with speed 0 — warm, smooth glides that keep your timbre, vibrato and formants, never a hard cut',
+    strength: 100,
+    speed: 0,
     retuneSpeedMs: 90,
     humanize: 80,
   },

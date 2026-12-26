@@ -8,6 +8,7 @@ import { prepareClipData } from '../audio/mixdown';
 import { createAutomationRegion } from '../audio/automationPresets';
 import { estimateBpm, detectSongKey } from '../audio/songDetect';
 import { drumKitOptions, padsForKitId, type DrumPad } from '../audio/drumPads';
+import { keyToPitchClass } from '../audio/scales';
 import {
   ARRANGE_INSTRUMENTS,
   OCTAVE_OPTIONS,
@@ -19,14 +20,30 @@ import {
   clampOctave,
   copyAriaLabel,
   instrumentOctave,
+  noteMidiForOctave,
   previewAriaLabel,
   renderArrangeCard,
   renderDrumPadHit,
   renderDrumPadPattern,
   scaleCards,
+  soloInstrumentIdForPart,
   type ArrangeCard,
   type ArrangeScale,
 } from '../audio/arrangeCards';
+import {
+  CUSTOM_RHYTHM_BARS_OPTIONS,
+  CUSTOM_RHYTHM_EVERY_OPTIONS,
+  CUSTOM_RHYTHM_HITS_OPTIONS,
+  CUSTOM_RHYTHM_TEMPO_MAX,
+  CUSTOM_RHYTHM_TEMPO_MIN,
+  clampCustomHits,
+  clampCustomTempo,
+  customRhythmBarSeconds,
+  describeCustomRhythm,
+  renderCustomPitchedStrike,
+  renderCustomRhythm,
+  type CustomRhythmSettings,
+} from '../audio/customRhythm';
 import {
   HITS_PER_BAR_OPTIONS,
   PAD_SPEED_OPTIONS,
@@ -59,12 +76,21 @@ const LOOP_TRACK_NAME = 'Arrange Loops';
 const REPEAT_COUNTS = [1, 2, 4, 8];
 const REPEAT_EVERY_BARS = [1, 2, 4];
 
+/** Instruments a custom rhythm can be built from. */
+const CUSTOM_RHYTHM_INSTRUMENT_IDS = ['piano', 'strings', 'guitar', 'drums'];
+/** Scale steps in semitones, from the root — the notes a custom rhythm can use. */
+const SCALE_STEPS: Record<ArrangeScale, number[]> = {
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  major: [0, 2, 4, 5, 7, 9, 11],
+};
+const NOTE_SPOKEN_NAMES = ['C', 'C sharp', 'D', 'D sharp', 'E', 'F', 'F sharp', 'G', 'G sharp', 'A', 'A sharp', 'B'];
+
 /** Indian kits offered when Tabla is selected (dhol included — the "double" drum). */
-const INDIAN_KIT_IDS = ['tabla', 'dholak', 'dhol', 'tavil', 'percussion'];
+const INDIAN_KIT_IDS = ['tabla', 'dholak', 'dhol', 'tavil', 'dappu', 'manjira', 'percussion'];
 
 interface CopiedItem {
   id: string;
-  kind: 'card' | 'drum' | 'loop';
+  kind: 'card' | 'drum' | 'loop' | 'rhythm';
   label: string;
   spoken: string;
   trackName: string;
@@ -124,6 +150,15 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [songTrackId, setSongTrackId] = useState('');
+  /* Custom rhythm builder — its own tempo, bars and strike count. */
+  const [crOpen, setCrOpen] = useState(false);
+  const [crInstrumentId, setCrInstrumentId] = useState('piano');
+  const [crDegree, setCrDegree] = useState(0);
+  const [crPadMidi, setCrPadMidi] = useState<number | null>(null);
+  const [crHits, setCrHits] = useState(2);
+  const [crEvery, setCrEvery] = useState(1);
+  const [crBars, setCrBars] = useState(4);
+  const [crTempo, setCrTempo] = useState(() => project.tempo || 100);
   const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const clickCtxRef = useRef<AudioContext | null>(null);
   const lastClickBeatRef = useRef(-1);
@@ -489,6 +524,87 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
     say(`Copied ${pad.description}.${patternText} Play or skip to where you want it, then tap Paste.`);
   }, [bar, drumKitId, instrument, say, settingsForPad]);
 
+  /* ------------------------------------------------------ custom rhythm */
+
+  const crInstrument = arrangeInstrumentById(crInstrumentId);
+  const crIsDrums = crInstrument.part === 'drums';
+  const crPads = useMemo(() => (crIsDrums ? padsForKitId(drumKitId) : []), [crIsDrums, drumKitId]);
+  const crKitChoices = useMemo(() => drumKitOptions(), []);
+  const crRootPc = keyToPitchClass(rootKey);
+  const crSteps = SCALE_STEPS[scale] ?? SCALE_STEPS.minor;
+  const crDegreeIndex = Math.min(crDegree, crSteps.length - 1);
+  const crNoteName = NOTE_SPOKEN_NAMES[(crRootPc + crSteps[crDegreeIndex]) % 12];
+
+  /** What the rhythm is built from right now — frozen into a copy when copied. */
+  const customRhythmSnapshot = useCallback(() => {
+    const instrument = arrangeInstrumentById(crInstrumentId);
+    const isDrums = instrument.part === 'drums';
+    const pads = isDrums ? padsForKitId(drumKitId) : [];
+    const pad = isDrums ? (pads.find((p) => p.midi === crPadMidi) ?? pads[0]) : undefined;
+    const octave = instrumentOctave(instrument, octaves) ?? instrument.defaultOctave ?? 4;
+    const steps = SCALE_STEPS[scale] ?? SCALE_STEPS.minor;
+    const degree = Math.min(crDegree, steps.length - 1);
+    const midi = noteMidiForOctave((crRootPc + steps[degree]) % 12, octave);
+    const soundName = isDrums
+      ? (pad?.description ?? 'Drum sound')
+      : `${instrument.label} ${NOTE_SPOKEN_NAMES[(crRootPc + steps[degree]) % 12]}${degree === 0 ? ', the tonic' : ''}`;
+    const settings: CustomRhythmSettings = {
+      hitsPerBar: clampCustomHits(crHits),
+      everyBars: crEvery,
+      totalBars: crBars,
+      tempo: clampCustomTempo(crTempo),
+    };
+    return { instrument, kitId: drumKitId, pad, midi, settings, soundName };
+  }, [crBars, crDegree, crEvery, crHits, crInstrumentId, crPadMidi, crRootPc, crTempo, drumKitId, octaves, scale]);
+
+  const renderCustomRhythmAudio = useCallback(async (snap: ReturnType<typeof customRhythmSnapshot>) => {
+    // Each strike is sized to the spacing between strikes at THIS rhythm's tempo.
+    const spacing = customRhythmBarSeconds(snap.settings.tempo) / snap.settings.hitsPerBar;
+    let hit: AudioData;
+    if (snap.instrument.part === 'drums') {
+      if (!snap.pad) throw new Error('Choose a drum sound for your rhythm first.');
+      hit = await renderDrumPadHit(snap.kitId, snap.pad);
+    } else {
+      hit = await renderCustomPitchedStrike(soloInstrumentIdForPart(snap.instrument.part), snap.midi, spacing);
+    }
+    return renderCustomRhythm(hit, snap.settings);
+  }, []);
+
+  const previewCustomRhythm = useCallback(async () => {
+    setError('');
+    setBusy('Preparing your rhythm…');
+    try {
+      const snap = customRhythmSnapshot();
+      const data = await renderCustomRhythmAudio(snap);
+      await playCardAudio(describeCustomRhythm(snap.soundName, snap.settings), data);
+    } catch (e) {
+      fail((e as Error).message || 'Could not play your rhythm. Try again.');
+    } finally {
+      setBusy('');
+    }
+  }, [customRhythmSnapshot, fail, playCardAudio, renderCustomRhythmAudio]);
+
+  const copyCustomRhythm = useCallback(() => {
+    const snap = customRhythmSnapshot();
+    if (snap.instrument.part === 'drums' && !snap.pad) {
+      fail('Choose a drum sound for your rhythm first.');
+      return;
+    }
+    const description = describeCustomRhythm(snap.soundName, snap.settings);
+    setCopied({
+      id: `rhythm-${snap.instrument.id}-${snap.midi}-${snap.settings.hitsPerBar}-${snap.settings.everyBars}-${snap.settings.totalBars}-${snap.settings.tempo}`,
+      kind: 'rhythm',
+      label: `My rhythm, ${snap.soundName}`,
+      spoken: description,
+      trackName: arrangeTrackName(snap.instrument),
+      instrumentId: snap.instrument.id,
+      kitId: snap.instrument.part === 'drums' ? snap.kitId : undefined,
+      padMidi: snap.pad?.midi,
+      render: () => renderCustomRhythmAudio(snap),
+    });
+    say(`Copied my rhythm: ${description}. Play it to hear it, then play or skip to where you want it and tap Paste. It keeps this tempo on its own track only.`);
+  }, [customRhythmSnapshot, fail, renderCustomRhythmAudio, say]);
+
   /* -------------------------------------------------------- track plumbing */
 
   /**
@@ -546,7 +662,7 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
         entries.push({
           id: `part-${Date.now().toString(36)}-${i}`,
           instrumentId: copied.instrumentId,
-          kind: copied.kind === 'drum' ? 'drum' : copied.kind === 'loop' ? 'loop' : copied.chordType ? 'chord' : 'note',
+          kind: copied.kind === 'drum' ? 'drum' : copied.kind === 'loop' || copied.kind === 'rhythm' ? 'loop' : copied.chordType ? 'chord' : 'note',
           label: copied.label,
           rootPc: copied.rootPc,
           chordType: copied.chordType,
@@ -1190,6 +1306,94 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
                 <p className="hint">Only the notes and chords of {rootKey} {scale} are shown.</p>
               </>
             )}
+
+            <div className="stack" role="group" aria-label="Custom rhythm">
+              <button type="button" className="btn" aria-expanded={crOpen} aria-controls="custom-rhythm-panel"
+                onClick={() => setCrOpen((open) => !open)}>
+                {crOpen ? 'Close custom rhythm' : 'Make a custom rhythm'}
+              </button>
+              {crOpen && (
+                <div id="custom-rhythm-panel" className="stack">
+                  <p className="hint">Build your own rhythm from one sound. Set how many times it strikes in one bar, every how many bars it plays, how many bars it lasts and its tempo. Play it to hear it, Copy it, then paste it into the song. Change any setting and Copy again to take the new version.</p>
+
+                  <label className="field">
+                    <span>Rhythm instrument</span>
+                    <select aria-label="Custom rhythm instrument" value={crInstrumentId} onChange={(e) => setCrInstrumentId(e.target.value)}>
+                      {CUSTOM_RHYTHM_INSTRUMENT_IDS.map((id) => (
+                        <option key={id} value={id}>{arrangeInstrumentById(id).label}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {crIsDrums ? (
+                    <>
+                      <label className="field">
+                        <span>Drum kit</span>
+                        <select aria-label="Custom rhythm drum kit" value={drumKitId} onChange={(e) => setDrumKitId(e.target.value)}>
+                          {crKitChoices.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>Drum sound</span>
+                        <select aria-label="Custom rhythm drum sound" value={crPads.find((p) => p.midi === crPadMidi)?.midi ?? crPads[0]?.midi ?? ''}
+                          onChange={(e) => setCrPadMidi(Number(e.target.value))}>
+                          {crPads.map((pad) => <option key={pad.id} value={pad.midi}>{pad.description}</option>)}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <label className="field">
+                      <span>Note of {rootKey} {scale}</span>
+                      <select aria-label="Custom rhythm note" value={crDegreeIndex} onChange={(e) => setCrDegree(Number(e.target.value))}>
+                        {crSteps.map((step, i) => (
+                          <option key={step} value={i}>
+                            {NOTE_SPOKEN_NAMES[(crRootPc + step) % 12]}{i === 0 ? ', the tonic' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <label className="field">
+                    <span>Times in one bar</span>
+                    <select aria-label="Custom rhythm times in one bar" value={clampCustomHits(crHits)}
+                      onChange={(e) => setCrHits(Number(e.target.value))}>
+                      {CUSTOM_RHYTHM_HITS_OPTIONS.map((n) => <option key={n} value={n}>{n === 1 ? 'Once' : `${n} times`}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Every how many bars</span>
+                    <select aria-label="Custom rhythm every how many bars" value={crEvery}
+                      onChange={(e) => setCrEvery(Number(e.target.value))}>
+                      {CUSTOM_RHYTHM_EVERY_OPTIONS.map((n) => <option key={n} value={n}>{n === 1 ? 'Every bar' : `Every ${n} bars`}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>How many bars in total</span>
+                    <select aria-label="Custom rhythm bars in total" value={crBars}
+                      onChange={(e) => setCrBars(Number(e.target.value))}>
+                      {CUSTOM_RHYTHM_BARS_OPTIONS.map((n) => <option key={n} value={n}>{n === 1 ? '1 bar' : `${n} bars`}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Tempo of this rhythm (BPM)</span>
+                    <input type="number" aria-label="Custom rhythm tempo" min={CUSTOM_RHYTHM_TEMPO_MIN} max={CUSTOM_RHYTHM_TEMPO_MAX}
+                      value={crTempo} onChange={(e) => setCrTempo(Number(e.target.value))} />
+                  </label>
+                  <p className="hint">This tempo is only for this rhythm. The song tempo and every other track stay as they are.</p>
+
+                  <div className="btn-row">
+                    <button type="button" className="btn" aria-label="Preview my custom rhythm"
+                      disabled={Boolean(busy)} onClick={() => { void previewCustomRhythm(); }}>Play my rhythm</button>
+                    <button type="button" className="btn" aria-label="Copy my custom rhythm"
+                      disabled={Boolean(busy)} onClick={copyCustomRhythm}>Copy my rhythm</button>
+                  </div>
+                </div>
+              )}
+            </div>
           </fieldset>
 
           <fieldset>

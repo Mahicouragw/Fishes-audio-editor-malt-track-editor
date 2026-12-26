@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Project } from '../types';
+import type { Clip, Project } from '../types';
 import { formatTime } from '../types';
 import { loadAudioData } from '../storage/assets';
 
@@ -66,9 +66,40 @@ function Waveform({ assetId, height = 48 }: { assetId: string; height?: number }
   return <canvas ref={canvasRef} className="waveform" style={{ height }} aria-hidden="true" />;
 }
 
+/**
+ * Move-by-time presets for clip editing — from a single millisecond up to a
+ * full hour, so a clip can be nudged a hair earlier/later or dragged across
+ * the whole song. Exact values, never rounded.
+ */
+export const MOVE_STEP_OPTIONS: Array<{ seconds: number; label: string; spoken: string }> = [
+  { seconds: 0.001, label: '1 ms', spoken: '1 millisecond' },
+  { seconds: 0.005, label: '5 ms', spoken: '5 milliseconds' },
+  { seconds: 0.05, label: '50 ms', spoken: '50 milliseconds' },
+  { seconds: 0.1, label: '100 ms', spoken: '100 milliseconds' },
+  { seconds: 0.5, label: '500 ms', spoken: '500 milliseconds' },
+  { seconds: 1, label: '1 s', spoken: '1 second' },
+  { seconds: 3, label: '3 s', spoken: '3 seconds' },
+  { seconds: 5, label: '5 s', spoken: '5 seconds' },
+  { seconds: 10, label: '10 s', spoken: '10 seconds' },
+  { seconds: 30, label: '30 s', spoken: '30 seconds' },
+  { seconds: 300, label: '5 min', spoken: '5 minutes' },
+  { seconds: 1800, label: '30 min', spoken: '30 minutes' },
+  { seconds: 3600, label: '60 min', spoken: '60 minutes' },
+];
+
+/** Spoken form of a move step, e.g. "50 milliseconds" / "1 second" / "5 minutes". */
+export function spokenStep(seconds: number): string {
+  const found = MOVE_STEP_OPTIONS.find((o) => o.seconds === seconds);
+  if (found) return found.spoken;
+  if (seconds < 1) return `${Math.round(seconds * 1000)} milliseconds`;
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+  const minutes = Math.round(seconds / 60);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
 export function Timeline({
   project, position, duration, onSeek, onSelectTrack, onSelectClip, onSelectAutomationRegion, onSelection, onSelectionEnd,
-  onMoveClip, onTrimClip, onSplitClip, onDeleteClip,
+  onMoveClip, onTrimClip, onSplitClip, onDeleteClip, onDuplicateClip,
 }: {
   project: Project; position: number; duration: number;
   onSeek: (t: number) => void;
@@ -81,9 +112,38 @@ export function Timeline({
   onTrimClip: (clipId: string, start: number, duration: number) => void;
   onSplitClip: (clipId: string, at: number) => void;
   onDeleteClip: (clipId: string) => void;
+  onDuplicateClip?: (clipId: string) => void;
 }) {
   const rulerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ mode: 'seek' | 'select'; anchor: number } | null>(null);
+  /** How far one tap of Earlier/Later moves a clip — the musician's choice. */
+  const [moveStep, setMoveStep] = useState(0.1);
+  /** The exact time, in seconds, for "Split at time" — typed by the user. */
+  const [splitTime, setSplitTime] = useState('');
+  /** A split time is usable only when it falls strictly inside the clip. */
+  const splitAtValid = (clip: Clip): boolean => {
+    if (splitTime.trim() === '') return false;
+    const t = Number(splitTime);
+    return Number.isFinite(t) && t > clip.start && t < clip.start + clip.duration;
+  };
+
+  /** Every clip on the timeline, in time order — for Previous/Next navigation. */
+  const allClips = project.tracks
+    .flatMap((t) => t.clips.map((c) => ({ track: t, clip: c })))
+    .sort((a, b) => a.clip.start - b.clip.start || a.clip.id.localeCompare(b.clip.id));
+
+  const goToClip = useCallback((direction: -1 | 1) => {
+    if (allClips.length === 0) return;
+    const selectedId = project.selectedClipId;
+    const index = selectedId ? allClips.findIndex((e) => e.clip.id === selectedId) : -1;
+    const next = direction === 1
+      ? allClips[Math.min(allClips.length - 1, index + 1)]
+      : allClips[Math.max(0, index - 1)];
+    if (!next) return;
+    onSelectTrack(next.track.id);
+    onSelectClip(next.clip.id);
+    onSeek(next.clip.start);
+  }, [allClips, onSeek, onSelectClip, onSelectTrack, project.selectedClipId]);
   const pixelsPerSecond = Math.max(4, 80 * project.zoom);
   const width = Math.max(600, duration * pixelsPerSecond + 200);
 
@@ -222,6 +282,9 @@ export function Timeline({
                       aria-pressed={selected}
                       onClick={(e) => { e.stopPropagation(); onSelectClip(clip.id); }}
                       onKeyDown={(e) => {
+                        // Only keys pressed on the clip itself — typing Backspace in one of
+                        // its fields must edit the text, never delete the clip.
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); onDeleteClip(clip.id); }
                         if (e.key === 'Enter') { e.preventDefault(); onSelectClip(clip.id); }
                       }}
@@ -229,9 +292,38 @@ export function Timeline({
                       <Waveform assetId={clip.assetId} height={44} />
                       <span className="clip-name">{clip.name}</span>
                       <span className="clip-actions">
-                        <button type="button" className="btn btn-xs" aria-label={`Move ${clip.name} earlier by 100 milliseconds`} onClick={(e) => { e.stopPropagation(); onMoveClip(clip.id, Math.max(0, clip.start - 0.1)); }}>-0.1s</button>
-                        <button type="button" className="btn btn-xs" aria-label={`Move ${clip.name} later by 100 milliseconds`} onClick={(e) => { e.stopPropagation(); onMoveClip(clip.id, clip.start + 0.1); }}>+0.1s</button>
+                        <label className="clip-field">
+                          <span>Move by</span>
+                          <select
+                            value={moveStep}
+                            aria-label={`How far to move ${clip.name} with Earlier or Later`}
+                            onChange={(e) => setMoveStep(Number(e.target.value))}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {MOVE_STEP_OPTIONS.map((o) => (
+                              <option key={o.seconds} value={o.seconds}>{o.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <button type="button" className="btn btn-xs" aria-label={`Move ${clip.name} earlier by ${spokenStep(moveStep)}`} onClick={(e) => { e.stopPropagation(); onMoveClip(clip.id, Math.max(0, clip.start - moveStep)); }}>Earlier</button>
+                        <button type="button" className="btn btn-xs" aria-label={`Move ${clip.name} later by ${spokenStep(moveStep)}`} onClick={(e) => { e.stopPropagation(); onMoveClip(clip.id, clip.start + moveStep); }}>Later</button>
                         <button type="button" className="btn btn-xs" aria-label={`Split ${clip.name} at playhead`} onClick={(e) => { e.stopPropagation(); onSplitClip(clip.id, position); }}>Split</button>
+                        <label className="clip-field">
+                          <span>Split at (s)</span>
+                          <input
+                            type="number" step={0.001} min={0} value={splitTime}
+                            aria-label={`Split ${clip.name} at this time in seconds`}
+                            onChange={(e) => setSplitTime(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        </label>
+                        <button type="button" className="btn btn-xs"
+                          aria-label={splitAtValid(clip) ? `Split ${clip.name} at ${formatTime(Number(splitTime))}` : `Split ${clip.name} at a time inside the clip`}
+                          disabled={!splitAtValid(clip)}
+                          onClick={(e) => { e.stopPropagation(); onSplitClip(clip.id, Number(splitTime)); }}>Split at time</button>
+                        <button type="button" className="btn btn-xs" aria-label={`Duplicate ${clip.name} to the right`} onClick={(e) => { e.stopPropagation(); onDuplicateClip?.(clip.id); }}>Duplicate</button>
+                        <button type="button" className="btn btn-xs" aria-label={`Previous clip`} onClick={(e) => { e.stopPropagation(); goToClip(-1); }}>⏮ Previous</button>
+                        <button type="button" className="btn btn-xs" aria-label={`Next clip`} onClick={(e) => { e.stopPropagation(); goToClip(1); }}>Next ⏭</button>
                         <button type="button" className="btn btn-xs btn-danger" aria-label={`Delete ${clip.name}`} onClick={(e) => { e.stopPropagation(); onDeleteClip(clip.id); }}>Delete</button>
                       </span>
                       <label className="clip-field">

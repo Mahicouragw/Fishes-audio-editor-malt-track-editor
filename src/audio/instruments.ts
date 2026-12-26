@@ -531,6 +531,92 @@ const MANJIRA_MAP: Record<number, string> = {
 };
 
 /**
+ * Map for the Dappu (Telugu dafli) — the round frame drum of Telugu folk
+ * music, played with one hand and a thin stick.
+ *
+ * Honest basis: the repository has no verified dappu recording. A dappu is a
+ * shallow frame drum: one deep open bass tone, muted palm strokes, and sharp
+ * stick hits on the rim. It is therefore voiced from the recorded drums that
+ * share its construction — the Philharmonia djembe for the open hand tone,
+ * recorded kicks for the deep bass head, AVL toms for the stick attack, and
+ * the tambourine for the frame-drum jingle. A hybrid voicing, and the
+ * instrument says so in its description.
+ */
+/**
+ * Fills every key of a drum range. A key that is not named repeats the nearest
+ * named sound below it (or the first named sound at the bottom), so the whole
+ * keyboard plays a drum and no key goes silent in the middle of a phrase.
+ */
+function denseDrumMap(sparse: Record<number, string>, from: number, to: number): Record<number, string> {
+  const named = Object.keys(sparse).map(Number).sort((a, b) => a - b);
+  let last = named.length > 0 ? sparse[named[0]] : '';
+  const out: Record<number, string> = {};
+  for (let key = from; key <= to; key++) {
+    if (sparse[key]) last = sparse[key];
+    if (last) out[key] = last;
+  }
+  return out;
+}
+
+const DAPPU_NAMED: Record<number, string> = {
+  // Hand head: open boom, deep bass, muted palm.
+  36: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  37: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  38: 'DRUMS/avl-drumkits-1.1/36-Ludwig26Kick-1.wav',
+  39: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  // Stick head: struck tom heads give the thin-stick attack a dappu has.
+  40: 'DRUMS/avl-drumkits-1.1/41-Ludwig16FloorTom-1.wav',
+  41: 'DRUMS/avl-drumkits-1.1/47-Pearl13Tom2-1.wav',
+  42: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-1.wav',
+  43: 'DRUMS/pearl-master-studio/samples/tom-01.wav',
+  // Rim / stick-on-rim and the frame-drum jingle.
+  44: 'DRUMS/pearl-master-studio/samples/tom-02.wav',
+  45: 'DRUMS/avl-drumkits-1.1/37-SideStick-1.wav',
+  54: 'ORCHESTRA/percussion/samples/tambourine/tambourine__025_forte_hand.mp3',
+  60: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  // The same strokes continue up the keyboard so a phrase is never silent.
+  48: 'ORCHESTRA/percussion/samples/djembe/djembe__05_forte_undamped.mp3',
+  49: 'DRUMS/pearl-master-studio/samples/kick-01.wav',
+  50: 'DRUMS/avl-drumkits-1.1/36-Ludwig26Kick-1.wav',
+  51: 'DRUMS/avl-drumkits-1.1/41-Ludwig16FloorTom-1.wav',
+  52: 'DRUMS/avl-drumkits-1.1/47-Pearl13Tom2-1.wav',
+  53: 'DRUMS/avl-drumkits-1.1/45-Pearl12Tom-1.wav',
+  55: 'DRUMS/pearl-master-studio/samples/tom-01.wav',
+  56: 'DRUMS/avl-drumkits-1.1/37-SideStick-1.wav',
+};
+const DAPPU_MAP: Record<number, string> = denseDrumMap(DAPPU_NAMED, 36, 84);
+
+/**
+ * Map for the Latin kit — congas, cowbell, guiro, maraca, cabasa and the
+ * rest of the Latin percussion battery, from the recorded LM-2 congas and
+ * the Philharmonia world-percussion set already in the collection.
+ */
+const LATIN_NAMED: Record<number, string> = {
+  39: 'DRUMS/avl-drumkits-1.1/39-HandClap-1.wav',
+  54: 'ORCHESTRA/percussion/samples/tambourine/tambourine__025_forte_hand.mp3',
+  56: 'ORCHESTRA/percussion/samples/cowbell/cowbell__025_mezzo-forte_damped.mp3',
+  62: 'DM/LM-2/samples/conga-h.wav',
+  63: 'DM/LM-2/samples/conga-m.wav',
+  64: 'DM/LM-2/samples/conga-l.wav',
+  69: 'ORCHESTRA/percussion/samples/cabasa/cabasa__025_mezzo-forte_effect.mp3',
+  70: 'DRUMS/avl-drumkits-1.1/64-Maraca-1.wav',
+  73: 'ORCHESTRA/percussion/samples/guiro/guiro__05_mezzo-forte_scraped.mp3',
+  76: 'ORCHESTRA/percussion/samples/woodblock/woodblock__025_mezzo-forte_struck-singly.mp3',
+  81: 'ORCHESTRA/percussion/samples/triangle/triangle__long_piano_struck-singly.mp3',
+  // The same strokes continue up the keyboard so a phrase is never silent.
+  60: 'DM/LM-2/samples/conga-h.wav',
+  61: 'DM/LM-2/samples/conga-m.wav',
+  65: 'DM/LM-2/samples/conga-l.wav',
+  66: 'ORCHESTRA/percussion/samples/cowbell/cowbell__025_mezzo-forte_damped.mp3',
+  67: 'DRUMS/avl-drumkits-1.1/64-Maraca-1.wav',
+  68: 'ORCHESTRA/percussion/samples/cabasa/cabasa__025_mezzo-forte_effect.mp3',
+  72: 'ORCHESTRA/percussion/samples/guiro/guiro__05_mezzo-forte_scraped.mp3',
+  74: 'ORCHESTRA/percussion/samples/woodblock/woodblock__025_mezzo-forte_struck-singly.mp3',
+  75: 'ORCHESTRA/percussion/samples/tambourine/tambourine__025_forte_hand.mp3',
+};
+const LATIN_MAP: Record<number, string> = denseDrumMap(LATIN_NAMED, 36, 84);
+
+/**
  * Jazz kit: hand-picked strokes from the two real acoustic kits already in the
  * project (Pearl Master Studio and AVL Drumkits 1.1). A jazz ride pattern needs
  * a light ride, a soft closed hat played with the foot, brushes-like snare and a
@@ -1674,6 +1760,34 @@ export const DRUM_INSTRUMENTS: InstrumentDef[] = [
     drumMap: HOUSE_KIT_MAP,
     description: 'House / techno kit — punchy 909 kick, off-beat hats and rim clicks',
     licensedSource: 'Roland TR-909 recordings, Detroit set (via oramics/sampled)',
+  },
+  {
+    id: 'dappu',
+    name: 'Dappu (Telugu folk drum)',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'dappu_hybrid_voicing',
+    isPercussive: true,
+    gainTrim: 1.3,
+    drumMap: DAPPU_MAP,
+    description:
+      'Telugu dappu frame drum — open hand tone, deep bass head and thin-stick strokes for folk rhythms',
+    licensedSource:
+      'Philharmonia Orchestra djembe & tambourine (CC BY-SA 3.0), Pearl Master Studio and AVL Drumkits 1.1 (via oramics/sampled). No dappu field recording exists in the collection, so this is a hybrid voicing, not a field recording',
+  },
+  {
+    id: 'latin',
+    name: 'Latin Percussion Kit',
+    category: 'drums',
+    midiProgram: 0,
+    sampleSet: 'latin_percussion',
+    isPercussive: true,
+    gainTrim: 0.9,
+    drumMap: LATIN_MAP,
+    description:
+      'Latin percussion battery — congas, cowbell, guiro, maraca, cabasa, woodblock and tambourine',
+    licensedSource:
+      'LinnDrum LM-2 congas (Public Domain), Philharmonia Orchestra world percussion (CC BY-SA 3.0) & AVL Drumkits 1.1 (via oramics/sampled)',
   },
 ];
 

@@ -639,3 +639,77 @@ describe('drum pads: times per bar and own speed — 1.13', () => {
     expect(importAudioData).not.toHaveBeenCalled();
   });
 });
+
+describe('custom rhythm builder — 1.15', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it('is hidden until opened, then offers 1–10 times in one bar, every N bars, bars in total and its own tempo', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    expect(screen.queryByLabelText('Custom rhythm times in one bar')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    const times = screen.getByLabelText('Custom rhythm times in one bar') as HTMLSelectElement;
+    const values = Array.from(times.options).map((o) => o.value);
+    expect(values).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    const every = screen.getByLabelText('Custom rhythm every how many bars') as HTMLSelectElement;
+    expect(Array.from(every.options).map((o) => o.value)).toEqual(['1', '2', '4']);
+    expect(screen.getByLabelText('How many bars in total')).toBeTruthy();
+    expect((screen.getByLabelText('Custom rhythm tempo') as HTMLInputElement).value).toBe('100');
+  });
+
+  it('offers piano, strings, guitar and drums as the rhythm instruments', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    const select = screen.getByLabelText('Custom rhythm instrument') as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Piano', 'Strings', 'Guitar', 'Drums']);
+  });
+
+  it('play, then copy, then paste — the rhythm lands on its instrument track as one clip with its name', async () => {
+    const store = makeStore();
+    renderPanel(store, 2);
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm times in one bar'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Custom rhythm bars in total'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my custom rhythm' }));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Copied my rhythm'));
+    const paste = screen.getByRole('button', { name: /^Paste Piano C, the tonic/ });
+    fireEvent.click(paste);
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    const [, label, trackId, at] = importAudioData.mock.calls[0] as unknown as [unknown, string, string, number];
+    expect(label).toMatch(/^My rhythm/);
+    expect(trackId).toBe('tr-1');
+    expect(at).toBe(2);
+    expect(store.addTrack).toHaveBeenCalledWith('Arrange Piano', expect.anything());
+  });
+
+  it('the rhythm tempo belongs to that rhythm only — the song tempo never changes', async () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm tempo'), { target: { value: '140' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my custom rhythm' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Paste Piano C, the tonic/ }));
+    await waitFor(() => expect(importAudioData).toHaveBeenCalledTimes(1));
+    expect(store.project.tempo).toBe(100);
+    expect((screen.getByLabelText('Tempo in beats per minute') as HTMLInputElement).value).toBe('100');
+  });
+
+  it('drums offer the drum kit and its sounds, with the new dappu, Latin and manjira kits available', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm instrument'), { target: { value: 'drums' } });
+    const kit = screen.getByLabelText('Custom rhythm drum kit') as HTMLSelectElement;
+    const names = Array.from(kit.options).map((o) => o.textContent ?? '');
+    expect(names.some((n) => /Dappu/.test(n))).toBe(true);
+    expect(names.some((n) => /Latin/.test(n))).toBe(true);
+    expect(names.some((n) => /Manjira/i.test(n) || /manjira/i.test(n))).toBe(true);
+    expect(screen.getByLabelText('Custom rhythm drum sound')).toBeTruthy();
+  });
+});
