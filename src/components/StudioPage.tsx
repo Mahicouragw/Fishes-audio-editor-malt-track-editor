@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectStore } from '../store/projectStore';
 import { getSharedAudioContext } from '../audio/audioContext';
 import { Transport } from './Transport';
+import { VoiceEqPanel } from './VoiceEqPanel';
 import { Timeline } from './Timeline';
 import { CreateTrackMenu } from './CreateTrackMenu';
 import { TrackControls, VocalPanel, HarmonyPanel, RangeEffectsPanel } from './EffectsPanel';
@@ -919,6 +920,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             onTrimClip={(id, start, dur) => store.trimClip(id, start, dur)}
             onSplitClip={(id, at) => store.splitClip(id, at)}
             onDeleteClip={store.deleteClip}
+            onDuplicateClip={store.duplicateClip}
           />
           <div className="zoom-row">
             <button type="button" className="btn btn-xs" aria-label="Zoom timeline in" onClick={() => store.setZoom(project.zoom * 1.25)}>Zoom in</button>
@@ -954,6 +956,11 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
                     onDuplicateLR={() => store.duplicateTrackLR(selectedTrack.id)}
                     onDelete={() => store.deleteTrack(selectedTrack.id)}
                     onPolish={() => store.polishVoice(selectedTrack.id)}
+                  />
+                  <VoiceEqPanel
+                    track={selectedTrack}
+                    onChange={(gains) => store.setVoiceEq(selectedTrack.id, gains)}
+                    onReset={() => store.setVoiceEq(selectedTrack.id, { eqLow: 0, eqMid: 0, eqHigh: 0 })}
                   />
                   <VocalPanel
                     track={selectedTrack}

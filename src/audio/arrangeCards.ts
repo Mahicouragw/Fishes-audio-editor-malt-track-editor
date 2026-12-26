@@ -403,7 +403,7 @@ export function buildCardNoteEvents(
   }));
 }
 
-function soloInstrumentIdForPart(part: ArrangeInstrumentOption['part']): string {
+export function soloInstrumentIdForPart(part: ArrangeInstrumentOption['part']): string {
   switch (part) {
     case 'piano': return 'grand-piano';
     case 'strings': return 'string-ensemble';

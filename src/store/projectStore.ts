@@ -7,6 +7,7 @@ import {
 import { autoPitchPresetPatch, createAutomationRegion, duplicateAutomationRegion as cloneAutomationRegion } from '../audio/automationPresets';
 import { applyVoicePolishToEffects } from '../audio/voicePolish';
 import { VoiceKeyAnalyzer } from '../audio/vocalAutomation';
+import { detectVoiceScaleLikeArrange } from '../audio/songDetect';
 import * as db from '../storage/db';
 import { cacheAudioData, evictAudioData, loadAudioData, storeAudioData, storeBlob } from '../storage/assets';
 import { audioData } from '../audio/dsp';
@@ -517,6 +518,49 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announce('Voice polished: background noise reduced, clarity added. Your singing is untouched.');
   }, [updateProject, announce]);
 
+  /**
+   * Voice EQ in decibels: low shelf, mid and high, each −12…+12 dB in half-dB
+   * steps. The gains live on every clip of the voice track as one `eq` effect,
+   * so playback and export hear the same EQ. Noise reduction and every other
+   * effect are left exactly as they were. Moving a slider is silent; the panel
+   * speaks the value as the user adjusts it.
+   */
+  const setVoiceEq = useCallback((trackId: string, gains: { eqLow?: number; eqMid?: number; eqHigh?: number }) => {
+    const clampDb = (v: number | undefined) => {
+      if (v === undefined || !Number.isFinite(v)) return undefined;
+      return Math.max(-12, Math.min(12, Math.round(v * 2) / 2));
+    };
+    const next = {
+      eqLow: clampDb(gains.eqLow),
+      eqMid: clampDb(gains.eqMid),
+      eqHigh: clampDb(gains.eqHigh),
+    };
+    updateProject((p) => {
+      const track = p.tracks.find((t) => t.id === trackId);
+      if (!track) return p;
+      for (const clip of track.clips) {
+        const existing = clip.effects.find((e) => e.type === 'eq');
+        if (existing) {
+          existing.params = { ...existing.params, ...Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) };
+          existing.enabled = true;
+        } else {
+          clip.effects = [
+            ...clip.effects,
+            {
+              id: makeId('effect'),
+              type: 'eq',
+              start: 0,
+              end: clip.duration,
+              params: { eqLow: next.eqLow ?? 0, eqMid: next.eqMid ?? 0, eqHigh: next.eqHigh ?? 0 },
+              enabled: true,
+            },
+          ];
+        }
+      }
+      return p;
+    }, false);
+  }, [updateProject]);
+
   const setTrackVolume = useCallback((trackId: string, volume: number) => {
     updateProject((p) => {
       const track = p.tracks.find((t) => t.id === trackId);
@@ -671,6 +715,13 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     if (token !== ensureAutoKeyTokenRef.current) return; // a newer analysis took over
     const result = analyzer.result();
     if (result.status === 'detected') {
+      // The key and scale come from the SAME detector Arrange Mode uses, run on
+      // the singer's own audio. A wrong scale makes the correction snap notes
+      // to the wrong degrees — that is the robotic "cut-cut" sound. The voice
+      // analyzer still supplies the tuning offset and confidence.
+      const arrangeScale = detectVoiceScaleLikeArrange(sources);
+      const finalKey = arrangeScale?.key ?? result.key;
+      const finalScale = arrangeScale?.scale ?? result.scale;
       updateProject((p) => {
         const t = p.tracks.find((x) => x.id === trackId);
         if (!t) return p;
@@ -686,8 +737,8 @@ export function useProjectStore(options: UseProjectOptions = {}) {
           ...region.autoPitch,
           enabled: true,
           keyMode: 'auto',
-          key: result.key,
-          scale: result.scale,
+          key: finalKey,
+          scale: finalScale,
           centsOffset: result.centsOffset,
           detectedConfidence: result.confidence,
           preserveFormants: true,
@@ -698,15 +749,15 @@ export function useProjectStore(options: UseProjectOptions = {}) {
       const cents = result.centsOffset ? ` ${result.centsOffset > 0 ? '+' : ''}${result.centsOffset} cents` : '';
       setAutoKeyStatus((s) => ({
         ...s,
-        [trackId]: { state: 'detected', key: result.key, scale: result.scale, cents: result.centsOffset, confidence: result.confidence },
+        [trackId]: { state: 'detected', key: finalKey, scale: finalScale, cents: result.centsOffset, confidence: result.confidence },
       }));
       // Speak the GOOD news once per measured key ("you are in E Major").
       // Failures are NEVER spoken ("no garbage errors"): the calm hint in
       // the record panel carries them instead.
-      const announceKey = `${trackId}:${result.key}:${result.scale}:${result.centsOffset}`;
+      const announceKey = `${trackId}:${finalKey}:${finalScale}:${result.centsOffset}`;
       if (!autoKeyAnnouncedRef.current.has(announceKey)) {
         autoKeyAnnouncedRef.current.add(announceKey);
-        announce(`Auto-pitch on: your voice is in ${result.key} ${result.scale}${cents} — correction tuned to your natural voice.`);
+        announce(`Auto-pitch on: your voice is in ${finalKey} ${finalScale}${cents} — correction tuned to your natural voice.`);
       }
     } else {
       setAutoKeyStatus((s) => ({
@@ -1121,6 +1172,39 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     announce('Clip split');
   }, [announce, updateProject]);
 
+  /**
+   * Duplicate a clip to its right (left-to-right): the copy sits immediately
+   * after the original, same asset, same length, same effects — and becomes
+   * the selected clip so the singer can move it straight away. The original
+   * is never touched.
+   */
+  const duplicateClip = useCallback((clipId: string) => {
+    let copyId: string | null = null;
+    let copyName = '';
+    updateProject((p) => {
+      for (const track of p.tracks) {
+        const index = track.clips.findIndex((c) => c.id === clipId);
+        if (index < 0) continue;
+        const clip = track.clips[index];
+        const copy: Clip = {
+          ...clip,
+          id: makeId('clip'),
+          start: clip.start + clip.duration,
+          effects: clip.effects.map((e) => ({ ...e, id: makeId('effect'), params: { ...e.params } })),
+        };
+        copyId = copy.id;
+        copyName = copy.name;
+        track.clips.splice(index + 1, 0, copy);
+        break;
+      }
+      return p;
+    });
+    if (copyId) {
+      updateView({ selectedClipId: copyId });
+      announce(`Duplicated ${copyName} to the right`);
+    }
+  }, [announce, updateProject, updateView]);
+
   const trimClip = useCallback((clipId: string, start: number, duration: number) => {
     updateProject((p) => {
       for (const track of p.tracks) {
@@ -1411,6 +1495,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     discardTakes,
     setTrackVolume,
     polishVoice,
+    setVoiceEq,
     setTrackPan,
     setTrackDelay,
     duplicateTrackLR,
@@ -1440,6 +1525,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     updateClip,
     deleteClip,
     splitClip,
+    duplicateClip,
     trimClip,
     addHarmony,
     updateHarmony,
