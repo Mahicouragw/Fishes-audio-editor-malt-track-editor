@@ -30,7 +30,7 @@ function makeMockAudioContext() {
     close: vi.fn(async () => {}),
     createBuffer,
     createGain: vi.fn(() => ({
-      gain: { value: 1, setTargetAtTime: vi.fn() },
+      gain: { value: 1, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn() },
       connect: vi.fn(),
       disconnect: vi.fn(),
     })),

@@ -660,6 +660,31 @@ describe('custom rhythm builder — 1.15', () => {
     expect((screen.getByLabelText('Custom rhythm tempo') as HTMLInputElement).value).toBe('100');
   });
 
+  it('offers a time signature (beats per bar and beat unit) that defaults to 4/4', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    const beats = screen.getByLabelText('Custom rhythm beats per bar') as HTMLSelectElement;
+    expect(Array.from(beats.options).map((o) => o.value)).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
+    expect(beats.value).toBe('4');
+    const unit = screen.getByLabelText('Custom rhythm beat unit') as HTMLSelectElement;
+    expect(Array.from(unit.options).map((o) => o.value)).toEqual(['4', '8']);
+    expect(unit.value).toBe('4');
+  });
+
+  it('copies a 5/8 rhythm with its time signature spoken, and nothing is spoken for the default 4/4', async () => {
+    const store = makeStore();
+    renderPanel(store, 2);
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm beats per bar'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Custom rhythm beat unit'), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my custom rhythm' }));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('in 5/8 time'));
+    // The paste button is named from the same spoken description.
+    expect(screen.getByRole('button', { name: /^Paste .*in 5\/8 time/ })).toBeTruthy();
+  });
+
   it('offers piano, strings, guitar and drums as the rhythm instruments', () => {
     renderPanel(makeStore());
     turnOnArrange();

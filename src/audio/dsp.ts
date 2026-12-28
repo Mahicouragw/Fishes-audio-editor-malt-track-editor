@@ -106,10 +106,13 @@ export function timeStretch(data: AudioData, factor: number, onProgress?: Progre
   if (Math.abs(factor - 1) < 1e-9) return cloneAudio(data);
   const N = 2048;
   const analysisHop = N / 4;
-  const synthesisHop = Math.max(32, Math.round(analysisHop * factor));
+  // Kept fractional: an integer hop changed the stretch ratio by up to 0.04%
+  // (about 0.1 s on a 5-minute clip), so loops and other tracks drifted. Each
+  // frame is placed by rounding its exact position, never by accumulating.
+  const synthesisHop = Math.max(32, analysisHop * factor);
   const window = hann(N);
   const frames = Math.max(1, Math.floor((data.length - N) / analysisHop) + 1);
-  const outputLength = N + (frames - 1) * synthesisHop;
+  const outputLength = N + Math.round((frames - 1) * synthesisHop);
   const bins = N / 2 + 1;
   const result = data.channels.map(() => new Float32Array(outputLength));
   for (let c = 0; c < data.channels.length; c++) {
@@ -146,7 +149,7 @@ export function timeStretch(data: AudioData, factor: number, onProgress?: Progre
       re[N / 2] = Math.hypot(re[N / 2], im[N / 2]);
       im[N / 2] = 0;
       ifft(re, im);
-      const outputOffset = frame * synthesisHop;
+      const outputOffset = Math.round(frame * synthesisHop);
       for (let n = 0; n < N; n++) {
         const w = window[n];
         output[outputOffset + n] += re[n] * w;
@@ -232,10 +235,13 @@ function timeStretchProfessional(data: AudioData, factor: number, onProgress?: P
   if (Math.abs(factor - 1) < 1e-9) return cloneAudio(data);
   const N = 4096; // Larger window reduces metallic rattling at +7/+8
   const analysisHop = N / 4;
-  const synthesisHop = Math.max(32, Math.round(analysisHop * factor));
+  // Kept fractional: an integer hop changed the stretch ratio by up to 0.04%
+  // (about 0.1 s on a 5-minute clip), so loops and other tracks drifted. Each
+  // frame is placed by rounding its exact position, never by accumulating.
+  const synthesisHop = Math.max(32, analysisHop * factor);
   const window = hann(N);
   const frames = Math.max(1, Math.floor((data.length - N) / analysisHop) + 1);
-  const outputLength = N + (frames - 1) * synthesisHop;
+  const outputLength = N + Math.round((frames - 1) * synthesisHop);
   const bins = N / 2 + 1;
   const result = data.channels.map(() => new Float32Array(outputLength));
   for (let c = 0; c < data.channels.length; c++) {
@@ -294,7 +300,7 @@ function timeStretchProfessional(data: AudioData, factor: number, onProgress?: P
       re[N / 2] = Math.hypot(re[N / 2], im[N / 2]);
       im[N / 2] = 0;
       ifft(re, im);
-      const outputOffset = frame * synthesisHop;
+      const outputOffset = Math.round(frame * synthesisHop);
       for (let n = 0; n < N; n++) {
         const w = window[n];
         output[outputOffset + n] += re[n] * w;
