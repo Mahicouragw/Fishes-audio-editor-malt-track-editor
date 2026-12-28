@@ -737,4 +737,99 @@ describe('record exactly where I choose — and keep every take (1.14)', () => {
     await waitFor(() => expect(s.announcements).toContain('Take discarded'));
     expect(s.store().project.recordings).toHaveLength(0);
   });
+
+  it('discarding a take that captured no audio returns to ready with no error', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    // Stopping before the first frame arrives (count-in, or a very quick tap)
+    // makes the recorder report that nothing was captured.
+    vi.mocked(PcmRecorder.prototype.stop).mockRejectedValueOnce(new Error('No microphone audio was captured.'));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard' })); });
+    await waitFor(() => expect(s.announcements).toContain('Take discarded'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Record' })).toBeTruthy();
+  });
+
+  it('a save that captured nothing shows the real error once and returns the panel to ready', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    await act(async () => { fireEvent.click(recordButton()); });
+    vi.mocked(PcmRecorder.prototype.stop).mockRejectedValueOnce(new Error('No microphone audio was captured. Check the selected input device.'));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/No microphone audio/));
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+    expect(s.store().project.recordings).toHaveLength(0);
+  });
+
+  it('a failed microphone start releases the microphone', async () => {
+    await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    vi.mocked(PcmRecorder.prototype.start).mockRejectedValueOnce(new Error('Permission denied'));
+    const stopsBefore = vi.mocked(PcmRecorder.prototype.stop).mock.calls.length;
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Permission denied/));
+    // The recorder that was created must be stopped, or its stream stays open.
+    expect(vi.mocked(PcmRecorder.prototype.stop).mock.calls.length).toBeGreaterThan(stopsBefore);
+  });
+
+  it('replacing an earlier take is silent: no "deleted" chatter while a take is saved', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    fireEvent.click(screen.getByLabelText('Replace an earlier take at the same time'));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
+    s.announcements.length = 0;
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.announcements.some((a) => /Replaced 1 earlier take/.test(a))).toBe(true));
+    expect(s.announcements.some((a) => /deleted/i.test(a))).toBe(false);
+  });
+
+  it('if the new take cannot be saved, the earlier take it would replace is kept', async () => {
+    const s = await setup({
+      position: 0,
+      seedClips: [[0, 'song.wav', 0, 30]],
+      targetIndex: 1,
+      captureStartContextTime: 10,
+      playbackOriginContextTime: null,
+      takeSeconds: 1,
+    });
+    fireEvent.click(screen.getByLabelText('Replace an earlier take at the same time'));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(s.store().project.recordings).toHaveLength(1));
+    // Fail the write of the new take's audio, the step that can fail after the earlier take was listed.
+    vi.spyOn(db, 'saveAsset').mockRejectedValueOnce(new Error('Storage is full'));
+    await act(async () => { fireEvent.click(recordButton()); });
+    await act(async () => { fireEvent.click(recordButton()); });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Storage is full/));
+    expect(s.store().project.recordings).toHaveLength(1);
+  });
 });

@@ -1076,6 +1076,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
         error: undefined,
         warning: undefined,
       };
+      // Harmony voices that were attached to a clip the punch replaced would
+      // otherwise point at nothing.
+      const replaced = new Set(replacedClipIds);
+      p.harmonies = p.harmonies.filter((h) => !h.clipId || !replaced.has(h.clipId));
+      if (p.selectedClipId && replaced.has(p.selectedClipId)) p.selectedClipId = null;
       // The punch-in window supersedes any take record it overlapped.
       p.recordings = p.recordings.filter(
         (take) => !(take.trackId === trackId && take.start < endAt - 1e-6 && take.start + take.duration > startAt + 1e-6),
@@ -1153,6 +1158,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     });
     announce('Clip deleted');
   }, [announce, updateProject]);
+
+  /**
+   * Removes several takes in one update and says nothing. Used when a new take
+   * replaces earlier ones: the save itself is the announcement, so the singer
+   * is not told about each removed take.
+   */
+  const removeRecordings = useCallback((clipIds: string[]) => {
+    const ids = new Set(clipIds);
+    if (ids.size === 0) return;
+    updateProject((p) => {
+      for (const track of p.tracks) track.clips = track.clips.filter((c) => !ids.has(c.id));
+      p.harmonies = p.harmonies.filter((h) => !h.clipId || !ids.has(h.clipId));
+      p.recordings = p.recordings.filter((r) => !ids.has(r.id));
+      if (p.selectedClipId && ids.has(p.selectedClipId)) p.selectedClipId = null;
+      return p;
+    });
+  }, [updateProject]);
 
   const splitClip = useCallback((clipId: string, atSeconds: number) => {
     updateProject((p) => {
@@ -1524,6 +1546,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     addRecording,
     updateClip,
     deleteClip,
+    removeRecordings,
     splitClip,
     duplicateClip,
     trimClip,
