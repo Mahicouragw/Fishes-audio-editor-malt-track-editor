@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampCustomBeats,
   clampCustomHits,
   clampCustomTempo,
+  clampCustomUnit,
   customRhythmBarSeconds,
+  customRhythmSpacingSeconds,
   describeCustomRhythm,
   planCustomRhythm,
   renderCustomRhythm,
@@ -100,6 +103,60 @@ describe('describeCustomRhythm', () => {
     expect(describeCustomRhythm('Dappu stick 1', { hitsPerBar: 1, everyBars: 1, totalBars: 1, tempo: 96 }))
       .toBe('Dappu stick 1, once in one bar, every bar, 1 bar long at 96 BPM');
     expect(describeCustomRhythm('Piano C', { hitsPerBar: 3, everyBars: 2, totalBars: 8, tempo: 120 }))
+      .toBe('Piano C, 3 times in one bar, every 2 bars, 8 bars long at 120 BPM');
+  });
+});
+
+describe('custom rhythm time signatures', () => {
+  it('keeps 4/4 exactly as before: four quarter notes per bar', () => {
+    expect(customRhythmBarSeconds(120, 4, 4)).toBe(2);
+    expect(customRhythmBarSeconds(120)).toBe(2);
+  });
+
+  it('a bar is beats x (4 / unit) quarter notes', () => {
+    // 3/4 at 120 BPM: three quarter notes of 0.5 s.
+    expect(customRhythmBarSeconds(120, 3, 4)).toBe(1.5);
+    // 5/8 at 120 BPM: five eighth notes, each half a quarter note.
+    expect(customRhythmBarSeconds(120, 5, 8)).toBe(1.25);
+    // 8/8 at 120 BPM: eight eighths, the same length as 4/4.
+    expect(customRhythmBarSeconds(120, 8, 8)).toBe(2);
+  });
+
+  it('plans the strikes of a 5/8 bar evenly across the odd bar', () => {
+    const plan = planCustomRhythm({ hitsPerBar: 5, everyBars: 1, totalBars: 2, tempo: 120, beatsPerBar: 5, beatUnit: 8 });
+    expect(plan.barSeconds).toBe(1.25);
+    expect(plan.totalSeconds).toBe(2.5);
+    expect(plan.starts).toHaveLength(10);
+    // Second bar starts exactly one bar later, by multiplication.
+    expect(plan.starts[5]).toBe(1.25);
+    expect(plan.starts[9]).toBeCloseTo(1.25 + 4 * 0.25, 12);
+  });
+
+  it('spacing for a 3/4 bar with 3 times is one beat, so 3 strikes make a clean waltz', () => {
+    const spacing = customRhythmSpacingSeconds({ hitsPerBar: 3, everyBars: 1, totalBars: 1, tempo: 120, beatsPerBar: 3, beatUnit: 4 });
+    expect(spacing).toBe(0.5);
+  });
+
+  it('a long odd-meter loop does not drift: bar starts are exact multiples', () => {
+    const settings = { hitsPerBar: 7, everyBars: 1, totalBars: 1000, tempo: 97, beatsPerBar: 7, beatUnit: 8 as const };
+    const plan = planCustomRhythm(settings);
+    const bar = customRhythmBarSeconds(97, 7, 8);
+    const lastBarStart = plan.starts[plan.starts.length - 7];
+    expect(Math.abs(lastBarStart - 999 * bar)).toBeLessThan(1e-9);
+  });
+
+  it('clamps beats to 2–12 and the unit to 4 or 8', () => {
+    expect(clampCustomBeats(1)).toBe(2);
+    expect(clampCustomBeats(40)).toBe(12);
+    expect(clampCustomBeats(undefined)).toBe(4);
+    expect(clampCustomUnit(16)).toBe(4);
+    expect(clampCustomUnit(8)).toBe(8);
+  });
+
+  it('speaks a non-4/4 signature and stays silent about 4/4', () => {
+    expect(describeCustomRhythm('Tabla Na', { hitsPerBar: 2, everyBars: 1, totalBars: 2, tempo: 90, beatsPerBar: 5, beatUnit: 8 }))
+      .toBe('Tabla Na, in 5/8 time, 2 times in one bar, every bar, 2 bars long at 90 BPM');
+    expect(describeCustomRhythm('Piano C', { hitsPerBar: 3, everyBars: 2, totalBars: 8, tempo: 120, beatsPerBar: 4, beatUnit: 4 }))
       .toBe('Piano C, 3 times in one bar, every 2 bars, 8 bars long at 120 BPM');
   });
 });

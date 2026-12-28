@@ -48,6 +48,10 @@ describe('speech-ducking poll lifecycle', () => {
     // BackgroundPlaybackMonitor.dispose() calls stop() for a borrowed context,
     // not dispose(): that path must still clear the poll.
     engine.stop();
+    // stop() leaves one short timer that releases the audio chains once their
+    // tails have faded. After that window nothing may still be scheduled: the
+    // speech poll in particular must be gone for good.
+    await vi.advanceTimersByTimeAsync(500);
     expect(vi.getTimerCount()).toBe(0);
     await engine.dispose();
   });

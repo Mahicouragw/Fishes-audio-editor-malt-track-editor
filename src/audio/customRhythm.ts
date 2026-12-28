@@ -6,7 +6,10 @@
  *   - how many times that sound strikes in one bar (1–10),
  *   - every how many bars it plays (every bar, every 2nd, every 4th),
  *   - how many bars the pasted rhythm lasts in total,
- *   - the tempo of THIS rhythm.
+ *   - the tempo of THIS rhythm,
+ *   - the time signature: beats per bar and the beat unit (4 = quarter, 8 = eighth).
+ *     The tempo is always quarter-note BPM, so 4/4 is exactly one bar of four
+ *     quarter notes and 5/8 is five eighth notes, half a quarter note each.
  *
  * Timing is exact: a strike's position is `bar * barSeconds + i * spacing`,
  * computed by multiplication from the bar index, never by adding up earlier
@@ -25,6 +28,12 @@ export const CUSTOM_RHYTHM_HITS_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as con
 export const CUSTOM_RHYTHM_EVERY_OPTIONS = [1, 2, 4] as const;
 /** How many bars the pasted rhythm lasts in total. */
 export const CUSTOM_RHYTHM_BARS_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16] as const;
+/** Beats per bar of the time signature: 2/4 up to 12/8. */
+export const CUSTOM_RHYTHM_BEATS_MIN = 2;
+export const CUSTOM_RHYTHM_BEATS_MAX = 12;
+export const CUSTOM_RHYTHM_BEATS_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+/** The beat unit of the time signature: quarter (4) or eighth (8). */
+export const CUSTOM_RHYTHM_UNIT_OPTIONS = [4, 8] as const;
 export const CUSTOM_RHYTHM_TEMPO_MIN = 40;
 export const CUSTOM_RHYTHM_TEMPO_MAX = 220;
 
@@ -35,8 +44,23 @@ export interface CustomRhythmSettings {
   everyBars: number;
   /** Total bars the rhythm lasts. */
   totalBars: number;
-  /** BPM of this rhythm only. */
+  /** BPM of this rhythm only (quarter-note beats per minute). */
   tempo: number;
+  /** Beats per bar of the time signature. Defaults to 4. */
+  beatsPerBar?: number;
+  /** Beat unit of the time signature: 4 (quarter) or 8 (eighth). Defaults to 4. */
+  beatUnit?: 4 | 8;
+}
+
+/** Clamps beats per bar to 2–12, as a whole number. */
+export function clampCustomBeats(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 4;
+  return Math.max(CUSTOM_RHYTHM_BEATS_MIN, Math.min(CUSTOM_RHYTHM_BEATS_MAX, Math.round(value)));
+}
+
+/** Only 4 (quarter) and 8 (eighth) are beat units; anything else is quarter. */
+export function clampCustomUnit(value: number | undefined): 4 | 8 {
+  return value === 8 ? 8 : 4;
 }
 
 /** Clamps a value into the allowed hits-per-bar range, as a whole number. */
@@ -51,9 +75,18 @@ export function clampCustomTempo(value: number): number {
   return Math.max(CUSTOM_RHYTHM_TEMPO_MIN, Math.min(CUSTOM_RHYTHM_TEMPO_MAX, Math.round(value)));
 }
 
-/** One bar of 4/4 at the given BPM, in seconds. */
-export function customRhythmBarSeconds(tempo: number): number {
-  return (60 / clampCustomTempo(tempo)) * 4;
+/**
+ * One bar in seconds at the given quarter-note BPM. The bar is `beats` beats of
+ * `4 / unit` quarter notes each, so 4/4 gives four quarter notes exactly as
+ * before. Multiplication only, so the value is exact for every bar.
+ */
+export function customRhythmBarSeconds(tempo: number, beats = 4, unit: 4 | 8 = 4): number {
+  return (60 / clampCustomTempo(tempo)) * clampCustomBeats(beats) * (4 / clampCustomUnit(unit));
+}
+
+/** Seconds between two strikes of one bar: the bar split evenly by the hits. */
+export function customRhythmSpacingSeconds(settings: CustomRhythmSettings): number {
+  return customRhythmBarSeconds(settings.tempo, settings.beatsPerBar, settings.beatUnit) / clampCustomHits(settings.hitsPerBar);
 }
 
 /**
@@ -64,7 +97,7 @@ export function planCustomRhythm(settings: CustomRhythmSettings): { starts: numb
   const hits = clampCustomHits(settings.hitsPerBar);
   const every = Math.max(1, Math.round(settings.everyBars) || 1);
   const bars = Math.max(1, Math.round(settings.totalBars) || 1);
-  const barSeconds = customRhythmBarSeconds(settings.tempo);
+  const barSeconds = customRhythmBarSeconds(settings.tempo, settings.beatsPerBar, settings.beatUnit);
   const spacing = barSeconds / hits;
   const starts: number[] = [];
   for (let bar = 0; bar < bars; bar++) {
@@ -106,7 +139,11 @@ export function describeCustomRhythm(soundName: string, settings: CustomRhythmSe
   const times = hits === 1 ? 'once' : `${hits} times`;
   const when = every === 1 ? 'every bar' : `every ${every} bars`;
   const length = bars === 1 ? '1 bar' : `${bars} bars`;
-  return `${soundName}, ${times} in one bar, ${when}, ${length} long at ${clampCustomTempo(settings.tempo)} BPM`;
+  // 4/4 is the default and is not spoken, so existing rhythms read as before.
+  const beats = clampCustomBeats(settings.beatsPerBar);
+  const unit = clampCustomUnit(settings.beatUnit);
+  const signature = beats === 4 && unit === 4 ? '' : `, in ${beats}/${unit} time`;
+  return `${soundName}${signature}, ${times} in one bar, ${when}, ${length} long at ${clampCustomTempo(settings.tempo)} BPM`;
 }
 
 /**

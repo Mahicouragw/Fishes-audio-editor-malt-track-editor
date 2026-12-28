@@ -171,6 +171,9 @@ async function createScriptProcessorChain(
   node: ScriptProcessorNode,
   initial: { effects: VocalEffectsConfig; decorrelate: boolean },
 ) {
+  // Every chain gets its OWN processor. Sharing one instance mixed the reverb
+  // tails, filter histories and envelopes of every clip together, and each
+  // clip's reset() wiped the others.
   const Instance = await loadProcessorInstance();
   if (!Instance) return null;
   Instance.setEffects(initial.effects, initial.decorrelate);
@@ -207,14 +210,15 @@ interface ProcessorInstance {
 }
 
 /**
- * Evaluates the shipped worklet source once and returns a processor instance.
- * Memoised: compiling the DSP text per clip would be wasteful, and the source
- * stays a single auditable string rather than being re-derived here.
+ * Evaluates the shipped worklet source once and returns a NEW processor instance
+ * each time. The compiled class is memoised: compiling the DSP text per clip
+ * would be wasteful, and the source stays a single auditable string. The
+ * instances are never shared (see `createScriptProcessorChain`).
  */
-let cachedProcessor: ProcessorInstance | null = null;
+let cachedProcessorClass: (new () => ProcessorInstance) | null = null;
 
 async function loadProcessorInstance(): Promise<ProcessorInstance | null> {
-  if (cachedProcessor) return cachedProcessor;
+  if (cachedProcessorClass) return new cachedProcessorClass();
   // Evaluating the source in a sandbox is the only clean way to hand it a
   // `registerProcessor` stub: the source calls that name at top level, and a
   // function parameter of the same name shadows any helper defined beside it.
@@ -238,6 +242,6 @@ async function loadProcessorInstance(): Promise<ProcessorInstance | null> {
   vm.runInContext(REALTIME_VOCAL_SOURCE, sandbox);
   const Ctor = holder.Ctor;
   if (!Ctor) return null;
-  cachedProcessor = new Ctor();
-  return cachedProcessor;
+  cachedProcessorClass = Ctor;
+  return new Ctor();
 }

@@ -32,13 +32,17 @@ import {
 } from '../audio/arrangeCards';
 import {
   CUSTOM_RHYTHM_BARS_OPTIONS,
+  CUSTOM_RHYTHM_BEATS_OPTIONS,
   CUSTOM_RHYTHM_EVERY_OPTIONS,
+  CUSTOM_RHYTHM_UNIT_OPTIONS,
+  clampCustomBeats,
+  clampCustomUnit,
+  customRhythmSpacingSeconds,
   CUSTOM_RHYTHM_HITS_OPTIONS,
   CUSTOM_RHYTHM_TEMPO_MAX,
   CUSTOM_RHYTHM_TEMPO_MIN,
   clampCustomHits,
   clampCustomTempo,
-  customRhythmBarSeconds,
   describeCustomRhythm,
   renderCustomPitchedStrike,
   renderCustomRhythm,
@@ -158,6 +162,8 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
   const [crHits, setCrHits] = useState(2);
   const [crEvery, setCrEvery] = useState(1);
   const [crBars, setCrBars] = useState(4);
+  const [crBeats, setCrBeats] = useState(4);
+  const [crUnit, setCrUnit] = useState<4 | 8>(4);
   const [crTempo, setCrTempo] = useState(() => project.tempo || 100);
   const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const clickCtxRef = useRef<AudioContext | null>(null);
@@ -553,13 +559,16 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
       everyBars: crEvery,
       totalBars: crBars,
       tempo: clampCustomTempo(crTempo),
+      beatsPerBar: clampCustomBeats(crBeats),
+      beatUnit: clampCustomUnit(crUnit),
     };
     return { instrument, kitId: drumKitId, pad, midi, settings, soundName };
-  }, [crBars, crDegree, crEvery, crHits, crInstrumentId, crPadMidi, crRootPc, crTempo, drumKitId, octaves, scale]);
+  }, [crBars, crBeats, crDegree, crEvery, crHits, crInstrumentId, crPadMidi, crRootPc, crTempo, crUnit, drumKitId, octaves, scale]);
 
   const renderCustomRhythmAudio = useCallback(async (snap: ReturnType<typeof customRhythmSnapshot>) => {
-    // Each strike is sized to the spacing between strikes at THIS rhythm's tempo.
-    const spacing = customRhythmBarSeconds(snap.settings.tempo) / snap.settings.hitsPerBar;
+    // Each strike is sized to the spacing between strikes at THIS rhythm's tempo
+    // and time signature.
+    const spacing = customRhythmSpacingSeconds(snap.settings);
     let hit: AudioData;
     if (snap.instrument.part === 'drums') {
       if (!snap.pad) throw new Error('Choose a drum sound for your rhythm first.');
@@ -592,7 +601,7 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
     }
     const description = describeCustomRhythm(snap.soundName, snap.settings);
     setCopied({
-      id: `rhythm-${snap.instrument.id}-${snap.midi}-${snap.settings.hitsPerBar}-${snap.settings.everyBars}-${snap.settings.totalBars}-${snap.settings.tempo}`,
+      id: `rhythm-${snap.instrument.id}-${snap.midi}-${snap.settings.hitsPerBar}-${snap.settings.everyBars}-${snap.settings.totalBars}-${snap.settings.tempo}-${snap.settings.beatsPerBar}-${snap.settings.beatUnit}`,
       kind: 'rhythm',
       label: `My rhythm, ${snap.soundName}`,
       spoken: description,
@@ -1353,6 +1362,22 @@ export function ArrangeMode({ store, position, playing, onPlay, onPause, onSkip 
                       </select>
                     </label>
                   )}
+
+                  <label className="field">
+                    <span>Beats in one bar</span>
+                    <select aria-label="Custom rhythm beats per bar" value={clampCustomBeats(crBeats)}
+                      onChange={(e) => setCrBeats(Number(e.target.value))}>
+                      {CUSTOM_RHYTHM_BEATS_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Beat unit</span>
+                    <select aria-label="Custom rhythm beat unit" value={clampCustomUnit(crUnit)}
+                      onChange={(e) => setCrUnit(clampCustomUnit(Number(e.target.value)))}>
+                      {CUSTOM_RHYTHM_UNIT_OPTIONS.map((n) => <option key={n} value={n}>{n === 4 ? 'Quarter note (x/4)' : 'Eighth note (x/8)'}</option>)}
+                    </select>
+                  </label>
 
                   <label className="field">
                     <span>Times in one bar</span>

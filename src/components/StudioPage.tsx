@@ -26,6 +26,7 @@ import { runDspJob } from '../audio/dspRunner';
 import { useDsp } from '../audio/useDsp';
 import type { SeparationResult } from '../audio/separation';
 import { BackgroundPlaybackMonitor } from '../audio/backgroundMonitor';
+import { createJobGate, type JobGate } from '../audio/jobGate';
 import type { AudioData, Clip, RangeEffect, Track } from '../types';
 import { clamp, formatTime, makeId, projectDuration } from '../types';
 
@@ -102,7 +103,13 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
    * the clip id, so it is recorded directly rather than searched for.
    */
   const liveDecorrelationRef = useRef(new Map<string, boolean>());
-  const prepTokenRef = useRef(0);
+  /**
+   * One render job at a time. A second caller (a double Play press, a shortcut
+   * during rendering) waits for the running job and then re-checks what is still
+   * missing, instead of cancelling it (which surfaced as an "Interrupted" error)
+   * or returning silently (which looked like Play did nothing).
+   */
+  const prepGateRef = useRef<JobGate>(createJobGate());
   const positionRef = useRef(0);
   const fallbackAnnouncedRef = useRef<Set<string>>(new Set());
 
@@ -179,49 +186,59 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
 
   /** Render every audible clip through its committed chain (worker, cached), then schedule. */
   const ensurePrepared = useCallback(async (): Promise<ScheduledClip[]> => {
-    const token = ++prepTokenRef.current;
     const audible = (t: Track) => !t.muted && (project.tracks.some((s) => s.solo) ? t.solo : true);
-    const wanted: Array<{ track: Track; clip: Clip; key: string }> = [];
-    for (const track of project.tracks) {
-      if (!audible(track)) continue;
-      for (const clip of track.clips) wanted.push({ track, clip, key: clipKey(track, clip) });
-    }
-    const todo = wanted.filter((w) => preparedRef.current.get(w.key)?.key !== w.key);
-    if (todo.length) {
-      setPrep({ busy: true, progress: 0, message: 'Preparing audio' });
-      try {
-        for (let i = 0; i < todo.length; i++) {
-          if (token !== prepTokenRef.current) throw new Error('Interrupted');
-          const { track, clip, key } = todo[i];
-          if (track.vocal.enabled && !(track.vocal.status === 'ready' && track.vocal.vocalAssetId)
-            && !fallbackAnnouncedRef.current.has(track.id)) {
-            fallbackAnnouncedRef.current.add(track.id);
-            store.announce(`${track.name}: vocal processing is ON but no stems exist — pitch is applied to the whole track. Run vocal separation for stem-only processing.`);
-          }
-          setPrep({ busy: true, progress: i / todo.length, message: `Rendering ${clip.name}` });
-          const live = usesLiveChain(track);
-          const data = await prepareClipData(track, clip, {
-            bakeAutomation: !live,
-            onProgress: (p, m) => {
-              if (token === prepTokenRef.current) setPrep({ busy: true, progress: (i + p) / todo.length, message: `${m} — ${clip.name}` });
-            },
-          });
-          const buffer = await audioDataToAudioBuffer(getAudioContext(), data);
-          // The widener's mono/stereo decision is made once over the whole
-          // clip, exactly as `applyStereoWidener` does, and handed to the live
-          // chain. A per-block decision would widen a centred vocal live but
-          // not in the export.
-          const widenerDecorrelation = needsWidenerDecorrelation(
-            data.channels[0],
-            data.channels[1] ?? data.channels[0],
-            data.length,
-          );
-          preparedRef.current.set(key, { key, buffer, duration: buffer.duration, widenerDecorrelation });
-          liveDecorrelationRef.current.set(clip.id, widenerDecorrelation);
-        }
-      } finally {
-        if (token === prepTokenRef.current) setPrep({ busy: false, progress: 0, message: '' });
+    const collect = () => {
+      const wanted: Array<{ track: Track; clip: Clip; key: string }> = [];
+      for (const track of project.tracks) {
+        if (!audible(track)) continue;
+        for (const clip of track.clips) wanted.push({ track, clip, key: clipKey(track, clip) });
       }
+      return wanted;
+    };
+    let wanted = collect();
+    // Loop until nothing audible is missing. Joining an in-flight job and then
+    // re-checking means no caller ever schedules a clip that is not rendered.
+    for (;;) {
+      const todo = wanted.filter((w) => preparedRef.current.get(w.key)?.key !== w.key);
+      if (!todo.length) break;
+      // While another render runs, `run` waits for it and does not start this
+      // job; the re-collect below then sees what that render produced.
+      await prepGateRef.current.run(async () => {
+        setPrep({ busy: true, progress: 0, message: 'Preparing audio' });
+        try {
+          for (let i = 0; i < todo.length; i++) {
+            const { track, clip, key } = todo[i];
+            if (track.vocal.enabled && !(track.vocal.status === 'ready' && track.vocal.vocalAssetId)
+              && !fallbackAnnouncedRef.current.has(track.id)) {
+              fallbackAnnouncedRef.current.add(track.id);
+              store.announce(`${track.name}: vocal processing is ON but no stems exist — pitch is applied to the whole track. Run vocal separation for stem-only processing.`);
+            }
+            setPrep({ busy: true, progress: i / todo.length, message: `Rendering ${clip.name}` });
+            const live = usesLiveChain(track);
+            const data = await prepareClipData(track, clip, {
+              bakeAutomation: !live,
+              onProgress: (p, m) => {
+                setPrep({ busy: true, progress: (i + p) / todo.length, message: `${m} — ${clip.name}` });
+              },
+            });
+            const buffer = await audioDataToAudioBuffer(getAudioContext(), data);
+            // The widener's mono/stereo decision is made once over the whole
+            // clip, exactly as `applyStereoWidener` does, and handed to the live
+            // chain. A per-block decision would widen a centred vocal live but
+            // not in the export.
+            const widenerDecorrelation = needsWidenerDecorrelation(
+              data.channels[0],
+              data.channels[1] ?? data.channels[0],
+              data.length,
+            );
+            preparedRef.current.set(key, { key, buffer, duration: buffer.duration, widenerDecorrelation });
+            liveDecorrelationRef.current.set(clip.id, widenerDecorrelation);
+          }
+        } finally {
+          setPrep({ busy: false, progress: 0, message: '' });
+        }
+      });
+      wanted = collect();
     }
     return wanted.map((w) => toScheduledClip(w.track, w.clip, preparedRef.current.get(w.key)!));
   }, [getAudioContext, project, store, toScheduledClip]);
@@ -286,7 +303,6 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
 
   const startPlayback = useCallback(async (from: number, stopAt?: number) => {
     setError('');
-    if (prep.busy) return;
     try {
       const clips = await ensurePrepared();
       const totalDur = Math.max(0, durationRef.current);
@@ -297,6 +313,8 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       }
       const engine = getEngine();
       holdAudioFocus();
+      // Playback may have been stopped, or superseded by a newer play, while
+      // clips were rendering; only report "playing" if this call is the one playing.
       await engine.play(clips, from, d, {
         onPosition: (p) => {
           positionRef.current = p;
@@ -311,15 +329,17 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
           store.announce('Playback finished');
         },
       });
-      setPlaying(true);
-      setPaused(false);
+      if (engine.isPlaying()) {
+        setPlaying(true);
+        setPaused(false);
+      }
     } catch (e) {
       releaseAudioFocus();
       setError((e as Error).message);
       setPlaying(false);
       setPaused(false);
     }
-  }, [ensurePrepared, getEngine, prep.busy, store]);
+  }, [ensurePrepared, getEngine, store]);
 
   const handlePlay = useCallback(async () => {
     const engine = getEngine();

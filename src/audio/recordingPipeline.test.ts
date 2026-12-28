@@ -32,7 +32,7 @@ function makeClock(startTime = 100, sampleRate = 44100) {
       } as unknown as AudioBuffer;
     },
     createGain: () => ({
-      gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+      gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {}, exponentialRampToValueAtTime() {} },
       connect() {},
       disconnect() {},
     }),

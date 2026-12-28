@@ -131,7 +131,7 @@ describe('track delay', () => {
 
 describe('live volume during playback', () => {
   class FakeGain {
-    gain = { value: 1, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+    gain = { value: 1, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
     connect() {}
     disconnect() {}
   }

@@ -401,6 +401,13 @@ function makeReverb() {
 function comb(samples) { return { buf: new Float32Array(Math.max(8, samples)), idx: 0, lp: 0 }; }
 function allpass(samples) { return { buf: new Float32Array(Math.max(4, samples)), idx: 0 }; }
 
+/** Reuse a delay line when its length is unchanged; otherwise make a fresh one. */
+function keepOrMake(line, samples, make, minLen) {
+  var len = Math.max(minLen, samples);
+  if (line && line.buf.length === len) return line;
+  return make(samples);
+}
+
 function configureReverb(r, cfg, sampleRate) {
   var wet = clamp(cfg.wet, 0, 100) / 100;
   var dampPct = clamp(cfg.damping, 0, 100) / 100;
@@ -411,6 +418,11 @@ function configureReverb(r, cfg, sampleRate) {
   var combBase = style === 'room' ? [19.4, 24.7, 28.9, 33.1] : style === 'plate' ? [23.1, 27.9, 31.3, 35.7] : [31.7, 37.3, 43.1, 49.9];
   var apBase = style === 'plate' ? [4.7, 2.3] : [5.5, 1.9];
   var roomScale = clamp(cfg.seconds / 3.5, 0.12, 1);
+  // Rebuilding every delay line on each settings change zeroed the tail that
+  // was ringing, so a slider moved during playback was heard as a dropout. A
+  // line whose length is unchanged keeps its buffer and state; only a real
+  // length change (a different room size) starts that line again.
+  var oldCombsL = r.combsL, oldCombsR = r.combsR, oldApsL = r.apsL, oldApsR = r.apsR;
   r.combsL = []; r.combsR = []; r.apsL = []; r.apsR = []; r.fb = [];
   // Delay lengths are rounded in SAMPLES, then the right channel gets a fixed
   // +23 / +7 samples of decorrelation - matching ReverbKernel. Converting the
@@ -418,14 +430,14 @@ function configureReverb(r, cfg, sampleRate) {
   // which detunes the stereo image slightly and breaks parity.
   for (var i = 0; i < combBase.length; i++) {
     var combSamples = Math.round((combBase[i] * sizeScale * sampleRate) / 1000);
-    r.combsL.push(comb(combSamples));
-    r.combsR.push(comb(combSamples + 23));
+    r.combsL.push(keepOrMake(oldCombsL[i], combSamples, comb, 8));
+    r.combsR.push(keepOrMake(oldCombsR[i], combSamples + 23, comb, 8));
     r.fb.push(clamp(0.68 + roomScale * 0.24 - i * 0.008, 0.5, 0.94));
   }
   for (var j = 0; j < apBase.length; j++) {
     var apSamples = Math.round((apBase[j] * sizeScale * sampleRate) / 1000);
-    r.apsL.push(allpass(apSamples));
-    r.apsR.push(allpass(apSamples + 7));
+    r.apsL.push(keepOrMake(oldApsL[j], apSamples, allpass, 4));
+    r.apsR.push(keepOrMake(oldApsR[j], apSamples + 7, allpass, 4));
   }
   var preLen = Math.max(1, pre);
   if (r.preL.length !== preLen) { r.preL = new Float32Array(preLen); r.preR = new Float32Array(preLen); r.preIdxL = 0; r.preIdxR = 0; }
