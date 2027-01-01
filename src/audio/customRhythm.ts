@@ -18,7 +18,8 @@
  * or any other track.
  */
 import type { AudioData } from '../types';
-import { applyEdgeFades } from './arrangeCards';
+import { applyEdgeFades, makeChord, spokenNoteName } from './arrangeCards';
+import { chordTones, type ChordType } from './arranger';
 import { instrumentEngine } from './instrumentEngine';
 
 export const CUSTOM_RHYTHM_HITS_MIN = 1;
@@ -89,46 +90,224 @@ export function customRhythmSpacingSeconds(settings: CustomRhythmSettings): numb
   return customRhythmBarSeconds(settings.tempo, settings.beatsPerBar, settings.beatUnit) / clampCustomHits(settings.hitsPerBar);
 }
 
+/** One strike of a planned rhythm and where it falls. */
+export interface PlannedStrike {
+  /** Seconds from the start of the rhythm. */
+  start: number;
+  /** Bar number in the rhythm (0-based). */
+  bar: number;
+  /** Index of the played bar (0 for the first bar that plays, 1 for the next…). */
+  playedBar: number;
+  /** Strike number inside its bar (0-based). */
+  index: number;
+  /** Strike number across the whole rhythm (0-based). */
+  serial: number;
+}
+
 /**
- * The exact strike positions, in seconds from the start of the rhythm, and
- * the total length of the rhythm. Bar `b` plays only when `b % everyBars === 0`.
+ * The exact strike positions of a rhythm. Bar `b` plays only when
+ * `b % everyBars === 0`. Every position is a multiplication from the bar and
+ * strike index, never a running sum, so a long loop cannot drift.
  */
-export function planCustomRhythm(settings: CustomRhythmSettings): { starts: number[]; barSeconds: number; totalSeconds: number } {
+export function planCustomStrikes(settings: CustomRhythmSettings): {
+  strikes: PlannedStrike[];
+  barSeconds: number;
+  spacing: number;
+  totalSeconds: number;
+} {
   const hits = clampCustomHits(settings.hitsPerBar);
   const every = Math.max(1, Math.round(settings.everyBars) || 1);
   const bars = Math.max(1, Math.round(settings.totalBars) || 1);
   const barSeconds = customRhythmBarSeconds(settings.tempo, settings.beatsPerBar, settings.beatUnit);
   const spacing = barSeconds / hits;
-  const starts: number[] = [];
+  const strikes: PlannedStrike[] = [];
+  let serial = 0;
   for (let bar = 0; bar < bars; bar++) {
     if (bar % every !== 0) continue;
     for (let i = 0; i < hits; i++) {
-      starts.push(bar * barSeconds + i * spacing);
+      strikes.push({
+        start: bar * barSeconds + i * spacing,
+        bar,
+        playedBar: bar / every,
+        index: i,
+        serial: serial++,
+      });
     }
   }
-  return { starts, barSeconds, totalSeconds: bars * barSeconds };
+  return { strikes, barSeconds, spacing, totalSeconds: bars * barSeconds };
 }
 
 /**
- * Lays one rendered strike at every planned position of the rhythm. The clip
- * is exactly `totalBars` long, plus the strike's own ring-out at the end.
+ * The exact strike positions, in seconds from the start of the rhythm, and
+ * the total length of the rhythm. Bar `b` plays only when `b % everyBars === 0`.
  */
-export function renderCustomRhythm(hit: AudioData, settings: CustomRhythmSettings, sampleRate = 44100): AudioData {
+export function planCustomRhythm(settings: CustomRhythmSettings): { starts: number[]; barSeconds: number; totalSeconds: number } {
+  const plan = planCustomStrikes(settings);
+  return { starts: plan.strikes.map((s) => s.start), barSeconds: plan.barSeconds, totalSeconds: plan.totalSeconds };
+}
+
+/**
+ * Lays rendered audio at each planned position. Every item is one strike with
+ * its own sound, so a chord or a melody note can differ from strike to strike.
+ * The clip is exactly `totalSeconds` long plus the longest ring-out.
+ */
+export function renderCustomRhythmLayers(
+  items: Array<{ start: number; hit: AudioData }>,
+  settings: CustomRhythmSettings,
+  sampleRate = 44100,
+): AudioData {
   const plan = planCustomRhythm(settings);
-  const hitDuration = hit.length / hit.sampleRate;
-  const total = plan.totalSeconds + hitDuration;
+  const ringOut = items.reduce((m, item) => Math.max(m, item.hit.length / item.hit.sampleRate), 0);
+  const total = plan.totalSeconds + ringOut;
   const length = Math.max(1, Math.ceil(total * sampleRate));
   const channels = [new Float32Array(length), new Float32Array(length)];
-  for (const start of plan.starts) {
-    const offset = Math.round(start * sampleRate);
+  for (const item of items) {
+    const offset = Math.round(item.start * sampleRate);
     for (let c = 0; c < 2; c++) {
-      const src = hit.channels[Math.min(c, hit.channels.length - 1)];
+      const src = item.hit.channels[Math.min(c, item.hit.channels.length - 1)];
       for (let i = 0; i < src.length && offset + i < length; i++) {
         channels[c][offset + i] += src[i];
       }
     }
   }
   return applyEdgeFades({ channels, sampleRate, length }, 0.01);
+}
+
+/** Lays one rendered strike at every planned position of the rhythm. */
+export function renderCustomRhythm(hit: AudioData, settings: CustomRhythmSettings, sampleRate = 44100): AudioData {
+  const plan = planCustomRhythm(settings);
+  return renderCustomRhythmLayers(plan.starts.map((start) => ({ start, hit })), settings, sampleRate);
+}
+
+/* ------------------------------------------------------------------ sources */
+
+/** Chord qualities a custom rhythm can use. */
+export const CUSTOM_RHYTHM_CHORD_TYPES: readonly ChordType[] = [
+  'major', 'minor', '7', 'maj7', 'm7', 'm7b5', 'dim', 'aug', 'sus2', 'sus4',
+];
+export const CUSTOM_RHYTHM_CHORDS_MAX = 4;
+export const CUSTOM_RHYTHM_MELODY_MAX = 16;
+
+/** One chord of a progression: a root pitch class (0 = C) and a quality. */
+export interface CustomChordChoice {
+  rootPc: number;
+  type: ChordType;
+}
+
+/**
+ * What plays on each strike:
+ *   - `sound`: one sound every strike (the original custom rhythm);
+ *   - `chords`: a progression; the next chord starts with each played bar, and
+ *     every strike of that bar sounds the whole chord;
+ *   - `melody`: notes in order, one per strike, repeating from the start.
+ */
+export type CustomRhythmSource =
+  | { kind: 'sound' }
+  | { kind: 'chords'; chords: CustomChordChoice[] }
+  | { kind: 'melody'; midi: number[] };
+
+export function clampChordChoice(chord: CustomChordChoice): CustomChordChoice {
+  const rootPc = Number.isFinite(chord.rootPc) ? ((Math.round(chord.rootPc) % 12) + 12) % 12 : 0;
+  const type = CUSTOM_RHYTHM_CHORD_TYPES.includes(chord.type) ? chord.type : 'major';
+  return { rootPc, type };
+}
+
+/** Keeps 1 to 4 chords, each with a valid root and quality. */
+export function clampChordProgression(chords: CustomChordChoice[]): CustomChordChoice[] {
+  const kept = chords.slice(0, CUSTOM_RHYTHM_CHORDS_MAX).map(clampChordChoice);
+  return kept.length ? kept : [{ rootPc: 0, type: 'major' }];
+}
+
+/** Keeps 1 to 16 MIDI notes inside the piano-to-strings range. */
+export function clampMelody(midi: number[]): number[] {
+  return midi.slice(0, CUSTOM_RHYTHM_MELODY_MAX).map((m) => Math.max(21, Math.min(108, Math.round(m))));
+}
+
+/** The notes one strike sounds for a chord or melody source. Sound has none. */
+export function customStrikeNotes(
+  source: CustomRhythmSource,
+  strike: PlannedStrike,
+  part: string,
+): number[] {
+  if (source.kind === 'chords') {
+    const chord = clampChordProgression(source.chords);
+    const choice = chord[strike.playedBar % chord.length];
+    return customChordMidi(choice, part);
+  }
+  if (source.kind === 'melody') {
+    const notes = clampMelody(source.midi);
+    if (!notes.length) return [];
+    return [notes[strike.serial % notes.length]];
+  }
+  return [];
+}
+
+/**
+ * Voicing of a chord for an instrument part, as the arranger voices it. Falls
+ * back to the piano voicing for any part that has no voicing of its own.
+ */
+export function customChordMidi(choice: CustomChordChoice, part: string): number[] {
+  const chord = makeChord(choice.rootPc, choice.type);
+  const voicings = chordTones(chord) as unknown as Record<string, number[] | undefined>;
+  const tones = voicings[part] ?? voicings.piano ?? [];
+  return tones.map((m) => Math.max(21, Math.min(108, m)));
+}
+
+/** Spoken name of a chord quality, as shown in the selects. */
+export const CUSTOM_CHORD_QUALITY_NAMES: Record<ChordType, string> = {
+  major: 'major',
+  minor: 'minor',
+  '7': 'dominant seventh',
+  maj7: 'major seventh',
+  m7: 'minor seventh',
+  m7b5: 'half diminished',
+  dim: 'diminished',
+  aug: 'augmented',
+  sus2: 'suspended second',
+  sus4: 'suspended fourth',
+};
+
+/** Plain-words name of a chord progression, e.g. "C major, A minor". */
+export function describeChordProgression(chords: CustomChordChoice[]): string {
+  return clampChordProgression(chords)
+    .map((c) => `${spokenNoteName(c.rootPc)} ${CUSTOM_CHORD_QUALITY_NAMES[c.type]}`)
+    .join(', ');
+}
+
+/** Stable key of a source, used to tell two copies apart. */
+export function customSourceKey(source: CustomRhythmSource): string {
+  if (source.kind === 'chords') {
+    return `chords-${clampChordProgression(source.chords).map((c) => `${c.rootPc}${c.type}`).join('.')}`;
+  }
+  if (source.kind === 'melody') return `melody-${clampMelody(source.midi).join('.')}`;
+  return 'sound';
+}
+
+/** Plain-words name of a melody, e.g. "C, E, G, E". */
+export function describeMelody(midi: number[]): string {
+  return clampMelody(midi).map((m) => spokenNoteName(m % 12)).join(', ');
+}
+
+/**
+ * One strike of a chord: every note of the voicing together. Same sustain and
+ * tail rules as a single pitched strike, so the strokes stay separate.
+ */
+export async function renderCustomChordStrike(
+  soloInstrumentId: string,
+  midis: number[],
+  strikeSeconds: number,
+  sampleRate = 44100,
+): Promise<AudioData> {
+  const sustain = Math.max(0.12, strikeSeconds * 0.9);
+  const tail = 0.35;
+  const notes = clampMelody(midis);
+  const rendered = await instrumentEngine.renderToAudioData(
+    notes.map((midi) => ({ midi, velocity: 0.9, startTime: 0, duration: sustain })),
+    soloInstrumentId,
+    sustain + tail,
+    sampleRate,
+  );
+  return applyEdgeFades(rendered, tail);
 }
 
 /** Describes a rhythm in plain words for the announcements and labels. */
@@ -156,13 +335,5 @@ export async function renderCustomPitchedStrike(
   strikeSeconds: number,
   sampleRate = 44100,
 ): Promise<AudioData> {
-  const sustain = Math.max(0.12, strikeSeconds * 0.9);
-  const tail = 0.35;
-  const rendered = await instrumentEngine.renderToAudioData(
-    [{ midi, velocity: 0.9, startTime: 0, duration: sustain }],
-    soloInstrumentId,
-    sustain + tail,
-    sampleRate,
-  );
-  return applyEdgeFades(rendered, tail);
+  return renderCustomChordStrike(soloInstrumentId, [midi], strikeSeconds, sampleRate);
 }

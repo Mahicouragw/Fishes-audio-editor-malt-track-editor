@@ -550,7 +550,6 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       if (!hasAudio) {
         throw new Error('No audio detected in this clip (silence) — please record again with microphone enabled and speak clearly near the mic.');
       }
-      console.log(`Clip ${checkedDur.toFixed(2)}s — will use REAL server`);
     } catch (e) {
       if ((e as Error).message.includes('No audio')) {
         store.setVocalState(selectedTrack.id, { status: 'failed', error: (e as Error).message });

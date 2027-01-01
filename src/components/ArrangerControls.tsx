@@ -5,6 +5,8 @@ import type { StyleName, Section, PartVolumes } from '../audio/arranger';
 import { SONGS, type SongId } from '../audio/songs';
 import { StyleDownloadButton } from './SampleDownloadButton';
 import { VolumeSlider } from './VolumeSlider';
+import { registerTap } from '../audio/tempo';
+import { TempoStepper } from './TempoStepper';
 
 interface Props {
   /** Built-in style id, or `custom:<id>` for a style the user built. */
@@ -50,17 +52,11 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
   const [tapTimes, setTapTimes] = useState<number[]>([]);
 
   const handleTap = () => {
-    const now = performance.now();
-    const times = [...tapTimes, now].slice(-4);
-    setTapTimes(times);
-    if (times.length >= 2) {
-      const intervals = times.slice(1).map((t, i) => t - times[i]);
-      const avg = intervals.reduce((a, b) => a + b, 0) / intervals.length;
-      const bpm = Math.round(60000 / avg);
-      if (bpm >= 40 && bpm <= 200) onTempo(bpm);
-    }
+    // One run of taps is kept until a real pause; see registerTap in tempo.ts.
+    const { taps, bpm } = registerTap(tapTimes, performance.now(), { max: 200 });
+    setTapTimes(taps);
+    if (bpm !== null) onTempo(bpm);
     onTapTempo?.();
-    setTimeout(() => setTapTimes([]), 2000);
   };
 
   return (
@@ -225,6 +221,7 @@ export function ArrangerControls({ style, section, tempo, timeSig, transpose, ma
         <label className="field">
           <span>Tempo: {tempo} BPM {metronome && '♪'}</span>
           <input type="range" min={40} max={200} value={tempo} aria-label={`Tempo ${tempo} beats per minute`} onChange={e => onTempo(parseInt(e.target.value))} />
+          <TempoStepper value={tempo} label="song tempo" min={40} max={200} onChange={onTempo} />
           <div className="row">
             <button type="button" aria-label="Tap tempo, tap 4 times" className="btn btn-xs" onClick={handleTap}>Tap Tempo</button>
             <button type="button" role="switch" aria-checked={metronome} aria-label="Metronome" className={`btn btn-xs ${metronome ? 'btn-active' : ''}`} onClick={() => onMetronome(!metronome)}>{metronome ? '♪ On' : '♪ Off'}</button>
