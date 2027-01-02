@@ -87,7 +87,9 @@ export async function encodeAacBlob(
   if (!aacEncoderAvailable()) throw new Error(aacUnavailableReason());
   const AudioContextCtor = globalThis.AudioContext;
   if (!AudioContextCtor) throw new Error('Web Audio is not available');
+  if (options.signal?.aborted) throw new DOMException('AAC encoding cancelled', 'AbortError');
   const context = new AudioContextCtor({ sampleRate: input.sampleRate });
+  let progressTimer: ReturnType<typeof setInterval> | null = null;
   try {
     const source = options.preventClipping ? softLimit(input) : input;
     const buffer = context.createBuffer(channels, source.length, source.sampleRate);
@@ -110,27 +112,35 @@ export async function encodeAacBlob(
       recorder.onstop = () => resolve();
     });
     const startClock = context.currentTime;
-    const progressTimer = setInterval(() => {
+    progressTimer = setInterval(() => {
       if (options.signal?.aborted) return;
       const p = Math.min(0.98, (context.currentTime - startClock) / Math.max(0.001, source.length / source.sampleRate));
       options.onProgress?.(p, 'Encoding AAC in real time');
     }, 200);
-    options.signal?.addEventListener('abort', () => {
-      if (recorder.state !== 'inactive') recorder.stop();
-    }, { once: true });
-    recorder.start(250);
-    node.start();
-    await new Promise<void>((resolve) => {
+    // Cancel must not wait for the source to finish playing in real time:
+    // stop the source and the recorder at once.
+    const cancelled = new Promise<void>((resolve) => {
+      options.signal?.addEventListener('abort', () => {
+        try { node.stop(); } catch { /* already stopped */ }
+        if (recorder.state !== 'inactive') recorder.stop();
+        resolve();
+      }, { once: true });
+    });
+    const ended = new Promise<void>((resolve) => {
       node.onended = () => resolve();
     });
+    recorder.start(250);
+    node.start();
+    await Promise.race([ended, cancelled]);
     if (recorder.state !== 'inactive') recorder.stop();
     await done;
-    clearInterval(progressTimer);
+    if (progressTimer !== null) clearInterval(progressTimer);
     if (options.signal?.aborted) throw new DOMException('AAC encoding cancelled', 'AbortError');
     if (!chunks.length) throw new Error('AAC encoder produced no data');
     options.onProgress?.(1, 'AAC encoding complete');
     return new Blob(chunks, { type: 'audio/mp4' });
   } finally {
+    if (progressTimer !== null) clearInterval(progressTimer);
     await context.close();
   }
 }

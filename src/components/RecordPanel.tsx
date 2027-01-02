@@ -35,10 +35,13 @@ export function RecordPanel({
   store,
   position,
   onPrepareRecording,
+  onRecordingChange,
   onSeek,
 }: {
   store: ProjectStore;
   position: number;
+  /** True while a take is being recorded, so the studio shortcuts stay out of it. */
+  onRecordingChange?: (recording: boolean) => void;
   /** Called before the mic opens so the transport can stop a second playback copy. */
   onPrepareRecording?: () => void;
   /** Moves the transport playhead (used by Rewind so the next take starts there). */
@@ -58,6 +61,13 @@ export function RecordPanel({
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const [recording, setRecording] = useState(false);
+  const onRecordingChangeRef = useRef(onRecordingChange);
+  onRecordingChangeRef.current = onRecordingChange;
+  useEffect(() => {
+    onRecordingChangeRef.current?.(recording);
+  }, [recording]);
+  // Leaving the tab (unmount) mid-take must not leave shortcuts blocked.
+  useEffect(() => () => onRecordingChangeRef.current?.(false), []);
   const [paused, setPaused] = useState(false);
   const [startPosition, setStartPosition] = useState(0);
   /**

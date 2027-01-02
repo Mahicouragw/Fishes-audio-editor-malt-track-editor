@@ -246,8 +246,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const updateProject = useCallback((updater: (p: Project) => Project, saveHistory = true) => {
     const prev = projectRef.current;
     const next = updater(cloneProject(prev));
+    // An updater that changes nothing must not add an undo step: otherwise the
+    // first Undo after a no-op appears to do nothing.
+    const changed = saveHistory && JSON.stringify(next) !== JSON.stringify(prev);
     next.updatedAt = Date.now();
-    if (saveHistory && next !== prev) pushHistory(prev);
+    if (changed) pushHistory(prev);
     commit(next);
     scheduleAutosave(next);
     return next;
@@ -350,18 +353,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     if (!previous) return;
     const current = projectRef.current;
     future.current.push(cloneProject(current));
-    commit(restoreKeepingView(previous));
+    const restored = restoreKeepingView(previous);
+    commit(restored);
+    // Undo is an edit: save it, or a reload brings the undone change back.
+    scheduleAutosave(restored);
     announce('Undone');
-  }, [announce, commit]);
+  }, [announce, commit, scheduleAutosave]);
 
   const redo = useCallback(() => {
     const next = future.current.pop();
     if (!next) return;
     const current = projectRef.current;
     history.current.push(cloneProject(current));
-    commit(restoreKeepingView(next));
+    const restored = restoreKeepingView(next);
+    commit(restored);
+    scheduleAutosave(restored);
     announce('Redone');
-  }, [announce, commit]);
+  }, [announce, commit, scheduleAutosave]);
 
   const canUndo = history.current.length > 0;
   const canRedo = future.current.length > 0;
