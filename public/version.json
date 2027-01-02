@@ -1,9 +1,9 @@
 {
-  "version_name": "1.16.0",
-  "version_code": 292,
+  "version_name": "1.17.0",
+  "version_code": 297,
   "title": "Update to the latest version",
-  "changelog": "- Arrange custom rhythms now have a time signature: 2 to 12 beats in one bar, counted in quarter or eighth notes, so 3/4, 5/8 or 7/8 all work. Preview before you paste; the rhythm's own tempo still applies to its track only.\n- Playback is smoother: no clicks when you skip, seek, pause or stop; a reverb tail rings out instead of being cut; moving a vocal effect slider during playback no longer drops the sound; and pressing Play while audio is still rendering waits for it instead of failing.\n- Timing: tempo-matched stretching no longer drifts over long clips, so loops and other tracks stay in step. Two quick skips now land exactly two skips away. On devices without the fast audio path, several voice clips with effects no longer mix into each other.\n- Version code 292 (v1.16.0).",
-  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.16.0/wishes-audio-editor-1.16.0.apk",
+  "changelog": "- Custom rhythm: play chords or melody notes. Chords: choose up to four, each with a root and a quality such as major, minor, 7 or sus4, and each chord sounds on every bar. Melody: up to 16 notes from the selected scale, one per strike. Bars, time signature and tempo all apply; preview before you paste.\n- Tempo: -5, -1, +1 and +5 buttons for the song and for a custom rhythm. A typed tempo applies once the number is complete. Tap tempo now works at slow tempos too.\n- Record: a take that captures no audio no longer leaves the panel stuck in recording mode. Discard works in that case, and a failed microphone start releases the microphone.\n- Record: replacing an earlier take now saves the new take first and removes the old one only afterwards, silently. If the save fails, the earlier take is kept.\n- Punch-in no longer leaves harmony voices pointing at a clip it replaced. Rewind and Delete are blocked while a take is being saved.\n- Keyboard: Ctrl+Z (Cmd+Z on Mac) undoes, Ctrl+Shift+Z or Ctrl+Y redoes, and Space plays or pauses. These keys do nothing while you type in a field, while a button has focus, or during a take.\n- Undo and redo are saved, so an undone change no longer comes back after a reload. Cancel on an AAC export stops at once instead of after the whole track has played. A change that changes nothing no longer adds an undo step.\n- Version code 297 (v1.17.0).",
+  "apk_url": "https://github.com/Mahicouragw/Fishes-audio-editor-malt-track-editor/releases/download/v1.17.0/wishes-audio-editor-1.17.0.apk",
   "force_update": false,
-  "sha256": "77e920846110473f029aa618aa200c90614dc7ffca2ce3b8928268865f88071e"
+  "sha256": "46b1cbd0156a881c60ece8d851a597d3ec1762d0345b69eeee0dfd183acdd96b"
 }
