@@ -738,3 +738,145 @@ describe('custom rhythm builder — 1.15', () => {
     expect(screen.getByLabelText('Custom rhythm drum sound')).toBeTruthy();
   });
 });
+
+describe('custom rhythm: chords, melody notes and tempo steps', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it('offers one sound, chords or melody notes, and only pitched instruments for chords', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    const plays = screen.getByLabelText('Custom rhythm plays') as HTMLSelectElement;
+    expect(Array.from(plays.options).map((o) => o.value)).toEqual(['sound', 'chords', 'melody']);
+    fireEvent.change(plays, { target: { value: 'chords' } });
+    const instrument = screen.getByLabelText('Custom rhythm instrument') as HTMLSelectElement;
+    expect(Array.from(instrument.options).map((o) => o.textContent)).toEqual(['Piano', 'Strings', 'Guitar']);
+    expect(screen.queryByLabelText('Custom rhythm drum sound')).toBeNull();
+  });
+
+  it('chords: a progression of C major and A minor is copied with its names, and is pasteable', () => {
+    const store = makeStore();
+    renderPanel(store, 2);
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm plays'), { target: { value: 'chords' } });
+    // Chord 1 is C major and chord 2 is A minor by default.
+    expect((screen.getByLabelText('Chord 1 root') as HTMLSelectElement).value).toBe('0');
+    expect((screen.getByLabelText('Chord 2 quality') as HTMLSelectElement).value).toBe('minor');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my custom rhythm' }));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Chords C major, A minor'));
+    expect(screen.getByRole('button', { name: /^Paste Chords C major, A minor/ })).toBeTruthy();
+  });
+
+  it('chords: a fifth chord is refused, and the last chord can be removed', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm plays'), { target: { value: 'chords' } });
+    const add = screen.getByRole('button', { name: 'Add a chord to the progression' });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(add.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByLabelText('Chord 4 root')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the last chord' }));
+    expect(screen.queryByLabelText('Chord 4 root')).toBeNull();
+  });
+
+  it('chords: choosing chords while Drums is selected moves the rhythm to Piano', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm instrument'), { target: { value: 'drums' } });
+    fireEvent.change(screen.getByLabelText('Custom rhythm plays'), { target: { value: 'chords' } });
+    expect((screen.getByLabelText('Custom rhythm instrument') as HTMLSelectElement).value).toBe('piano');
+  });
+
+  it('melody: an empty melody says what to do, and copying names the notes in order', () => {
+    const store = makeStore();
+    renderPanel(store, 2);
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm plays'), { target: { value: 'melody' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my custom rhythm' }));
+    expect(screen.getByText('Add at least one note to your melody first.')).toBeTruthy();
+    expect(store.announce).not.toHaveBeenCalledWith(expect.stringContaining('Copied my rhythm'));
+
+    // Add G (the fifth of C minor) then C (the tonic).
+    const note = screen.getByLabelText('Melody note to add') as HTMLSelectElement;
+    fireEvent.change(note, { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add this note to the melody' }));
+    fireEvent.change(note, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add this note to the melody' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my custom rhythm' }));
+    expect(store.announce).toHaveBeenCalledWith(expect.stringContaining('Melody G, C'));
+  });
+
+  it('melody: notes can be removed one at a time or cleared', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    fireEvent.change(screen.getByLabelText('Custom rhythm plays'), { target: { value: 'melody' } });
+    const add = screen.getByRole('button', { name: 'Add this note to the melody' });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(screen.getByText(/Melody: C, C\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the last melody note' }));
+    expect(screen.getByText(/Melody: C\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the melody' }));
+    expect(screen.getByText(/no notes yet/)).toBeTruthy();
+  });
+
+  it('the rhythm tempo moves with the step buttons and stays in range', () => {
+    renderPanel(makeStore());
+    turnOnArrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a custom rhythm' }));
+    const tempo = screen.getByLabelText('Custom rhythm tempo') as HTMLInputElement;
+    expect(tempo.value).toBe('100');
+    fireEvent.click(screen.getByRole('button', { name: 'Increase rhythm tempo by 5 BPM' }));
+    expect(tempo.value).toBe('105');
+    fireEvent.click(screen.getByRole('button', { name: 'Decrease rhythm tempo by 1 BPM' }));
+    expect(tempo.value).toBe('104');
+  });
+});
+
+describe('song tempo typing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(cleanup);
+
+  it('typing a new BPM is not clamped keystroke by keystroke: 1, 2, 0 then Enter gives 120', () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    const field = screen.getByLabelText('Tempo in beats per minute') as HTMLInputElement;
+    // Each keystroke changes the field; the tempo itself must wait for Enter.
+    fireEvent.change(field, { target: { value: '1' } });
+    expect(field.value).toBe('1');
+    fireEvent.change(field, { target: { value: '12' } });
+    fireEvent.change(field, { target: { value: '120' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(store.updateProject).toHaveBeenCalledWith(expect.any(Function), false);
+    const calls = vi.mocked(store.updateProject).mock.calls;
+    const last = calls[calls.length - 1][0] as unknown as (p: { tempo: number }) => { tempo: number };
+    expect(last({ tempo: 100 }).tempo).toBe(120);
+  });
+
+  it('a value out of range is clamped on commit, and an empty field reverts', () => {
+    const store = makeStore();
+    renderPanel(store);
+    turnOnArrange();
+    const field = screen.getByLabelText('Tempo in beats per minute') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: '999' } });
+    fireEvent.blur(field);
+    const calls = vi.mocked(store.updateProject).mock.calls;
+    expect((calls[calls.length - 1][0] as unknown as (p: { tempo: number }) => { tempo: number })({ tempo: 100 }).tempo).toBe(220);
+    vi.mocked(store.updateProject).mockClear();
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.blur(field);
+    expect(store.updateProject).not.toHaveBeenCalled();
+  });
+});

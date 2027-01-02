@@ -246,8 +246,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
   const updateProject = useCallback((updater: (p: Project) => Project, saveHistory = true) => {
     const prev = projectRef.current;
     const next = updater(cloneProject(prev));
+    // An updater that changes nothing must not add an undo step: otherwise the
+    // first Undo after a no-op appears to do nothing.
+    const changed = saveHistory && JSON.stringify(next) !== JSON.stringify(prev);
     next.updatedAt = Date.now();
-    if (saveHistory && next !== prev) pushHistory(prev);
+    if (changed) pushHistory(prev);
     commit(next);
     scheduleAutosave(next);
     return next;
@@ -350,18 +353,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     if (!previous) return;
     const current = projectRef.current;
     future.current.push(cloneProject(current));
-    commit(restoreKeepingView(previous));
+    const restored = restoreKeepingView(previous);
+    commit(restored);
+    // Undo is an edit: save it, or a reload brings the undone change back.
+    scheduleAutosave(restored);
     announce('Undone');
-  }, [announce, commit]);
+  }, [announce, commit, scheduleAutosave]);
 
   const redo = useCallback(() => {
     const next = future.current.pop();
     if (!next) return;
     const current = projectRef.current;
     history.current.push(cloneProject(current));
-    commit(restoreKeepingView(next));
+    const restored = restoreKeepingView(next);
+    commit(restored);
+    scheduleAutosave(restored);
     announce('Redone');
-  }, [announce, commit]);
+  }, [announce, commit, scheduleAutosave]);
 
   const canUndo = history.current.length > 0;
   const canRedo = future.current.length > 0;
@@ -1076,6 +1084,11 @@ export function useProjectStore(options: UseProjectOptions = {}) {
         error: undefined,
         warning: undefined,
       };
+      // Harmony voices that were attached to a clip the punch replaced would
+      // otherwise point at nothing.
+      const replaced = new Set(replacedClipIds);
+      p.harmonies = p.harmonies.filter((h) => !h.clipId || !replaced.has(h.clipId));
+      if (p.selectedClipId && replaced.has(p.selectedClipId)) p.selectedClipId = null;
       // The punch-in window supersedes any take record it overlapped.
       p.recordings = p.recordings.filter(
         (take) => !(take.trackId === trackId && take.start < endAt - 1e-6 && take.start + take.duration > startAt + 1e-6),
@@ -1153,6 +1166,23 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     });
     announce('Clip deleted');
   }, [announce, updateProject]);
+
+  /**
+   * Removes several takes in one update and says nothing. Used when a new take
+   * replaces earlier ones: the save itself is the announcement, so the singer
+   * is not told about each removed take.
+   */
+  const removeRecordings = useCallback((clipIds: string[]) => {
+    const ids = new Set(clipIds);
+    if (ids.size === 0) return;
+    updateProject((p) => {
+      for (const track of p.tracks) track.clips = track.clips.filter((c) => !ids.has(c.id));
+      p.harmonies = p.harmonies.filter((h) => !h.clipId || !ids.has(h.clipId));
+      p.recordings = p.recordings.filter((r) => !ids.has(r.id));
+      if (p.selectedClipId && ids.has(p.selectedClipId)) p.selectedClipId = null;
+      return p;
+    });
+  }, [updateProject]);
 
   const splitClip = useCallback((clipId: string, atSeconds: number) => {
     updateProject((p) => {
@@ -1524,6 +1554,7 @@ export function useProjectStore(options: UseProjectOptions = {}) {
     addRecording,
     updateClip,
     deleteClip,
+    removeRecordings,
     splitClip,
     duplicateClip,
     trimClip,

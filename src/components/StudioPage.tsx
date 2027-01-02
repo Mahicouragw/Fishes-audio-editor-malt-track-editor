@@ -4,6 +4,7 @@ import { getSharedAudioContext } from '../audio/audioContext';
 import { Transport } from './Transport';
 import { VoiceEqPanel } from './VoiceEqPanel';
 import { Timeline } from './Timeline';
+import { studioShortcutFor, isTextEditingTarget, isSpaceControlTarget } from './studioShortcuts';
 import { CreateTrackMenu } from './CreateTrackMenu';
 import { TrackControls, VocalPanel, HarmonyPanel, RangeEffectsPanel } from './EffectsPanel';
 import { AutomationPanel } from './AutomationPanel';
@@ -372,6 +373,36 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
     store.announce('Stopped');
   }, [getEngine, store]);
 
+  // Keyboard shortcuts: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo, Space
+  // plays or pauses. The rules live in studioShortcuts.ts. A take in progress and
+  // audio being prepared block them, so nothing changes under the user.
+  const takeActiveRef = useRef(false);
+  const shortcutStateRef = useRef({ busy: false, undo: store.undo, redo: store.redo });
+  shortcutStateRef.current = { busy: prep.busy || dsp.busy, undo: store.undo, redo: store.redo };
+  const playPauseRef = useRef({ play: handlePlay, pause: handlePause, isPlaying: (): boolean => false });
+  playPauseRef.current = { play: handlePlay, pause: handlePause, isPlaying: () => getEngine().isPlaying() };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const action = studioShortcutFor(
+        { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: e.repeat },
+        {
+          editingText: isTextEditingTarget(target),
+          focusedControl: e.key === ' ' && isSpaceControlTarget(target),
+          blocked: takeActiveRef.current || shortcutStateRef.current.busy,
+        },
+      );
+      if (!action) return;
+      e.preventDefault();
+      if (action === 'undo') shortcutStateRef.current.undo();
+      else if (action === 'redo') shortcutStateRef.current.redo();
+      else if (playPauseRef.current.isPlaying()) playPauseRef.current.pause();
+      else void playPauseRef.current.play();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   /** Recording takes over the transport: stop playback first so no second copy plays. */
   const handleBeforeRecording = useCallback(() => {
     const engine = getEngine();
@@ -550,7 +581,6 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
       if (!hasAudio) {
         throw new Error('No audio detected in this clip (silence) — please record again with microphone enabled and speak clearly near the mic.');
       }
-      console.log(`Clip ${checkedDur.toFixed(2)}s — will use REAL server`);
     } catch (e) {
       if ((e as Error).message.includes('No audio')) {
         store.setVocalState(selectedTrack.id, { status: 'failed', error: (e as Error).message });
@@ -901,8 +931,8 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
             onImportFile={(file) => void handleImportTrackFile(file)}
             onInstrument={() => onOpenInstruments?.()}
           />
-          <button type="button" className="btn" aria-label="Undo" disabled={!store.canUndo || dsp.busy} onClick={store.undo}>Undo</button>
-          <button type="button" className="btn" aria-label="Redo" disabled={!store.canRedo || dsp.busy} onClick={store.redo}>Redo</button>
+          <button type="button" className="btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!store.canUndo || dsp.busy} onClick={store.undo}>Undo</button>
+          <button type="button" className="btn" aria-label="Redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled={!store.canRedo || dsp.busy} onClick={store.redo}>Redo</button>
           <button type="button" className="btn" aria-label="Save project" onClick={() => store.save().catch(() => undefined)}>Save project</button>
           <button type="button" className="btn btn-primary" aria-label="Export audio" onClick={() => setShowExport(true)}>Export</button>
           <span className="hint" aria-live="off">{formatTime(position)} / {formatTime(duration)}</span>
@@ -1038,6 +1068,7 @@ export function StudioPage({ store, initialTab = 'effects', onOpenInstruments }:
               store={store}
               position={position}
               onPrepareRecording={handleBeforeRecording}
+              onRecordingChange={(active) => { takeActiveRef.current = active; }}
               onSeek={(t) => { void handleSeek(t); }}
             />
           )}

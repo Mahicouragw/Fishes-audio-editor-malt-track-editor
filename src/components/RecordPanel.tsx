@@ -35,10 +35,13 @@ export function RecordPanel({
   store,
   position,
   onPrepareRecording,
+  onRecordingChange,
   onSeek,
 }: {
   store: ProjectStore;
   position: number;
+  /** True while a take is being recorded, so the studio shortcuts stay out of it. */
+  onRecordingChange?: (recording: boolean) => void;
   /** Called before the mic opens so the transport can stop a second playback copy. */
   onPrepareRecording?: () => void;
   /** Moves the transport playhead (used by Rewind so the next take starts there). */
@@ -58,6 +61,13 @@ export function RecordPanel({
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const [recording, setRecording] = useState(false);
+  const onRecordingChangeRef = useRef(onRecordingChange);
+  onRecordingChangeRef.current = onRecordingChange;
+  useEffect(() => {
+    onRecordingChangeRef.current?.(recording);
+  }, [recording]);
+  // Leaving the tab (unmount) mid-take must not leave shortcuts blocked.
+  useEffect(() => () => onRecordingChangeRef.current?.(false), []);
   const [paused, setPaused] = useState(false);
   const [startPosition, setStartPosition] = useState(0);
   /**
@@ -336,6 +346,10 @@ export function RecordPanel({
       setError((e as Error).message);
       setStatus('');
       recorderRef.current = null;
+      // The microphone may already be open when a later step fails. Stop the
+      // recorder so its stream is released; a recorder with nothing captured
+      // rejects, and that is expected here.
+      void recorder.stop().catch(() => undefined);
     } finally {
       busyRef.current = false;
     }
@@ -358,7 +372,25 @@ export function RecordPanel({
     setSaving(true);
     setStatus(save ? 'Saving take' : 'Discarding take');
     try {
-      const result = await recorder.stop();
+      let result: Awaited<ReturnType<PcmRecorder['stop']>>;
+      try {
+        result = await recorder.stop();
+      } catch (captureError) {
+        if (save) throw captureError;
+        // Discarding a take that captured nothing (stopped during count-in, or
+        // before the first frame) is still just a discard: no error, and the
+        // panel must not stay in recording mode.
+        if (mountedRef.current) {
+          setRecording(false);
+          setPaused(false);
+          setElapsed(0);
+          setLevel(0);
+          setStatus('');
+          setSavedNotice('Take discarded');
+          store.announce('Take discarded');
+        }
+        return;
+      }
       if (!mountedRef.current) return;
       setRecording(false);
       setPaused(false);
@@ -425,18 +457,16 @@ export function RecordPanel({
           void store.ensureAutoKey(target);
           return;
         }
-        let replacedCount = 0;
-        if (replaceTake) {
-          // Only when the user explicitly asked to replace: previous takes on
-          // the target track at the same position. Imported karaoke clips are
-          // never in `recordings`, so they are never touched.
-          for (const take of store.project.recordings) {
-            if (take.trackId === target && Math.abs(take.start - at) < 0.2) {
-              store.deleteClip(take.id);
-              replacedCount++;
-            }
-          }
-        }
+        // Only when the user explicitly asked to replace: previous takes on the
+        // target track at the same position. Imported karaoke clips are never in
+        // `recordings`, so they are never touched. They are listed BEFORE the new
+        // take is saved and removed only AFTER it is safely saved, so a failed
+        // save never costs the singer the take they were replacing.
+        const replacedIds = replaceTake
+          ? store.project.recordings
+            .filter((take) => take.trackId === target && Math.abs(take.start - at) < 0.2)
+            .map((take) => take.id)
+          : [];
         const savedDuration = data.length / data.sampleRate;
         const latencyMs = Math.round(alignment.latencyCompensationSeconds * 1000);
         // Tell the truth when this browser cannot report speaker latency and the
@@ -451,6 +481,9 @@ export function RecordPanel({
         // interrupt a singer still wearing headphones.
         await store.importAudioData(data, `Take ${new Date().toLocaleTimeString()}`, target, at, { recording: true, silent: true });
         if (!mountedRef.current) return;
+        // One silent update: no per-take "Clip deleted" announcement mid-save.
+        const replacedCount = replacedIds.length;
+        if (replacedCount > 0) store.removeRecordings(replacedIds);
         setStatus('');
         setSavedNotice(
           `Saved ${formatTime(savedDuration)} at ${formatTime(at)}`
@@ -475,6 +508,10 @@ export function RecordPanel({
       if (!mountedRef.current) return;
       setError((e as Error).message);
       setStatus('');
+      setRecording(false);
+      setPaused(false);
+      setElapsed(0);
+      setLevel(0);
     } finally {
       recorderRef.current = null;
       setSaving(false);
@@ -834,6 +871,7 @@ export function RecordPanel({
             // Move the transport back so the singer can come in before the line.
             // Punch-in mode also moves the punch window with the playhead, so
             // Rewind → Record really does start where they are listening.
+            if (saving) return;
             const target = Math.max(0, position - rewindSeconds);
             if (punchIn) {
               const length = Math.max(0.2, punchTo - punchFrom);
@@ -870,7 +908,7 @@ export function RecordPanel({
               <li key={take.id} className="merge-item">
                 <span>{take.name} · {formatTime(take.start)} · {formatTime(take.duration)}</span>
                 <span className="row">
-                  <button type="button" className="btn btn-xs" aria-label={`Delete take ${take.name}`} onClick={() => store.deleteClip(take.id)} disabled={recording}>Delete</button>
+                  <button type="button" className="btn btn-xs" aria-label={`Delete take ${take.name}`} onClick={() => store.deleteClip(take.id)} disabled={recording || saving}>Delete</button>
                 </span>
               </li>
             ))}
